@@ -6,7 +6,8 @@ TC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; REPO="$TC/.."; M3="$REPO/nat
 (
   . "$TC/env.sh"
   export G6_MULTIGEN=1 G6_INLINE=1 G6_MVFG=1
-  bash "$M3/gen_mvfg_spv_h.sh"
+  # SKIP_SPV_GEN=1: keep the committed shader headers (setup.sh still refuses stale ones); needs no glslang
+  if [ "${SKIP_SPV_GEN:-0}" != 1 ]; then bash "$M3/gen_mvfg_spv_h.sh"; fi
   bash "$M3/setup.sh" > /dev/null
   bash "$M3/build-lsfg.sh" > "$TC/module-build.log" 2>&1 || { tail -20 "$TC/module-build.log"; exit 1; }
   cp /tmp/g6mod/lsfg/mod-native.elf "$M3/vk.bin"
