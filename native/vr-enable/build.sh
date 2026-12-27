@@ -16,5 +16,5 @@ if [ ! -f "$SRC/sqlite-amalgamation-$VER/sqlite3.c" ]; then
 fi
 "$SDK/bin/prospero-clang" -Wall -Werror -O2 -I"$SRC/sqlite-amalgamation-$VER" \
   -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0 \
-  -o "$HERE/vr-enable.elf" "$HERE/vr_enable.c" -x c -w "$SRC/sqlite-amalgamation-$VER/sqlite3.c"
+  -o "$HERE/vr-enable.elf" "$HERE/vr_enable.c" -x c -w "$SRC/sqlite-amalgamation-$VER/sqlite3.c" -x none
 ls -l "$HERE/vr-enable.elf"
