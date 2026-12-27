@@ -42,7 +42,7 @@ rebuild_crt_14xx() { # Rebuild v0.50 CRT objects from dfcd88c5 (14.23/14.40/14.4
     "https://github.com/ps5-payload-dev/sdk/archive/$SDK_CRT_COMMIT.tar.gz"
   verify_sha256 "$TC/dl/sdk-crt-$SDK_CRT_COMMIT.tar.gz" "$SDK_CRT_SHA256"
   tar -xzf "$TC/dl/sdk-crt-$SDK_CRT_COMMIT.tar.gz" -C "$TC/tmp-crt" \
-    --strip-components=2 "ps5-payload-dev-sdk-$SDK_CRT_COMMIT/crt"
+    --strip-components=2 "sdk-$SDK_CRT_COMMIT/crt"
   local objs=()
   for src in "$TC/tmp-crt"/*.c "$TC/tmp-crt"/*.S; do
     [ -f "$src" ] || continue
