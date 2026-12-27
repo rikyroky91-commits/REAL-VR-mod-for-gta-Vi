@@ -1,0 +1,103 @@
+name: Build PS5 14.42 payloads
+
+on:
+  push:
+    branches:
+      - "feature/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18 lld-18 llvm-18-dev curl unzip python3 zlib1g-dev
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Run syntax and shader header checks
+        run: |
+          bash -n toolchain/setup.sh
+          bash native/m3b3/check_spv_headers.sh
+          bash native/one/tests/run_user_patches_test.sh
+          bash native/one/tests/run_cave_layout_test.sh
+
+      - name: Prepare ps5-payload-sdk v0.50 + 14.42 CRT
+        run: SKIP_MODULE_SDK=1 bash toolchain/setup.sh
+
+      - name: Extract embedded module payload from official vr-v0.2.5 release
+        run: |
+          mkdir -p /tmp/vivr-ref
+          curl -fsSL -o /tmp/vivr-ref/ps5-vi-vr-auto.elf \
+            https://github.com/thenayr/vivr/releases/download/vr-v0.2.5/ps5-vi-vr-auto.elf
+          python3 - /tmp/vivr-ref/ps5-vi-vr-auto.elf /tmp/vivr-ref/ps5-fg-tester.elf llvm-nm <<'PY'
+          import hashlib, struct, subprocess, sys
+          elf, out, nm = sys.argv[1:4]
+          sym = {}
+          for line in subprocess.run([nm, elf], capture_output=True, text=True, check=True).stdout.splitlines():
+              parts = line.split()
+              if len(parts) == 3:
+                  sym[parts[2]] = int(parts[0], 16)
+          s, e = sym["g_payload"], sym["g_payload_end"]
+          data = open(elf, "rb").read()
+          phoff, = struct.unpack_from("<Q", data, 0x20)
+          phnum, = struct.unpack_from("<H", data, 0x38)
+          for i in range(phnum):
+              t, _, off, va, _, fs, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i * 56)
+              if t == 1 and va <= s and e <= va + fs:
+                  blob = data[off + s - va: off + e - va]
+                  assert blob[:6] == b"\x7fELF\x02\x01", "extracted payload is not ELF64 LE"
+                  open(out, "wb").write(blob)
+                  print(f"extracted payload: {len(blob)} bytes, sha256={hashlib.sha256(blob).hexdigest()}")
+                  break
+          else:
+              raise SystemExit("g_payload not found in file-backed segment")
+          PY
+
+      - name: Build loader (native/one/ps5-fg-tester.elf) with 14.42 CRT
+        env:
+          PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk
+        run: MODULE_FROM=/tmp/vivr-ref/ps5-fg-tester.elf VARIANT=120 TESTER=1 bash native/one/build.sh
+
+      - name: Build resident auto-launcher (native/auto/ps5-vi-vr-auto.elf)
+        env:
+          PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk
+        run: PAYLOAD=native/one/ps5-fg-tester.elf OUT=ps5-vi-vr-auto.elf bash native/auto/build.sh
+
+      - name: Build vr-enable.elf with 14.42 CRT
+        env:
+          PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk
+        run: bash native/vr-enable/build.sh
+
+      - name: Validate ELF64 framing and collect checksums
+        run: |
+          mkdir -p dist-14.42
+          cp native/auto/ps5-vi-vr-auto.elf native/vr-enable/vr-enable.elf native/one/ps5-fg-tester.elf dist-14.42/
+          python3 - dist-14.42/ps5-vi-vr-auto.elf dist-14.42/vr-enable.elf dist-14.42/ps5-fg-tester.elf <<'PY'
+          import struct, sys
+          for path in sys.argv[1:]:
+              b = open(path, "rb").read()
+              assert len(b) >= 64 and b[:6] == b"\x7fELF\x02\x01", f"{path}: not ELF64 LE"
+              shoff, = struct.unpack_from("<Q", b, 40)
+              shentsize, shnum = struct.unpack_from("<HH", b, 58)
+              assert shentsize == 64 and shnum > 0 and shoff >= 64, f"{path}: bad section headers"
+              assert shoff + shnum * shentsize == len(b), f"{path}: trailing bytes after section table"
+              print(f"OK {path}: {len(b)} bytes, shoff={shoff}, shnum={shnum}, exact_end=True")
+          PY
+          (cd dist-14.42 && sha256sum ps5-vi-vr-auto.elf vr-enable.elf ps5-fg-tester.elf > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload built artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vivr-14.42-payloads
+          path: dist-14.42/
+          retention-days: 14

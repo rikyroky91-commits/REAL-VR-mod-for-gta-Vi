@@ -16,15 +16,62 @@ CLANG_BIN="${PS5_CLANG:-$(command -v clang)}"
 CLANGXX_BIN="${CXX:-$(command -v clang++)}"
 LLD_BIN="${LLD:-$(command -v ld.lld)}"
 REL=https://github.com/ps5-payload-dev/sdk/releases/download
-fetch() { # <version> <dir>
+SDK_V050_SHA256=2993a69e52fea04a32bf1753318fc60b3f918ab635bdf946870e7d1849557bb2
+SDK_CRT_COMMIT=dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
+SDK_CRT_SHA256=f7c0c8f221c4634355576b4e12d83bda072df0f0614e77147828bc43c6cb1955
+verify_sha256() {
+  local file="$1" expected="$2" actual
+  actual="$( (sha256sum "$file" 2>/dev/null || shasum -a 256 "$file") | awk '{print $1}')"
+  [ "$actual" = "$expected" ] || { echo "FAIL: $file SHA-256 $actual, expected $expected" >&2; exit 1; }
+}
+fetch() { # <version> <dir> [sha256]
   [ -d "$TC/$2" ] && return 0
   mkdir -p "$TC/dl" "$TC/tmp-$2"
   curl -fsSL -o "$TC/dl/sdk-$1.zip" "$REL/$1/ps5-payload-sdk.zip"
+  if [ -n "${3:-}" ]; then verify_sha256 "$TC/dl/sdk-$1.zip" "$3"; fi
   unzip -q "$TC/dl/sdk-$1.zip" -d "$TC/tmp-$2"
   mv "$TC/tmp-$2/ps5-payload-sdk" "$TC/$2"
   rmdir "$TC/tmp-$2"
 }
-fetch v0.50 ps5-payload-sdk
+rebuild_crt_14xx() { # Rebuild v0.50 CRT objects from dfcd88c5 (14.23/14.40/14.42 offsets + fixes)
+  local sdk="$1" stamp="$1/.crt-commit"
+  if [ -f "$stamp" ] && [ "$(cat "$stamp")" = "$SDK_CRT_COMMIT" ]; then return 0; fi
+  mkdir -p "$TC/dl" "$TC/tmp-crt"
+  rm -rf "$TC/tmp-crt" && mkdir -p "$TC/tmp-crt"
+  curl -fsSL -o "$TC/dl/sdk-crt-$SDK_CRT_COMMIT.tar.gz" \
+    "https://github.com/ps5-payload-dev/sdk/archive/$SDK_CRT_COMMIT.tar.gz"
+  verify_sha256 "$TC/dl/sdk-crt-$SDK_CRT_COMMIT.tar.gz" "$SDK_CRT_SHA256"
+  tar -xzf "$TC/dl/sdk-crt-$SDK_CRT_COMMIT.tar.gz" -C "$TC/tmp-crt" \
+    --strip-components=2 "ps5-payload-dev-sdk-$SDK_CRT_COMMIT/crt"
+  local objs=()
+  for src in "$TC/tmp-crt"/*.c "$TC/tmp-crt"/*.S; do
+    [ -f "$src" ] || continue
+    local obj="${src%.*}.o" extra=()
+    case "$src" in *.S) extra=(-masm=intel) ;; esac
+    "$sdk/bin/clang" -c -ffreestanding -fno-builtin -nostdlib -fPIC \
+      -target x86_64-sie-ps5 -fno-plt -fno-stack-protector \
+      -fvisibility-nodllstorageclass=default -Wall -Werror \
+      -fms-extensions -Wno-microsoft-anon-tag -O1 \
+      -isysroot "$sdk" -isystem "$sdk/target/include" \
+      "${extra[@]}" -o "$obj" "$src"
+    objs+=("$obj")
+  done
+  "$sdk/bin/ld.lld" -m elf_x86_64 -r -o "$TC/tmp-crt/crt1.o" "${objs[@]}"
+  cp "$TC/tmp-crt/crt1.o" "$sdk/target/lib/crt1.o"
+  for name in crti crtn crtbegin crtend crtbeginS crtendS; do
+    rm -f "$TC/tmp-crt/$name.o"
+    "$sdk/bin/llvm-ar" -rsc "$TC/tmp-crt/$name.o"
+    cp "$TC/tmp-crt/$name.o" "$sdk/target/lib/$name.o"
+  done
+  printf '%s\n' "$SDK_CRT_COMMIT" > "$stamp"
+  rm -rf "$TC/tmp-crt"
+}
+fetch v0.50 ps5-payload-sdk "$SDK_V050_SHA256"
+rebuild_crt_14xx "$TC/ps5-payload-sdk"
+if [ "${SKIP_MODULE_SDK:-0}" = 1 ]; then
+  echo "payload SDK ready (v0.50 + CRT $SDK_CRT_COMMIT): $TC/ps5-payload-sdk"
+  exit 0
+fi
 fetch v0.42 sdk285
 # link stubs: the SDK has none for the two AGC libraries. They carry only the export names and the SONAME the SCE
 # link step reads (toolchain/stubs/*.txt: what the driver archives and the module import); never deployed.
