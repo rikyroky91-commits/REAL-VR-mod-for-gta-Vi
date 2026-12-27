@@ -3722,6 +3722,17 @@ static const vr_fw_row k_vr_fw[] = {
     {"13.00-13.60", 0x7c686u, VR_NI, 0x1225e5u, VR_MIN,
      0x2a670u, 0x2a740u, 0x27940u, 0x218c0u, 0x21940u, 0x21a00u, 0x21f00u, 0x21f90u, 0x220d0u, 0x220e0u, 0x22110u,
      0x31b60u, 0x31b80u, 0x35510u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, true},
+    /* 14.42 (26.08-14.42.00): read from this console's own decrypted libSceHmd2.sprx / libSceVrTracker2.sprx
+     * (2026-12-27). The tracker's four exports are unchanged from 13.60 (its anchor moved to 0x11e8cd); Hmd2's code
+     * moved, so every Hmd2 offset below was disassembled from the 14.42 module: the reprojection cluster matched the
+     * 13.60 cluster's internal spacing uniquely (rinit at 0x21670 also holds 0x8a72001f), init holds 0x8a720001 and
+     * open (init+0xd0) holds 0x8a720007, GetFieldOfView writes four floats at 0x274b0, and the gaze trio was found
+     * from the stream ioctl 0x8004bc08 (gstart/gstop at 0x316b0/0x316d0) and the 0x10/0x38 size checks (gresult
+     * 0x35090). hmd2_1360_layout = false: the cmd fd global is still at 0xb803c, but the module start that reopens
+     * the devices for a late headset moved and is not confirmed, so that recovery is omitted (as on 12.20-13.42). */
+    {"14.42", 0x7c706u, VR_NI, 0x11e8cdu, VR_MIN,
+     0x2a220u, 0x2a2f0u, 0x274b0u, 0x21530u, 0x215b0u, 0x21670u, 0x21b70u, 0x21c00u, 0x21d40u, 0x21d50u, 0x21d80u,
+     0x316b0u, 0x316d0u, 0x35090u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, false},
     {"12.20-12.40", 0x7c67eu, VR_NI, 0x1232e5u, VR_MIN,
      0x2a260u, 0x2a330u, 0x27520u, 0x21470u, 0x214f0u, 0x215b0u, 0x21ab0u, 0x21b40u, 0x21c80u, 0x21c90u, 0x21cc0u,
      0x31760u, 0x31780u, 0x35110u, 0xe0u, 0x230u, 0x11b0u, 0x2870u, false},

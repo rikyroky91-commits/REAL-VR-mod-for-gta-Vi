@@ -770,15 +770,35 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
  * there can run an instruction half written), and the write-back at the game's close landed while the service
  * switched the headset and TV output back (onAppKill) - the console went down 10-25 s after exits (2026-12-10 15:19,
  * 2026-12-11 22:46), and the room setup was lost each time. */
-static const struct {
+/* One profile per firmware: the same three sites, with that firmware's own VAs, original bytes and patch. The
+ * profile is picked at the first patch by which one's three sites all read as either their original or our patched
+ * bytes in the running service (av_select) - never by guessing a firmware number. Each site keeps the same role as
+ * 13.60's: [0] PS VR1 flag gate (je -> 6-byte nop), [1] checkVideoModeForChangeOutput (xor eax,eax; jmp the
+ * function's stack-guard exit), [2] the HDMI default-format state test (jmp to the "set 2port request" branch that
+ * returns 0). The 14.42 bytes were read from this console's own decrypted SceSysAvControl.elf and the jump
+ * displacements disassembled from it (image base 0x400000): site [2] jumps +0xc8 to 0x417287, NOT 13.60's +0x212. */
+struct av_site {
     uint64_t va;
     uint8_t len, orig[14], patch[14];
-} g_av_sites[] = {
-    {0x41739b, 6, {0x0f, 0x84, 0xfd, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00}},
-    {0x431ed8, 7, {0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0xe8}, {0x31, 0xc0, 0xe9, 0x85, 0x00, 0x00, 0x00}},
-    {0x4173fa, 14, {0x0f, 0xb6, 0x45, 0xc4, 0x24, 0xfd, 0x3c, 0x01, 0x0f, 0x85, 0x09, 0x02, 0x00, 0x00},
-                        {0xe9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}},
 };
+static const struct av_profile {
+    const char *name;
+    struct av_site site[3];
+} g_av_profiles[] = {
+    {"13.60", {
+        {0x41739b, 6, {0x0f, 0x84, 0xfd, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00}},
+        {0x431ed8, 7, {0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0xe8}, {0x31, 0xc0, 0xe9, 0x85, 0x00, 0x00, 0x00}},
+        {0x4173fa, 14, {0x0f, 0xb6, 0x45, 0xc4, 0x24, 0xfd, 0x3c, 0x01, 0x0f, 0x85, 0x09, 0x02, 0x00, 0x00},
+                       {0xe9, 0x12, 0x02, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}},
+    }},
+    {"14.42", {
+        {0x41715b, 6, {0x0f, 0x84, 0xfd, 0x00, 0x00, 0x00}, {0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00}},
+        {0x431a68, 7, {0x4c, 0x89, 0xe7, 0x4c, 0x89, 0xfe, 0xe8}, {0x31, 0xc0, 0xe9, 0x85, 0x00, 0x00, 0x00}},
+        {0x4171ba, 14, {0x0f, 0xb6, 0x45, 0xc4, 0x24, 0xfd, 0x3c, 0x01, 0x0f, 0x85, 0x09, 0x02, 0x00, 0x00},
+                       {0xe9, 0xc8, 0x00, 0x00, 0x00, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90}},
+    }},
+};
+static const struct av_profile *g_av; /* chosen on the first patch (av_select) */
 static uint64_t g_av_dmap, g_av_cr3;
 static int g_av_state = -1; /* what the service holds: 1 ours, -1 not written by us (or a write failed) */
 
@@ -828,6 +848,31 @@ static int av_rw(uint64_t va, uint8_t *buf, uint64_t len, int write) {
     return -1;
 }
 
+/* Pick the firmware profile: the one whose three sites each read, in the running service, as either its own
+ * original bytes or our patch. Requires the page tables to be set up (av_set does that first). All three must
+ * match one profile, so an unrelated firmware's VAs cannot be chosen by a fluke of one site. */
+static int av_select(void) {
+    if (g_av)
+        return 0;
+    for (size_t p = 0; p < sizeof g_av_profiles / sizeof g_av_profiles[0]; p++) {
+        int ok = 1;
+        for (size_t i = 0; i < 3 && ok; i++) {
+            const struct av_site *s = &g_av_profiles[p].site[i];
+            uint8_t cur[14];
+            if (av_rw(s->va, cur, s->len, 0) != 0 ||
+                (memcmp(cur, s->orig, s->len) != 0 && memcmp(cur, s->patch, s->len) != 0))
+                ok = 0;
+        }
+        if (ok) {
+            g_av = &g_av_profiles[p];
+            out("ps5-fg: PSVR2 gate (SceSysAvControl) firmware profile %s\n", g_av->name);
+            return 0;
+        }
+    }
+    out("ps5-fg: PSVR2 gate: no SceSysAvControl profile matches this firmware - VR output gate not patched\n");
+    return -1;
+}
+
 /* 0 when every site holds our bytes (patch) or the service's own. Every site must hold one of the two before
  * any is written. */
 static int av_set(int patch) {
@@ -840,21 +885,24 @@ static int av_set(int patch) {
         return -1;
     g_av_dmap = pml4u - cr3;
     g_av_cr3 = cr3;
+    if (av_select() != 0)
+        return -1;
     for (size_t i = 0; i < 3; i++) { /* look before leaping */
         uint8_t cur[14];
-        const uint8_t *mine = g_av_sites[i].patch, *own = g_av_sites[i].orig;
-        if (av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
-            (memcmp(cur, own, g_av_sites[i].len) != 0 && memcmp(cur, mine, g_av_sites[i].len) != 0))
+        const struct av_site *s = &g_av->site[i];
+        if (av_rw(s->va, cur, s->len, 0) != 0 ||
+            (memcmp(cur, s->orig, s->len) != 0 && memcmp(cur, s->patch, s->len) != 0))
             return -1;
     }
     for (size_t i = 0; i < 3; i++) {
+        const struct av_site *s = &g_av->site[i];
         uint8_t bytes[14], cur[14];
-        const uint8_t *want = patch ? g_av_sites[i].patch : g_av_sites[i].orig;
-        if (av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) == 0 && memcmp(cur, want, g_av_sites[i].len) == 0)
+        const uint8_t *want = patch ? s->patch : s->orig;
+        if (av_rw(s->va, cur, s->len, 0) == 0 && memcmp(cur, want, s->len) == 0)
             continue; /* already so: no write into running code */
-        memcpy(bytes, want, g_av_sites[i].len);
-        if (av_rw(g_av_sites[i].va, bytes, g_av_sites[i].len, 1) != 0 || av_rw(g_av_sites[i].va, cur, g_av_sites[i].len, 0) != 0 ||
-            memcmp(cur, want, g_av_sites[i].len) != 0)
+        memcpy(bytes, want, s->len);
+        if (av_rw(s->va, bytes, s->len, 1) != 0 || av_rw(s->va, cur, s->len, 0) != 0 ||
+            memcmp(cur, want, s->len) != 0)
             return -1;
     }
     return 0;
