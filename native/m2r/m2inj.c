@@ -353,6 +353,21 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
         g_why = "RegisterBuffers2 is not linked yet (normal for the first moments of a launch)";
         return 0; /* GOT not linked yet */
     }
+    {
+        static pid_t s_g2_pid = 0;
+        static int s_g2_tries = 0;
+        if (s_g2_pid != pid) {
+            s_g2_pid = pid;
+            s_g2_tries = 0;
+        }
+        uint64_t g2 = 0;
+        if (s_g2_tries < 200 && rd(pid, base + REG_VA_GOT2, &g2, 8) == 0 &&
+            (!g2 || (g2 >= base && g2 < base + REG_VA_EBOOT_END))) {
+            s_g2_tries++;
+            g_why = "second allocator GOT is not linked yet";
+            return 0;
+        }
+    }
     fw_pick_for_game(pid, base);
 #ifdef M2INJ_VERIFY
     if (!M2INJ_VERIFY((int)pid, base, (int)g_fw->want_mod_region))

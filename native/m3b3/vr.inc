@@ -179,7 +179,7 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 /* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
  * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
 #define VR_HUD_PULL_FLAG VIVR_DIR "ps5-fg-vr-hud-pull"
-#define VR_HUD_PULL_DEFAULT 0.55f
+#define VR_HUD_PULL_DEFAULT 0.45f
 /* AIMING'S VIEW (owner 2026-12-06: holding L2 "narrows my FOV ... we only see the black border box zoom instead"; read
  * live: the game's view 81 -> 60, the Aim field of view, and the window with it, the picture at true size. c111m's
  * zoom in a window kept: "way too pronounced. let's just have it not zoom at all"). Off (absent or 0): aiming in first
@@ -202,7 +202,7 @@ static float g_vr_aim_keep_deg = 0.0f; /* the drawn view's height in first perso
 /* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
  * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
 #define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
-#define VR_MIN_FOV_DEFAULT 82.0f
+#define VR_MIN_FOV_DEFAULT 72.0f
 static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
@@ -2841,7 +2841,9 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         {
             if (!phone_hold)
                 s_fp_rest = 0.0f;
-            want = g_vr_min_fov > 1.0f ? g_vr_min_fov : 0.0f;
+            /* Third person / cutscenes / menus: keep a cinema FOV (~50 deg tall) so scenes and subtitles fit inside
+             * PS VR2 lenses instead of zooming way past the edges. */
+            want = g_vr_min_fov > 1.0f ? (g_vr_min_fov < 50.0f ? g_vr_min_fov : 50.0f) : 0.0f;
         }
         else
         {
@@ -5874,7 +5876,7 @@ static bool vr_poll_flag(void)
         else
         { /* absent: SMOOTH (owner 2026-12-11: "it should be the default"); "0" = OFF; empty = AIM (2) */
             const int na = sw_text(VR_HEAD_AIM_FLAG, t3, sizeof(t3));
-            const int m = na < 0 ? VR_AIM_LOOK : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
+            const int m = na < 0 ? VR_AIM_LATE : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
             want = m >= 1 && m <= VR_AIM_MODE_MAX;
             mode = want ? m : 2;
         }
