@@ -39,7 +39,7 @@ typedef uint64_t (*mv_fn6_t)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, u
 /* written by the hook (the game's render thread), read by the worker: a sequence lock (odd while writing) */
 static uint64_t g_mv_orig = 0;
 static volatile uint64_t g_mv_seq = 0;
-static volatile uint64_t g_mv_calls = 0;
+static volatile uint64_t g_mv_calls = 0, g_mv_done = 0;
 static uint32_t g_mv_words[3][8]; /* motion, depth, colour */
 static uint64_t g_mv_desc_ptr[3];
 static uint64_t g_mv_in[22];
@@ -167,6 +167,7 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
     const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);
     dcbp_apply_after();
     hz_after_reset(); /* heat-haze input zeroed once after every reset (haze_reset.inc; #194) */
+    g_mv_done++;
     return r;
 }
 

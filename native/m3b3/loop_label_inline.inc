@@ -954,10 +954,16 @@ static uint64_t g_present_last_ns = 0, g_present_jobs = 0, g_torn_skips = 0;
 static uint64_t g_ring_waits = 0, g_ring_wait_ns = 0, g_queue_max = 0, g_direct_frames = 0;
 static bool g_present_thread_ok = false;
 static void inline_counters_append(void); /* the inline pipeline's line (defined below) */
+static volatile uint64_t g_flip_entered = 0, g_flip_stage = 0, g_flip_returned = 0;
 static void label_counters_append(void)
 {
     inline_counters_append();
     copyin_counters_append();
+    flog(VIVR_DIR "ps5-lsfg-run.txt",
+         "diag_eu: flip_in %llu flip_stage %llu flip_out %llu mv_in %llu mv_out %llu submit_in %llu pad_in %llu\n",
+         (unsigned long long)g_flip_entered, (unsigned long long)g_flip_stage, (unsigned long long)g_flip_returned,
+         (unsigned long long)g_mv_calls, (unsigned long long)g_mv_done,
+         (unsigned long long)g_dcbp_submit_calls, (unsigned long long)g_menu_pad_calls);
     flog(VIVR_DIR "ps5-lsfg-run.txt",
          "pipeline: present thread %s jobs %llu torn_skips %llu ring_waits %llu (%llu ms) queue_max %llu direct %llu "
          "last_present_us %llu | copies %llu flush_ms %llu stream_ms %llu\n",
@@ -1990,6 +1996,8 @@ static uint64_t g_stopped_flip_tsc = 0; /* the last flip held while the loop was
 typedef uint64_t (*fn6)(uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f)
 {
+    g_flip_entered++;
+    g_flip_stage = 1;
     if (g_loop_ready && !g_stopped)
     {
         dcbp_at_flip(a, b, c); /* dcbprobe (armed only): the game's frame, before our label and chain go in */
@@ -2093,6 +2101,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
         if (g_stopped)
             return ((fn6)g_orig_setflip)(a, b, c, d, e, f);
         /* the label instead of the flip, unless the worker is too far behind to take more */
+        g_flip_stage = 2;
         const uint64_t n = g_flip_seq + 1;
         if (n - g_worker_done < FLIP_RING - 2)
         {
@@ -2100,10 +2109,12 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
             uint32_t *const done = flush ? sceAgcCbReleaseMem((void *)a, 40, 0x30c, 0, 0, (void *)g_label, 1,
                                                               (uint64_t)(uint32_t)n, 0, 0, 0, 0)
                                          : nullptr;
+            g_flip_stage = 3;
             if (done)
             {
                 /* frame n-1's chain, inline in the game's DCB after frame n's label (item 42) */
                 inline_chain_into((void *)a, done, g_flip_seq);
+                g_flip_stage = 4;
                 label_slot *const slot = &g_lslots[n % FLIP_RING];
                 slot->handle = b;
                 slot->buf = c;
@@ -2125,6 +2136,7 @@ static uint64_t flip_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64
                 g_es_next_frame = n + 1; /* what the game records from here on is frame n+1 (the early snapshot) */
 #endif
                 g_hook_calls++;
+                g_flip_returned++;
                 return (uint64_t)(uintptr_t)done;
             }
         }
