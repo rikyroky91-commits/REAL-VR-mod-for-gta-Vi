@@ -5449,10 +5449,22 @@ static void vr_fp_tick(uint64_t now)
     }
     if (!g_vr_fp_patch)
     {
-        if (!said_patch)
-            flog(VR_LOG, "first person: the \"First person\" patch is not in the game - no start in first person\n");
-        said_patch = true;
-        done = ctrl;
+        /* EU PPSA01547: no external XML fp-toggle patch needed - write ctrl+0x98 directly via verified vr_fp_ctrl() */
+        if (!since)
+            since = now;
+        if (now - since < NS_TO_TSC(3000000000ull))
+            return;
+        if (tries >= 3)
+        {
+            done = ctrl;
+            flog(VR_LOG, "first person: still third person after 3 direct switches - left as it is\n");
+            return;
+        }
+        tries++;
+        since = now;
+        (void)said_patch;
+        *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 2ull;
+        flog(VR_LOG, "first person: direct switch to mode 2 (EU PPSA01547, try %d of 3)\n", tries);
         return;
     }
     if (!since)

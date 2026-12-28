@@ -2531,6 +2531,29 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     }
     if (!mask && g_vr_fp_press_until && now < g_vr_fp_press_until) /* vr.inc vr_fp_tick: into first person */
         *(uint32_t *)d |= 0x4u | MB_RIGHT;                           /* R3 + D-pad right */
+    { /* EU PPSA01547: native R3 + D-pad right toggle via verified vr_fp_ctrl() (+0x98: 0 third, 2 first) */
+        static bool s_fp_prev = false;
+        const bool fp_now = !g_menu_open && (b & (0x4u | MB_RIGHT)) == (0x4u | MB_RIGHT);
+        if (fp_now && !s_fp_prev)
+        {
+            const uint64_t ctrl = vr_fp_ctrl();
+            if (ctrl)
+            {
+                const int32_t m = *(volatile int32_t *)(uintptr_t)(ctrl + 0x98u);
+                if (m == 0)
+                {
+                    *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 2ull;
+                    flog(VIVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> FIRST PERSON (mode 2)\n");
+                }
+                else if (m == 2)
+                {
+                    *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
+                    flog(VIVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> THIRD PERSON (mode 0)\n");
+                }
+            }
+        }
+        s_fp_prev = fp_now;
+    }
     if (opt_hide)
         *(uint32_t *)d &= ~MB_OPTIONS;
     else if (opt_tap && !mask)
