@@ -850,7 +850,7 @@ static const struct
 {
     int id;
     const char *path;
-} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_MIRROR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
+} MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_BLUR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_BODY_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
@@ -1002,7 +1002,8 @@ static void mvr_read(void)
         }
     }
     char h[SW_TEXT_MAX];
-    g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
+    const int hzn = sw_text(VR_HZ_FLAG, h, sizeof(h));
+    g_ival[IT_VRHZ] = hzn <= 0 || strtof(h, nullptr) >= 119.0f ? 1 : 0;
     const int an = sw_text(VR_HEAD_AIM_FLAG, h, sizeof(h));
     g_ival[IT_VRAIM] = an < 0 || !strcmp(h, "6")    ? 2
                        : !strcmp(h, "0")            ? 0
@@ -1055,7 +1056,7 @@ static void mvr_write(void)
     if (g_ival[IT_VRHZ] != g_mvr_last[IT_VRHZ])
     {
         g_mvr_last[IT_VRHZ] = g_ival[IT_VRHZ];
-        mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? "120" : nullptr); /* read when the output starts */
+        mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? nullptr : "90"); /* read when the output starts (default 120 Hz) */
     }
     if (g_ival[IT_VRAIM] != g_mvr_last[IT_VRAIM] && g_ival[IT_VRAIM] >= 0 && g_ival[IT_VRAIM] < 4)
     {

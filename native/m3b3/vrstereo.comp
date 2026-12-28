@@ -736,7 +736,8 @@ void main()
         if (landed > shown)
         {
             const float pl = ex + fe * landed; // where its pixel is, within the pixel it marked
-            if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= 2.0)
+            const float tol = (pc.phase & 32u) != 0u ? 1.0 : 2.0;
+            if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= tol)
             {
                 mm = pl;
                 hole = 0.0;
@@ -755,22 +756,18 @@ void main()
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
-        // a hole, mirrored: the farther surface's pixel as far on the open side of the edge as its own pixel lies
-        // hidden behind it (2 px out: the edge's own pixels carry the nearer surface's anti-aliased colour), so the
-        // band carries on the background's texture - neighbouring hole pixels take neighbouring columns - where the
-        // blur below read as a "transparent border" (console 2026-12-05). Onto a nearer surface: the edge's pixel.
-        const vec2 qm = q0 + (mm + hole * (hole_d + 2.0) - ex) * dv;
-        c = disparity(qm) <= hole_cut ? frame_at(qm) : frame_at(q);
+        // a hole, mirrored: step 3.0 eye px past the anti-aliased foreground edge so zero foreground colour bleeds
+        // into the background fill; fall back to a clean background sample (q_safe) rather than the edge pixel q.
+        const vec2 qm = q0 + (mm + hole * (hole_d + 3.0) - ex) * dv;
+        const vec2 q_safe = q0 + (mm + hole * 3.0 - ex) * dv;
+        c = disparity(qm) <= hole_cut ? frame_at(qm)
+                                      : (disparity(q_safe) <= hole_cut ? frame_at(q_safe) : frame_at(q));
     }
     else if (hole != 0.0)
     {
-        // a hole: the farther surface beside the edge, averaged over a patch of it (2 .. 14 eye px into it along the
-        // baseline, +-12 rows across it), so the stretch reads as an out-of-focus band rather than one streak per row
-        // (console 2026-12-02: "distracting"). The game jitters its projection for its anti-aliasing (P20/P21 +-0.5 render px
-        // a frame, the depth's edges with it, not the colour's): a narrow patch tied to the edge took other columns
-        // each frame and the band "jiggled"; the wide one moves ~1/14 of that. Samples on the nearer surface are
-        // left out; no sharpening.
-        const float cols[4] = float[4](2.0, 5.0, 9.0, 14.0), rows[4] = float[4](-12.0, -4.0, 4.0, 12.0);
+        // a hole: the farther surface beside the edge, averaged over a patch of it (3 .. 14 eye px into it along the
+        // baseline, +-12 rows across it), avoiding the anti-aliased edge strip right beside foreground objects.
+        const float cols[4] = float[4](3.0, 6.0, 10.0, 14.0), rows[4] = float[4](-12.0, -4.0, 4.0, 12.0);
         const vec2 across = vec2(-dv.y, dv.x) / e2s; // 4K px, unit: the baseline's normal (rows when level)
         vec4 sum = vec4(0.0);
         float n = 0.0;

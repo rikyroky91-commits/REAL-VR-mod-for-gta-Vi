@@ -35,8 +35,10 @@ jobs:
           sudo apt-get install -y -qq clang-18 lld-18 llvm-18-dev curl unzip python3 zlib1g-dev glslang-tools spirv-tools
           echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
 
-      - name: Regenerate mvfg shaders (holes + sharp in mvfg_classic.comp)
-        run: bash native/m3b3/gen_mvfg_spv_h.sh
+      - name: Regenerate mvfg and vrstereo shaders
+        run: |
+          bash native/m3b3/gen_mvfg_spv_h.sh
+          bash native/m3b3/gen_vrstereo_spv_h.sh
 
       - name: Prepare both SDKs (v0.50 + 14.42 CRT, v0.42 + AGC stubs)
         run: bash toolchain/setup.sh

@@ -351,9 +351,19 @@ static int gp_psp_over(int i, char *name, size_t cap) {
  * console not known. The player's own Render resolution (/data/vivr/ps5-fg-patch-res-*) is a flat launch's. Its patch
  * id into id ("" = none); 1: PSSR kept */
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
-/* a Pro's VR default (owner 2026-12-04): at PSSR 45 % the head-turn hitches were gone, 0-6 game overruns a 20 s pan
- * against 130-140 at 52 % (docs/vr-tests.md). native/m3b3/vr.inc VR_PSSR_DEFAULT is the same */
-#define GP_VR_PSSR_DEFAULT 52
+#define GP_VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz"
+static int gp_vr_120hz(void) {
+    float hz = 120.0f;
+    FILE *f = fopen(GP_VR_HZ_FLAG, "r");
+    if (f) {
+        if (fscanf(f, "%f", &hz) != 1)
+            hz = 120.0f;
+        fclose(f);
+    }
+    return hz >= 119.0f;
+}
+/* a Pro's VR default: PSSR 45 % at 120 Hz (40 fps real base), PSSR 52 % at 90 Hz (30 fps base) */
+#define GP_VR_PSSR_DEFAULT 45
 /* the PSSR rungs. 52 is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was chosen
  * against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that fix). 60 is
  * 2304x1296, the menu's EXTREME (owner 2026-12-07; 67 %, the game's own 2560x1440, was judged overkill) */
@@ -377,7 +387,7 @@ static int gp_vr_res(int model, char *id, size_t cap, int say) {
         p = 0;
     }
     if (p <= 0 && model == GP_MODEL_PRO)
-        p = GP_VR_PSSR_DEFAULT;
+        p = gp_vr_120hz() ? 45 : 52;
     if (gp_vr_pssr_scale(p)) {
         snprintf(id, cap, "pssr-%d", p);
         if (say)
@@ -687,7 +697,7 @@ int one_patch_game(int pid) {
             size_t cap = sizeof(vr_off);
             if (gp_on(off)) {
                 /* switched off for VR: listed */
-            } else if (gp_vr_pro_out(id, model) && !gp_on(on)) {
+            } else if (gp_vr_pro_out(id, model) && !gp_vr_120hz() && !gp_on(on)) {
                 list = vr_pro_out, cap = sizeof(vr_pro_out); /* a Pro's default: listed apart */
             } else if (gp_psp_over(i, psp, sizeof(psp))) {
                 if (!said)
@@ -743,6 +753,18 @@ int one_patch_game(int pid) {
                     out("game patches: 120 Hz output is FORCED and no frame-rate patch is on: \"%s\" switched on "
                         "automatically - as shipped the game is timed for 30 fps and runs fast at 40 (the menu's Frame "
                         "rate picks another)\n", GP_PATCHES[i].name);
+            }
+    /* 120 Hz VR (40 fps real -> 120 Hz headset): unlock the game's 30 fps step with fps-full (fps + flip(0))
+     * so GTA VI measures its real delta-time cleanly at 40 fps while TV bus 0 stays at 60 Hz; vr.inc's
+     * g_vr_game_period (1/40 s on the 120 Hz VR vblank grid) holds the game smoothly to 40.0 fps. */
+    if (!fps && vr && gp_vr_120hz() && !up_wants_site(GP_STEP_SITE, 4))
+        for (int i = 0; i < GP_COUNT; i++)
+            if (strcmp(GP_PATCHES[i].id, "fps-full") == 0 && !want[i]) {
+                want[i] = 1;
+                n++;
+                if (!said)
+                    out("game patches: VR 120 Hz (40->120): \"%s\" switched on automatically (40 fps real base, "
+                        "TV bus 0 kept at 60 Hz)\n", GP_PATCHES[i].name);
             }
     /* the PS Patch System's own "120 Hz forced" (its Settings): the TV at 120 Hz from launch, where the stock game's
      * 30 fps lock (every second vblank) lets it run 60 fps - twice its speed, as it steps its world per frame - until
