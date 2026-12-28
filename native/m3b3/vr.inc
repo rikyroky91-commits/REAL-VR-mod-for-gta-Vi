@@ -46,7 +46,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_SWAPRB_FLAG VIVR_DIR "ps5-fg-vr-swaprb"
 #define VR_8BIT_FLAG VIVR_DIR "ps5-fg-vr-8bit" /* eye layers 8:8:8:8 instead of 2:10:10:10 (Hmd2's panel); read when the output starts */
 #define VR_IPD_FLAG VIVR_DIR "ps5-fg-vr-ipd" /* the eye baseline in mm, live; 0 = flat */
-#define VR_IPD_DEFAULT 42.0f /* balanced Z3D baseline: strong 3D depth with 33% narrower close-up disocclusion holes */
+#define VR_IPD_DEFAULT 36.0f /* clean Z3D baseline: natural 3D depth with minimal close-up disocclusion */
 #define VR_SHARP_FLAG VIVR_DIR "ps5-fg-vr-sharp" /* contrast-adaptive sharpening of the eye pairs, 0 .. 1, live */
 #define VR_SHARP_DEFAULT 0.35f
 #define VR_WHITE_FLAG VIVR_DIR "ps5-fg-vr-white" /* HDR output: the nits shown as the headset's white, live */
@@ -66,7 +66,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
  * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
-#define VR_CAP_DEFAULT 22.0f /* tight soft-knee close-up cap: keeps ~75% mid/far 3D while slashing close halos 3-4x */
+#define VR_CAP_DEFAULT 14.0f /* monotonic soft-knee close-up cap: clean 3D depth with ~4-5 px max per-eye disocclusion */
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
@@ -107,7 +107,7 @@ static volatile uint64_t g_vr_ads_until = 0; /* tsc: L2 held until about then (m
  * the depth at its extreme; leaning back 10-20 cm while aiming "felt better than the default" (owner 2026-12-11).
  * cm, 0 = off. Live */
 #define VR_AIM_BACK_FLAG VIVR_DIR "ps5-fg-vr-aim-back"
-#define VR_AIM_BACK_DEFAULT 20.0f
+#define VR_AIM_BACK_DEFAULT 0.0f
 static volatile float g_vr_aim_back = VR_AIM_BACK_DEFAULT * 0.01f; /* metres */
 /* SCOPE VIEW: in first person, while the game's field of view is under VR_SCOPE_FOV_DEG (a scope: the FOV patch's
  * wrapper leaves that as the game has it while aiming, patches/make_xml.py fov_vr70, same threshold), the picture is
@@ -3477,7 +3477,7 @@ static bool vr_record_begin(uint64_t seq)
         const float step = s_cap_t ? (float)TSC_NS(s_cap_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
         s_cap_t = now;
         s_ads_mix = target > s_ads_mix ? fminf(target, s_ads_mix + step) : fmaxf(target, s_ads_mix - step);
-        const float ads_cap = fminf(g_vr_cap, 12.0f);
+        const float ads_cap = fminf(g_vr_cap, 5.0f);
         const float eff_cap = g_vr_cap + (ads_cap - g_vr_cap) * s_ads_mix;
         pc.cap = eff_cap * (float)g_vr_eye_w / 1920.0f;
     }

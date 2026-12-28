@@ -778,7 +778,7 @@ void main()
         // Fast, mirror-free clean background fill: sample 3 strictly-background taps stepped past the
         // foreground silhouette using direct dmap loads (no mirror ghost reflection, no foreground bleed,
         // ~4x cheaper than v18's disparity()-in-loop fill so 45->90 Hz stays at ~9.5 ms GPU wait).
-        const float cols[3] = float[3](2.5, 5.5, 9.5);
+        const float cols[3] = float[3](2.0, 4.5, 7.5);
         vec4 sum = vec4(0.0);
         float n = 0.0;
         for (int i = 0; i < 3; ++i)
@@ -790,7 +790,7 @@ void main()
                 n += 1.0;
             }
         }
-        c = n > 0.0 ? sum / n : frame_at(q0 + (mm + hole * 2.5 - ex) * dv);
+        c = n > 0.0 ? sum / n : frame_at(q);
     }
     else if (hole != 0.0)
     {

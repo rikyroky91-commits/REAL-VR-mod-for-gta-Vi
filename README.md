@@ -7,15 +7,15 @@
   <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License: GPL-3.0">
 </p>
 
-# VIVR — VR for VI (EU `PPSA01547` · `01.003.001` · FW `14.42` Port)
+# VIVR for 14.42 and PPSA01547
 
-**Play GTA VI in PlayStation VR2 on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: real-depth Stereo 3D at **`45 → 90 Hz` (`2×`)**, 6DoF head tracking, PS VR2 Sense controller support, eye-tracked foveated sharpening, and a full in-headset neon mod menu.
+**Play GTA VI in PlayStation VR2 on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: real-depth Stereo 3D at **`45 → 90 Hz` (`2×`)**, anti-ghosting Z3D pipeline, `92°` VR first-person FOV, 6DoF head tracking, PS VR2 Sense controllers, eye-tracked foveated sharpening, and a full in-headset neon mod menu.
 
-> **Upstream project:** This repository is the **EU `PPSA01547` (`01.003.001`) + FW `14.42` port** of [thenayr/vivr](https://github.com/thenayr/vivr), built on [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). Tested live on **PS5 Pro (FW `26.08-14.42.00`) + PS VR2 + Sense controllers**.
+> **Upstream project:** This repository is an enhanced port of [thenayr/vivr](https://github.com/thenayr/vivr) (originally targeting US `PPSA38500` `01.002.001` on FW `13.60`), built on [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). Tested live on **PS5 Pro (`26.08-14.42.00`) + PS VR2 + Sense controllers**.
 
 ## Contents
 
-- [What's new in the EU PPSA01547 / 14.42 port](#whats-new-in-the-eu-ppsa01547--1442-port)
+- [Differences and improvements vs upstream VIVR](#differences-and-improvements-vs-upstream-vivr)
 - [Gameplay showcase](#gameplay-showcase)
 - [What it is](#what-it-is)
 - [Disclaimer](#disclaimer)
@@ -32,25 +32,24 @@
 - [Building from source](#building-from-source)
 - [Credits and license](#credits-and-license)
 
-## What's new in the EU PPSA01547 / 14.42 port
+## Differences and improvements vs upstream VIVR
 
-- **Full EU `PPSA01547` (`01.003.001`) game port:** All 42 patches / 125 memory sites ported and byte-verified (`patches/PPSA01547.xml` + `native/one/game_patches.h`), including EU PSSR early-snapshot GOTs, camera & look hooks, player/vehicle pointers, menu/wheel flag, heat haze toggle, and automatic 4K UI layer discovery.
-- **PS5 Firmware `14.42` (`26.08-14.42.00`) VR runtime profile:** Complete verified `libSceHmd2.sprx`, `libSceVrTracker2.sprx`, and `SceSysAvControl.elf` offsets.
-- **`45 → 90 Hz` (`2×`) VR pipeline on PS5 Pro:** Runs the game at a locked **45 fps real base** with **1 generated frame per real frame** (`50%` real frames in the headset, `~9.5 ms` GPU wait, `0` skips/drops) using `PSSR 40%` (`1536×864` → 4K), `pssr-lodbias`, `vol-low`, and `fps-full` while keeping TV bus 0 cleanly at 60 Hz.
-- **Anti-ghosting Z3D stereo & motion pipeline:**
-  - Fast 2D edge-only 4K color snapping (`vrstereo.comp`) with background anti-fringe bias so close objects never drag background halos sideways.
-  - Mirror-free 3-tap clean background disocclusion fill (eliminates double-image mirror reflections next to people, objects, and weapons).
-  - Smooth Reinhard soft-knee disparity compression (`IPD 42 mm`, `cap 22 px`, `ADS cap 12 px` — all live-adjustable in-headset).
-  - Undilated motion/depth scattering and close-range `stabz` trail removal (`< 3.5 m`) in `mvfg_classic.comp`, plus color-disagreement double-image collapse.
-- **VR comfort & controls:**
-  - Wide **`92°` vertical (`~123°` horizontal)** first-person VR FOV (live-configurable via `/data/vivr/ps5-fg-vr-fp-fov`).
-  - Natural **`GUN`** head-aim + **`HEAD`** movement direction by default (automatically adapts when entering vehicles).
-  - Automatic first-person restoration after shops, wardrobes, or cutscenes (respecting manual `R3 + D-pad right` 3rd-person toggles).
-  - Locale-safe decimal parsing (`,` and `.`) and automated GitHub Actions builds (`ps5-vi-vr-eu.elf` + `vr-enable-eu.elf`).
+| Area | Upstream `thenayr/vivr` | **VIVR for 14.42 and PPSA01547** |
+|---|---|---|
+| **Game Title & Version** | US `PPSA38500` (`01.002.001`) | **EU `PPSA01547` (`01.003.001`)** — all 42 patches / 125 memory sites ported & byte-verified (`patches/PPSA01547.xml` + `native/one/game_patches.h`) |
+| **PS5 Firmware Support** | Reference `13.60` (experimental `7.20`–`13.42`) | **Native `14.42` (`26.08-14.42.00`)** verified profile for `libSceHmd2.sprx`, `libSceVrTracker2.sprx`, and `SceSysAvControl.elf` (plus upstream profiles preserved) |
+| **VR Frame Rate & Pipeline** | `30 fps` real → `90 Hz` (`3×`, 2 generated frames per real frame) | **`45 fps` real → `90 Hz` (`2×`, only 1 generated frame per real frame!)** — 50% real frames in headset, 33% shorter motion vectors, `~9.5 ms` GPU wait, `0` skips/drops on PS5 Pro (`PSSR 40%` `1536×864`, `vol-low`, `pssr-lodbias`, `fps-full`, TV bus 0 kept at 60 Hz) |
+| **Stereo Disocclusion & Ghosting (`vrstereo.comp`)** | Mirror texture reflection (`MIRROR`) + hard linear disparity cap (`IPD 63 mm`, `cap 160 px`) | **Mirror-free 3-tap clean background fill** (no ghost reflections), **fast 2D edge-only 4K color snap with anti-fringe bias**, **monotonic Reinhard soft-knee compression** (`IPD 36 mm`, `cap 14 px`, **ADS `cap 5 px`** for ghost-free weapons) |
+| **Motion-Vector Frame Gen (`mvfg_classic.comp`)** | 5-tap dilated `stabz` + `2×2` splat + missing `mvfg.comp` occlusion guards | **Exact undilated depth & motion (`d0`, `m0`)**, `1×1` splat for slow objects, **close-range `stabz` trail removal (`< 3.5 m`)**, plus ported 4-neighbor occlusion check, `visB` undilated check, and color-disagreement double-image collapse |
+| **First-Person VR FOV** | Fixed `74.3°` vertical floor | **Wide `92°` vertical (`~123°` horizontal)** VR FOV via live-configurable EU `FOV0` cave (`/data/vivr/ps5-fg-vr-fp-fov`), eliminating vertical black bars |
+| **Aiming & Walking Defaults** | Body-relative walking + `AIM` mode + `15 cm` aim pull-back | Natural **`GUN` head-aim + `HEAD` run direction** by default (auto-switches in vehicles), **`Aim pull-back = OFF`** so weapons never clip/vanish in ADS, and ADS disparity automatically eased to `5 px` |
+| **Auto First-Person Recovery** | One-shot at game start (`R3 + D-pad right` emulation) | **Direct native EU `vr_fp_ctrl()` switch** with continuous auto-restore 2.5 s after exiting shops, wardrobes, or cutscenes (respecting manual `R3 + D-pad right` 3rd-person toggle) |
+| **PSSR Early-Snapshot & 4K UI** | US `PPSA38500` GOTs & static UI addresses | Verified EU `PPSA01547` PSSR early-snapshot GOTs (`0xa347458`/`0xa347460`), EU menu/wheel flag (`0x0ad0e3dc`), EU player/vehicle pointers, and automatic 4K UI layer discovery |
+| **Locale & Build Pipeline** | Period-only decimal parsing; manual local build | **European comma/dot locale fix** (`',' → '.'` in `vr_read_number()`), plus automated **GitHub Actions CI** compiling shaders (`mvfg` + `vrstereo`) and packaging validated `ps5-vi-vr-eu.elf` + `vr-enable-eu.elf` |
 
 ## Gameplay showcase
 
-> Demo clips recorded on **PS5 Pro (`14.42`) + PS VR2** at `45 → 90 Hz` (`2×`) are stored in [`docs/media/`](docs/media/) (coming right up after capture processing).
+> Demo clips recorded on **PS5 Pro (`14.42`) + PS VR2** at `45 → 90 Hz` (`2×`) will be embedded here in [`docs/media/`](docs/media/) as soon as the gameplay capture is processed.
 
 ## What it is
 
