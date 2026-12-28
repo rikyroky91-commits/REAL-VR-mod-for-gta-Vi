@@ -492,7 +492,7 @@ static volatile float g_vr_tan_scale = 1.0f; /* `auto <scale>`: the window's siz
  * is the flipped one with the menu in it, and the depth is the last world frame's (or what GTA reuses its memory for),
  * which split the menu into two images */
 #define VR_MENU_SCALE_FLAG VIVR_DIR "ps5-fg-vr-menu-scale"
-#define VR_MENU_SCALE_DEFAULT 0.6f
+#define VR_MENU_SCALE_DEFAULT 0.48f
 #define VR_MENU_ENTER 6u /* ~0.2 s: a hitch or a camera cut does not resize the window */
 #define VR_MENU_LEAVE 3u
 static volatile float g_vr_menu_scale = VR_MENU_SCALE_DEFAULT;
@@ -2850,9 +2850,14 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             /* EU PPSA01547: without external "First person FOV (VR 70)" patch, stock first person is ~53.7 deg tall
              * (leaving thick black borders around PS VR2's ~110 deg lenses). Lift to >= g_vr_min_fov (70 deg default)
              * when not looking through a narrow scope (fv >= 20 deg). */
-            if (!g_vr_fp_patch && fv >= 20.0f && now >= __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED))
+            if (!g_vr_fp_patch && fv >= 16.0f)
             {
-                want = g_vr_min_fov > 1.0f ? g_vr_min_fov : VR_MIN_FOV_DEFAULT;
+                /* EU PPSA01547: stock first person is ~53.7 deg tall; lift to VR_MIN_FOV_DEFAULT on foot,
+                 * and hold a natural ~52 deg sight picture during ADS (L2) so the weapon stays visible instead
+                 * of collapsing to 18.7 deg or zoom-cropping inside a 92 deg window. */
+                want = now < __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED)
+                           ? 52.0f
+                           : (g_vr_min_fov > 1.0f ? g_vr_min_fov : VR_MIN_FOV_DEFAULT);
             }
             const uint64_t vc = g_vr_fp_patch ? vr_fp_ctrl() : 0u;
             const bool rest = vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2 && !vr_seated() &&
@@ -3360,9 +3365,9 @@ static bool vr_record_begin(uint64_t seq)
         g_vr_aim_keep_deg = vfov * 57.29578f; /* aiming keeps it (VR_AIM_ZOOM_FLAG off) */
     if (scoped)
         vfov = u * VR_SCOPE_SCALE;
-    else if (g_vr_aim_zoom || !g_vr_fp_patch)
-    { /* aim zoom (VR_AIM_ZOOM_FLAG, or EU without external FOV patch): the window's size from before L2, while held
-       * and until the game's view is back to it after (1.5 s at most), so ADS never shrinks the VR window to 18 deg */
+    else if (g_vr_aim_zoom)
+    { /* aim zoom (VR_AIM_ZOOM_FLAG): the window's size from before L2, while held and until the game's view is back to
+       * it after (1.5 s at most) */
         static float s_win = 0.0f;
         static uint64_t s_aim_tsc = 0;
         const uint64_t t = tsc();
