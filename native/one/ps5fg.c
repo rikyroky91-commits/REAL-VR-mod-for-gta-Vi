@@ -1261,8 +1261,7 @@ int main(void) {
                "launch it again.");
         return 1;
     }
-    /* install_cam_hook disabled on PPSA01547 EU flat port (Stage 2 VR) */
-    (void)&install_cam_hook;
+    install_cam_hook(pid, base); /* Stage 2 VR: EU PPSA01547 live-verified sites (guarded by original-byte checks) */
     vr_hmd_note();               /* before the module: its VR thread reads it */
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");

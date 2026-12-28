@@ -23,7 +23,7 @@
 #define OUT_DIR VIVR_DIR "ps5-vi-vr"
 #define LOG_PATH OUT_DIR "/vr-enable.txt"
 #define DISABLE_PATH OUT_DIR "/vr-disable"
-#define TITLE_ID "PPSA38500"
+#define TITLE_ID "PPSA01547"
 #define VR_BIT 0x400
 
 typedef struct notify_request {

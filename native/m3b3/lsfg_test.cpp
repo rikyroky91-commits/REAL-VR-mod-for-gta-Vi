@@ -2331,7 +2331,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         }
 #endif
         startup_stamp("generators' pipelines");
-#if G6_VR && 0 /* EU PPSA01547 flat build: skip VR eye buffers & thread (Stage 2 VR) */
+#if G6_VR /* Stage 2 VR enabled on EU PPSA01547 */
         vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
         {
             size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;

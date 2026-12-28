@@ -1,0 +1,85 @@
+name: Build PPSA01547 EU VR payloads (ps5-vi-vr-auto + vr-enable)
+
+on:
+  push:
+    branches:
+      - "feature/ppsa01547-vr"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PS5SX2_COMMIT: 6c3a620f1b09f579990c219f815067faf5b7cd41
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: Swordpdf/PS5SX2
+          ref: ${{ env.PS5SX2_COMMIT }}
+          path: toolchain/PS5SX2
+          sparse-checkout: |
+            ps5/proto/native
+            ps5/coreorbis/orbis-shims
+            3rdparty/vulkan/include
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq clang-18 lld-18 llvm-18-dev curl unzip python3 zlib1g-dev
+          echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+      - name: Prepare both SDKs (v0.50 + 14.42 CRT, v0.42 + AGC stubs)
+        run: bash toolchain/setup.sh
+
+      - name: Regenerate EU reghook_blob.h
+        env:
+          PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk
+          LLVM_BIN: /usr/lib/llvm-18/bin
+        run: bash native/m2r/build.sh
+
+      - name: Build EU vr-enable.elf (PPSA01547)
+        env:
+          PS5_PAYLOAD_SDK: ${{ github.workspace }}/toolchain/ps5-payload-sdk
+        run: bash native/vr-enable/build.sh
+
+      - name: Build EU VR module and loader (native/one/ps5-fg-tester.elf)
+        run: SKIP_SPV_GEN=1 bash toolchain/build-all.sh
+
+      - name: Module build log
+        if: always()
+        run: |
+          grep -E 'error|undefined|unresolved' toolchain/module-build.log | head -40 || true
+          tail -20 toolchain/module-build.log || true
+
+      - name: Validate ELF64 framing and collect checksums
+        run: |
+          mkdir -p dist-ppsa01547-vr
+          cp native/one/ps5-fg-tester.elf dist-ppsa01547-vr/ps5-vi-vr-eu.elf
+          cp native/vr-enable/vr-enable.elf dist-ppsa01547-vr/vr-enable-eu.elf
+          python3 - dist-ppsa01547-vr/ps5-vi-vr-eu.elf dist-ppsa01547-vr/vr-enable-eu.elf <<'PY'
+          import struct, sys
+          for path in sys.argv[1:]:
+              b = open(path, "rb").read()
+              assert len(b) >= 64 and b[:6] == b"\x7fELF\x02\x01"
+              shoff, = struct.unpack_from("<Q", b, 40)
+              shentsize, shnum = struct.unpack_from("<HH", b, 58)
+              assert shentsize == 64 and shnum > 0 and shoff + shnum * shentsize == len(b)
+              print(f"OK {path}: {len(b)} bytes, exact_end=True")
+          PY
+          python3 native/one/scrub.py --check dist-ppsa01547-vr/ps5-vi-vr-eu.elf "$(whoami)"
+          grep -aq '/data/vivr/' dist-ppsa01547-vr/ps5-vi-vr-eu.elf
+          (cd dist-ppsa01547-vr && sha256sum *.elf > SHA256SUMS && cat SHA256SUMS)
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ppsa01547-vr-payloads
+          path: dist-ppsa01547-vr/
+          retention-days: 14

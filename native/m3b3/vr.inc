@@ -191,10 +191,10 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * degrees) through: never written, so 0. VR_VA_FOV_UNZOOMED: that patch's unzoomed field of view (degrees tall; 0 =
  * not first person). Both game .bss the game leaves alone (reg_shared.h) */
 #define VR_AIM_ZOOM_FLAG VIVR_DIR "ps5-fg-vr-aim-zoom"
-#define VR_VA_FOV_ZOOM 0xe7c5fc0u
-#define VR_VA_FOV_UNZOOMED 0xe7c5fc4u
-#define VR_VA_FOV_AIM 0xe7c5fbcu /* float: the field of view aiming in first person is raised to, else 0 (the FOV wrapper) */
-static_assert(VR_VA_FOV_AIM + 4u <= VR_VA_FOV_ZOOM && VR_VA_FOV_AIM >= 0xe7c55d8u,
+#define VR_VA_FOV_ZOOM 0x0e6e2f70u
+#define VR_VA_FOV_UNZOOMED 0x0e6e2f74u
+#define VR_VA_FOV_AIM 0x0e6e2f6cu /* float: the field of view aiming in first person is raised to, else 0 (the FOV wrapper) */
+static_assert(VR_VA_FOV_AIM + 4u <= VR_VA_FOV_ZOOM && VR_VA_FOV_AIM >= 0x0e6e2ed8u,
               "the aim field of view's word is not between the published inputs and the aim zoom's words");
 static_assert(VR_VA_FOV_UNZOOMED + 4u <= VR_VA_LOOK_SLOT, "the aim zoom's words overlap the look hook's slot");
 static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
@@ -1584,7 +1584,7 @@ static float vr_cam_turn(float *row, vr_pose *head_out)
  * as it is, and vr_cam_hook only tags it with the pose used here. The publisher writes the frame afresh at each call
  * (console 2026-12-06: it changed with every frame read), so the turn does not build up [INFERENCE: unless the game
  * derives the next frame from it] */
-#define VR_AIM_FRAME (GAME_BASE + 0xd826970ull)
+#define VR_AIM_FRAME (GAME_BASE + 0xd7427b0ull) /* EU PPSA01547 verified */
 static volatile bool g_vr_aim_on = false; /* aim not OFF (VR_HEAD_AIM_FLAG), head tracking on and the aim hook in */
 struct vr_aim_rec
 {
@@ -1626,10 +1626,10 @@ struct vr_aim_target
     float porig[3], pwrit[3]; /* its position before and as written */
 };
 static vr_aim_target g_vr_aim_tg[] = {
-    {0xadb8a30u, 0x180u, 2, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a30u, 0xd40u, 3, 0, {}, {}, 0, 0, 0, {}, {}},
-    {0xadb8a38u, 0x0d0u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a38u, 0x3b0u, 4, 0, {}, {}, 0, 0, 0, {}, {}},
-    {0xadb8a38u, 0x670u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a38u, 0x9a0u, 4, 0, {}, {}, 0, 0, 0, {}, {}},
-    {0xadb8a38u, 0xcd0u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xadb8a30u, 0x020u, 5, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xad0fd40u, 0x180u, 2, 0, {}, {}, 0, 0, 0, {}, {}}, {0xad0fd40u, 0xd40u, 3, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xad0fd48u, 0x0d0u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xad0fd48u, 0x3b0u, 4, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xad0fd48u, 0x670u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xad0fd48u, 0x9a0u, 4, 0, {}, {}, 0, 0, 0, {}, {}},
+    {0xad0fd48u, 0xcd0u, 4, 0, {}, {}, 0, 0, 0, {}, {}}, {0xad0fd40u, 0x020u, 5, 0, {}, {}, 0, 0, 0, {}, {}},
 };
 /* one copy's rows, turned by W = sum_k new_k (old_k .) - the published frame's turn. When the game left the rows as we
  * wrote them, the original from then is the base again, so the turn never builds up on itself */
@@ -1777,12 +1777,12 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
 #define VR_VA_PLAYER_VEHICLE 0xdcebce0ull
 static inline bool vr_seated(void)
 {
-    return *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_VEHICLE) != 0;
+    return false; /* EU PPSA01547: VR_VA_PLAYER_VEHICLE not yet ported */
 }
 /* the player's vehicle (0: on foot) */
 static inline uint64_t vr_vehicle(void)
 {
-    return *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_VEHICLE);
+    return 0; /* EU PPSA01547: VR_VA_PLAYER_VEHICLE not yet ported */
 }
 /* a two-wheeler: the vehicle's class (its vtable, + GAME_BASE) the Sanchez's (console 2026-12-11, read live: the
  * Sanchez 0xa38dcf8, the Infernus 0xa38d858 - the two differ in one entry, the class descriptor) or the one after it
@@ -1812,7 +1812,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         g_vr_look_yaw = 0.0f;
         return;
     }
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    const uint32_t now = (uint32_t)(TSC_NS(0, tsc()) / 1000000ull); /* EU PPSA01547: monotonic ms (VR_CAM_TIME_MS not yet ported) */
     /* seated in a vehicle (vr_seated): for VR_SEAT_FREE_MS the game's own auto-centre runs and the head sends nothing,
      * so the vehicle's camera turns to face forward; then the head's facing becomes straight ahead. Else the turn the
      * head had given the camera on foot stayed - seated looking aside, where the door was (console 2026-12-10, with
@@ -1977,8 +1977,7 @@ static volatile bool g_vr_phone_fov = false;
 #define VR_PHONE_STATE_GAP_NS 1500000000ull /* rides over an app's loading screen */
 static inline bool vr_phone_state_up(void)
 {
-    const uint8_t s = *(volatile uint8_t *)(uintptr_t)(GAME_BASE + VR_VA_PHONE_STATE);
-    return s == VR_PHONE_STATE_UP || s == VR_PHONE_STATE_APP;
+    return false; /* EU PPSA01547: VR_VA_PHONE_STATE not yet ported */
 }
 /* cm the drawn view eases back along the view while the phone is out (vr_cam_offset), so the phone GTA holds close
  * before its camera sits farther from the eyes (owner 2026-12-06: "pull the head back a couple inches when phone
@@ -2097,9 +2096,9 @@ static bool vr_6dof_hold(vr_pose *head)
  * +0x8a8 (the last one: kept on foot) under flag 0x20. Read live through two entries, an exit, a shop door and a
  * Triangle with nothing near (2026-12-06): 0x100000 from the entry's start (3.4 s before the seat: the walk, the door)
  * to 0.5 s after the seat, 0x20 seated, 0x200000 with 0x100000 getting out; the door and the empty press left 0 */
-#define VR_VA_REC_STRIDE 0xdcece4cull
-#define VR_VA_REC_SLOTS 0xdcece58ull
-#define VR_VA_REC_POOL 0xdcece68ull
+#define VR_VA_REC_STRIDE 0xdc0927cull /* EU PPSA01547 verified */
+#define VR_VA_REC_SLOTS 0xdc09288ull  /* EU PPSA01547 verified */
+#define VR_VA_REC_POOL 0xdc09298ull   /* EU PPSA01547 verified */
 #define VR_REC_ENTERING 0x100000u
 #define VR_REC_LEAVING 0x200000u
 #define VR_REC_SEATED 0x20u
@@ -2151,7 +2150,8 @@ static volatile float g_vr_fly_cam_dev = 0.0f, g_vr_fly_cam_jump = 0.0f;
 static volatile uint32_t g_vr_fly_cam_skips = 0, g_vr_fly_cam_restarts = 0;
 static bool vr_idle_offset(const float *f, float w[3])
 {
-    const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    (void)f; (void)w;
+    return false; /* EU PPSA01547: VR_VA_PLAYER_PED / VR_CAM_TIME_MS not yet ported */
     if ((g_vr_idle_hold <= 0.0f && !g_vr_cf_flying) || !g_vr_view_fp || ped < 0x100000000ull ||
         ped >= 0x80000000000ull)
     { /* the fly's hold runs with the idle hold off too */
@@ -2159,7 +2159,7 @@ static bool vr_idle_offset(const float *f, float w[3])
         g_vr_fly_cam_seed = false;
         return false;
     }
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    const uint32_t now = (uint32_t)(TSC_NS(0, tsc()) / 1000000ull); /* EU PPSA01547: monotonic ms (VR_CAM_TIME_MS not yet ported) */
     if (g_vr_cf_flying)
     { /* each call from its own frame: c110h moved every call of a game frame by the first call's move, and with the
        * other camera first the view jumped there for a frame ("i keep seeing it flash and pull me towards it and then
@@ -2436,7 +2436,7 @@ static bool vr_world_live(uint32_t now)
 static volatile uint32_t g_vr_fly_rag_frames = 0, g_vr_fly_rag3 = 0; /* since menu.inc's last fly line */
 static bool vr_ped_ragdoll(void)
 {
-    const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    return false; /* EU PPSA01547: VR_VA_PLAYER_PED not yet ported */
     if (ped < 0x100000000ull || ped >= 0x80000000000ull)
         return false;
     const uint64_t body = *(volatile uint64_t *)(uintptr_t)(ped + 0x38),
@@ -2448,7 +2448,7 @@ static bool vr_ped_ragdoll(void)
 /* COMFORT (no VR_COMFORT_OFF_FLAG): f = the game's own camera frame (rows right, forward, up of x y z w) */
 static void vr_cf_measure(const float *f)
 {
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    const uint32_t now = (uint32_t)(TSC_NS(0, tsc()) / 1000000ull); /* EU PPSA01547: monotonic ms (VR_CAM_TIME_MS not yet ported) */
     if (now == g_vr_cf_time)
         return;
     const float yaw = atan2f(-f[4], f[5]), pitch = asinf(f[6] > 1.0f ? 1.0f : (f[6] < -1.0f ? -1.0f : f[6]));
@@ -2724,7 +2724,7 @@ static void vr_cf_measure(const float *f)
  * forward row's z of the game's own frame (mode 6: its pitch includes the head's, which the input sent) */
 static void vr_ph_measure(float fz)
 {
-    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    const uint32_t now = (uint32_t)(TSC_NS(0, tsc()) / 1000000ull); /* EU PPSA01547: monotonic ms (VR_CAM_TIME_MS not yet ported) */
     if (now == g_vr_ph_prev_time)
         return;
     const float p = asinf(fz > 1.0f ? 1.0f : (fz < -1.0f ? -1.0f : fz));
@@ -3052,6 +3052,8 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
 /* the stub's target, mid-way through GTA's camera function: keeps every register the call may change (the function
  * holds values in xmm/ymm registers across this point), aligns the stack for the call, runs the replaced
  * instruction and goes on at the site's next one (GAME_BASE + VR_VA_CAM_SITE + 7) */
+extern "C" uint64_t g_vr_cam_ret = 0;
+extern "C" uint64_t g_vr_look_ret = 0;
 extern "C" void vr_cam_entry(void);
 __asm__(".pushsection .text.vr_cam_entry,\"ax\",@progbits\n"
         ".p2align 4\n"
@@ -3085,8 +3087,7 @@ __asm__(".pushsection .text.vr_cam_entry,\"ax\",@progbits\n"
         "  pop %rdi\n  pop %rsi\n  pop %rdx\n  pop %rcx\n  pop %rax\n"
         "  lea 128(%rsp), %rsp\n"
         "  mov 0x258(%rbx), %rax\n"
-        "  push $0xe784d3\n"
-        "  ret\n"
+        "  jmp *g_vr_cam_ret(%rip)\n"
         ".size vr_cam_entry, .-vr_cam_entry\n"
         ".popsection\n");
 
@@ -3125,8 +3126,7 @@ __asm__(".pushsection .text.vr_look_entry,\"ax\",@progbits\n"
         "  pop %r11\n  pop %r10\n  pop %r9\n  pop %r8\n"
         "  pop %rdi\n  pop %rsi\n  pop %rdx\n  pop %rcx\n  pop %rax\n"
         "  lea 128(%rsp), %rsp\n"
-        "  push $0x4f97490\n"
-        "  ret\n"
+        "  jmp *g_vr_look_ret(%rip)\n"
         ".size vr_look_entry, .-vr_look_entry\n"
         ".popsection\n");
 
@@ -3169,6 +3169,8 @@ static void vr_head_arm(bool vr_on)
         flog(VR_LOG, "head tracking: look input off (the game keeps the turn it has; the matrices turn again)\n");
     }
     /* the look hook is in whenever the head is: it keeps the game's auto-centre off in every aim mode */
+    g_vr_cam_ret = GAME_BASE + VR_VA_CAM_SITE + VR_CAM_SITE_LEN;
+    g_vr_look_ret = GAME_BASE + VR_VA_LOOK_SITE + VR_LOOK_SITE_LEN;
     static bool s_look_slot = false;
     if (s_look_slot != (on && look_hook))
     {
@@ -3387,12 +3389,8 @@ static bool vr_record_begin(uint64_t seq)
         const bool still = g_fg_zero_run >= FG_STALE_RUN;
         s_still = still ? s_still + 1u : 0u;
         s_moving = still ? 0u : s_moving + 1u;
-        const uint32_t gt = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
-        const uint64_t nt = tsc();
-        if (gt != s_gt || !s_gt_tsc)
-            s_gt = gt, s_gt_tsc = nt;
-        const bool clock_stopped = TSC_NS(s_gt_tsc, nt) > 250000000ull;
-        const bool wheel = (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + 0xadb71acull) & 4u) != 0u;
+        const bool clock_stopped = false; /* EU PPSA01547: VR_CAM_TIME_MS not yet ported */
+        const bool wheel = false;         /* EU PPSA01547: menu wheel flag not yet ported */
         const bool paused = wheel || (g_vr_paused ? s_moving < VR_MENU_LEAVE || clock_stopped
                                                   : s_still >= VR_MENU_ENTER || clock_stopped);
         if (paused != g_vr_paused)
@@ -5401,8 +5399,8 @@ static void vr_say_poll(void)
  * listed in VR_GAME_PATCHES_FILE): the buttons alone do other things. Not by reading the hook's bytes: the game's code pages are
  * execute-only, and that read crashed the game (console 2026-12-10). At most 3 presses a controller, 3 s apart.
  * [guess: a new controller each load] */
-#define VR_FP_REG_CNT 0xd827360ull
-#define VR_FP_REG_TBL 0xd827368ull
+#define VR_FP_REG_CNT 0xd7431a0ull /* EU PPSA01547 verified */
+#define VR_FP_REG_TBL 0xd7431a8ull /* EU PPSA01547 verified */
 #define VR_FP_KEY 0x2b95ea5eu
 #define VR_FP_HASH 0x572bd4u
 static uint64_t vr_fp_ctrl(void)
@@ -5491,18 +5489,18 @@ static bool vr_hmd_present(void)
  * 0x852f9a0 does, only with the renderer up, no reset pending or running and PSSR the active upscaler (kind 5);
  * again every 3 s while APPLIED differs, 8 times at most. The UI layer moves with the scale (upstream #183): HUD in
  * view is off from the request until the new scale runs, then on with that scale's layer (VR_UI_PSSR). */
-#define VR_VA_PSSR_WANT 0xe7c5fb0u
-#define VR_VA_PSSR_APPLIED 0xe7c5fb4u
-static_assert(VR_VA_PSSR_WANT >= 0xe7c55d8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
+#define VR_VA_PSSR_WANT 0x0e6e2f60u
+#define VR_VA_PSSR_APPLIED 0x0e6e2f64u
+static_assert(VR_VA_PSSR_WANT >= 0x0e6e2ed8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
               "the free .bss after mv_pub, below the FOV wrapper's floats");
 /* make_xml.py heat_haze_live: its stub answers "no heat-haze layer" while this byte is 1 (0 as the game starts;
  * vr_haze_poll) */
-#define VR_VA_HAZE_OFF 0xe7c5facu
-static_assert(VR_VA_HAZE_OFF >= 0xe7c55d8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
-#define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request */
-#define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset */
-#define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 */
-#define VR_UPSCALER_KIND (GAME_BASE + 0xb3d2158ull) /* the active upscaler's kind: 5 PSSR, 6 the fallback */
+#define VR_VA_HAZE_OFF 0x0e6e2f5cu
+static_assert(VR_VA_HAZE_OFF >= 0x0e6e2ed8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
+#define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request (unported EU) */
+#define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset (unported EU) */
+#define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 (unported EU) */
+#define VR_UPSCALER_KIND (GAME_BASE + 0xb32ed38ull) /* EU PPSA01547 verified: 5 PSSR, 6 fallback */
 /* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
  * the menu's PSSR row, menu.inc mvr_dflt) */
 #define VR_PSSR_DEFAULT 45
@@ -5572,6 +5570,7 @@ static void vr_pssr_live_poll(void)
     const uint64_t now = tsc();
     if (s_tries >= 8 || now < s_next)
         return;
+    return; /* EU PPSA01547: VR_RENDERER_UP / VR_RESET_PENDING / VR_IN_RESET not yet ported */
     const uint8_t up = *(volatile uint8_t *)(uintptr_t)VR_RENDERER_UP;
     const uint8_t pend = *(volatile uint8_t *)(uintptr_t)VR_RESET_PENDING;
     const uint8_t inr = *(volatile uint8_t *)(uintptr_t)VR_IN_RESET;
@@ -6140,8 +6139,6 @@ static void *vr_thread(void *arg)
 alignas(0x4000) static uint8_t g_vr_stack[256u * 1024u];
 static void vr_start(void)
 {
-    flog(VIVR_DIR "ps5-worker.txt", "vr: disabled in EU PPSA01547 flat build (Stage 2 VR)\n");
-    return;
     pthread_attr_t attr;
     pthread_t th = {};
     int rc_set = -99, rc_create = -99;
