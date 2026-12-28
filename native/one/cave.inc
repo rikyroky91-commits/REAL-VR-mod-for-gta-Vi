@@ -90,7 +90,7 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
     {
         struct stat st;
         if (stat(VIVR_DIR "ps5-fg-test-cavemove", &st) == 0 && ne < CL_MAX_EXTRA) {
-            extra[ne].va = 0x8f6a000u, extra[ne].len = 0x40u, ne++;
+            extra[ne].va = 0x8eca000u, extra[ne].len = 0x40u, ne++;
             out("code area: TEST " VIVR_DIR "ps5-fg-test-cavemove - the launch hook's usual place counts as taken\n");
         }
     }
