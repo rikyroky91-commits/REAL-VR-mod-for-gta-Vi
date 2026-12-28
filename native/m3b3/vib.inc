@@ -260,6 +260,11 @@ static void vib_hap_send(void)
  * alone */
 static void vib_install(void)
 {
+#if 1 /* EU PPSA01547 flat port: VIB_GOT / TRIG_GOT / AO2_GOT_SETATTR are unported NA offsets (0xa3ea540 matched a non-eboot pointer and hooked the wrong slot!) */
+    g_vib_hook_rc = 1;
+    flog(VIVR_DIR "ps5-worker.txt", "vibration: disabled on EU PPSA01547 flat port (NA GOT offsets not yet ported)\n");
+    return;
+#endif
     const bool logging = sw_on(VIB_LOG_FLAG);
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)VIB_GOT, t = *(volatile uint64_t *)(uintptr_t)TRIG_GOT;
     const uint64_t page = VIB_GOT & ~0x3fffull; /* TRIG_GOT and AO2_GOT_SETATTR share it */
