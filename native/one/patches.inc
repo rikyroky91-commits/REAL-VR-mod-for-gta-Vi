@@ -499,8 +499,6 @@ int one_patch_game(int pid) {
     const int wd = (memcmp(cd, sd_new, 4) == 0) ? 0 : wr((pid_t)pid, base + 0x0ab01fe0u, sd_new, 4);
     out("game patches: EU PPSA01547 40 fps unlock applied (rc=%d,%d,%d)\n", w0, w1, wd);
     return 1;
-#if 0
-    const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
     if (!base)
         return 0;
     static int loaded_for; /* the players' files: read once for a game process */
@@ -875,5 +873,4 @@ int one_patch_game(int pid) {
     gp_write_state();
     up_write_list();
     return 1;
-#endif
 }
