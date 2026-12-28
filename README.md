@@ -1,23 +1,22 @@
-<p align="center"><a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>&nbsp;&nbsp;<a href="https://discord.gg/VaUjGK9N9A"><img src="https://img.shields.io/badge/Discord-Join_the_server-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord: join the server" height="48"></a></p>
 <p align="center"><img src="docs/vivr-logo.png" alt="VIVR" width="520"></p>
 <p align="center">
-  <a href="https://github.com/thenayr/vivr/releases/latest"><img src="https://img.shields.io/github/v/release/thenayr/vivr?include_prereleases&sort=semver&label=release&color=d63fb5" alt="Latest release"></a>
-  <a href="#known-issues"><img src="https://img.shields.io/badge/status-experimental-e8590c" alt="Status: experimental"></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/PS5_Pro-supported-2ea043" alt="PS5 Pro: supported"></a>
-  <a href="#requirements"><img src="https://img.shields.io/badge/base_PS5-experimental-e8590c" alt="base PS5: experimental"></a>
+  <img src="https://img.shields.io/badge/Game-PPSA01547_(EU_01.003.001)-d63fb5" alt="Game: PPSA01547 EU 01.003.001">
+  <img src="https://img.shields.io/badge/PS5_Firmware-14.42-5865F2" alt="PS5 Firmware: 14.42">
+  <img src="https://img.shields.io/badge/PS5_Pro-45→90_Hz_(2×)_VR-2ea043" alt="PS5 Pro: 45 to 90 Hz 2x VR">
+  <img src="https://img.shields.io/badge/PS_VR2-Stereo_3D_%2B_Eye_Tracking-0070d1" alt="PS VR2 Stereo 3D + Eye Tracking">
+  <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License: GPL-3.0">
 </p>
 
-# VIVR — VR for VI
+# VIVR — VR for VI (EU `PPSA01547` · `01.003.001` · FW `14.42` Port)
 
-**VR for VI puts the game in your PlayStation VR2 headset:** stereo 3D at 90 Hz, head tracking, eye-tracked
-foveated sharpening and a full in-game menu, on a jailbroken PS5 Pro or PS5 with compatible PS VR2 libraries. It also adds
-frame generation on the TV, flight stick and steering wheel support, vehicle spawning and a set of built-in graphics
-patches.
+**Play GTA VI in PlayStation VR2 on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: real-depth Stereo 3D at **`45 → 90 Hz` (`2×`)**, 6DoF head tracking, PS VR2 Sense controller support, eye-tracked foveated sharpening, and a full in-headset neon mod menu.
 
-> **Experimental.** VIVR has been tested on one PS5 Pro. A base PS5 is supported but untested. Expect rough edges.
+> **Upstream project:** This repository is the **EU `PPSA01547` (`01.003.001`) + FW `14.42` port** of [thenayr/vivr](https://github.com/thenayr/vivr), built on [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). Tested live on **PS5 Pro (FW `26.08-14.42.00`) + PS VR2 + Sense controllers**.
 
 ## Contents
 
+- [What's new in the EU PPSA01547 / 14.42 port](#whats-new-in-the-eu-ppsa01547--1442-port)
+- [Gameplay showcase](#gameplay-showcase)
 - [What it is](#what-it-is)
 - [Disclaimer](#disclaimer)
 - [Requirements](#requirements)
@@ -31,8 +30,27 @@ patches.
 - [Logs](#logs)
 - [Uninstall](#uninstall)
 - [Building from source](#building-from-source)
-- [Support](#support)
 - [Credits and license](#credits-and-license)
+
+## What's new in the EU PPSA01547 / 14.42 port
+
+- **Full EU `PPSA01547` (`01.003.001`) game port:** All 42 patches / 125 memory sites ported and byte-verified (`patches/PPSA01547.xml` + `native/one/game_patches.h`), including EU PSSR early-snapshot GOTs, camera & look hooks, player/vehicle pointers, menu/wheel flag, heat haze toggle, and automatic 4K UI layer discovery.
+- **PS5 Firmware `14.42` (`26.08-14.42.00`) VR runtime profile:** Complete verified `libSceHmd2.sprx`, `libSceVrTracker2.sprx`, and `SceSysAvControl.elf` offsets.
+- **`45 → 90 Hz` (`2×`) VR pipeline on PS5 Pro:** Runs the game at a locked **45 fps real base** with **1 generated frame per real frame** (`50%` real frames in the headset, `~9.5 ms` GPU wait, `0` skips/drops) using `PSSR 40%` (`1536×864` → 4K), `pssr-lodbias`, `vol-low`, and `fps-full` while keeping TV bus 0 cleanly at 60 Hz.
+- **Anti-ghosting Z3D stereo & motion pipeline:**
+  - Fast 2D edge-only 4K color snapping (`vrstereo.comp`) with background anti-fringe bias so close objects never drag background halos sideways.
+  - Mirror-free 3-tap clean background disocclusion fill (eliminates double-image mirror reflections next to people, objects, and weapons).
+  - Smooth Reinhard soft-knee disparity compression (`IPD 42 mm`, `cap 22 px`, `ADS cap 12 px` — all live-adjustable in-headset).
+  - Undilated motion/depth scattering and close-range `stabz` trail removal (`< 3.5 m`) in `mvfg_classic.comp`, plus color-disagreement double-image collapse.
+- **VR comfort & controls:**
+  - Wide **`92°` vertical (`~123°` horizontal)** first-person VR FOV (live-configurable via `/data/vivr/ps5-fg-vr-fp-fov`).
+  - Natural **`GUN`** head-aim + **`HEAD`** movement direction by default (automatically adapts when entering vehicles).
+  - Automatic first-person restoration after shops, wardrobes, or cutscenes (respecting manual `R3 + D-pad right` 3rd-person toggles).
+  - Locale-safe decimal parsing (`,` and `.`) and automated GitHub Actions builds (`ps5-vi-vr-eu.elf` + `vr-enable-eu.elf`).
+
+## Gameplay showcase
+
+> Demo clips recorded on **PS5 Pro (`14.42`) + PS VR2** at `45 → 90 Hz` (`2×`) are stored in [`docs/media/`](docs/media/) (coming right up after capture processing).
 
 ## What it is
 
@@ -41,8 +59,9 @@ launch it in VR (VR switched on and a PS VR2 connected) or flat on the TV.
 
 **In the headset:**
 
-- **90 Hz from 30 fps.** The game is held at 30 frames a second, and a motion-vector frame generator makes the two
-  frames between each pair of real ones.
+- **90 Hz from 45 fps (`2×`) on PS5 Pro.** The game is paced evenly at 45 real frames per second, and the motion-vector
+  frame generator synthesizes 1 in-between frame per real frame for a locked 90 Hz VR output (with 30 → 90 Hz `3×` and
+  120 Hz options also available).
 - **Stereo 3D.** Each frame becomes a left and a right eye image, built from the game's own depth. 3D strength,
   nearest depth and screen size are adjustable.
 - **Head tracking and 6DoF.** Your head turns the game's camera; optionally leaning, crouching and stepping move it.
@@ -83,31 +102,20 @@ a Logitech G29 steering wheel for everything else, and your own XML patches with
 
 ## Requirements
 
-- **A PS5 Pro or PS5 with matching PS VR2 libraries.** 13.60 is the reference firmware. Experimental profiles cover
-  7.20/7.61, 8.40, 9.00, 10.00/10.01/10.20/10.40/10.60, 11.40/11.60, 12.20/12.40 and 13.00/13.20/13.42.
-  The contributor tested 10.40 on a base PS5. Other versions with the same libraries may match automatically.
-  There is no profile for 12.50–12.70. If no profile matches both libraries, VIVR notifies you and stays on TV.
-- **A jailbreak with kstuff**, and an ELF loader (elfldr on port 9021, or a payload manager).
-- **The game, version 01.002.001** (PPSA38500), with its own eboot.
-- **A PS VR2**, connected by USB and set up, for VR.
-- Optional: a PS4 / PS5 **flight stick** or a **Logitech G29** steering wheel.
+- **A PS5 Pro or PS5 on firmware `14.42` (`26.08-14.42.00`)** (verified on PS5 Pro `14.42`; upstream profiles for `7.20`–`13.60` are also preserved).
+- **A jailbreak with kstuff + ShadowMount+**, and an ELF loader (`elfldr` on port `9021`, or a payload manager).
+- **The EU game, `PPSA01547` version `01.003.001`** (with its own decrypted/mounted `eboot.bin`).
+- **A PS VR2**, connected by USB and powered **ON before launching the game**.
+- **HDR turned OFF** in PS5 Settings → Screen and Video → Video Output → HDR (strongly recommended: enables sharp Catmull-Rom filtering and cuts GPU overhead).
+- Optional: **PS VR2 Sense controllers**, a PS4 / PS5 **flight stick**, or a **Logitech G29** steering wheel.
 
 ## Install
 
-You need two files from the release: `vr-enable.elf` and `ps5-vi-vr-auto.elf`. Everything VIVR keeps on the console
-lives in `/data/vivr/`.
+You need two files from the build/release: `vr-enable-eu.elf` and `ps5-vi-vr-eu.elf`. Everything VIVR keeps on the console lives in `/data/vivr/`.
 
-1. **Mark the game as a PS VR2 app (once).** With the game closed, send `vr-enable.elf` to your ELF loader. It sets
-   the "PS VR2 supported" bit in the system's app database, backing the database up first to `/data/vivr/ps5-vi-vr/`.
-   A notification says whether it worked. A system database refresh can undo the bit (it was lost once after a
-   kstuff reinstall): a launch with the headset then stays on the TV with a notification, *no VR this time*; send
-   `vr-enable.elf` again.
-2. **Send `ps5-vi-vr-auto.elf`** once per console boot, or put it in your payload manager's autoload. It stays
-   resident and arms every game launch. Nothing else needs copying: the menu writes the settings, and every setting
-   has a default.
-3. **Start the game with the headset on.** VR and head tracking are on by default. The headset switches to the game
-   when you reach the game world; a few seconds later the menu opens by itself in the headset on the disclaimer
-   (first launch only): accept it with Cross. Hold the touchpad for 0.6 s to open the menu again.
+1. **Mark `PPSA01547` as a PS VR2 app (once).** With the game closed, send `vr-enable-eu.elf` to your ELF loader (`port 9021`). It sets the PS VR2 support bits (`ATTRIBUTE3 = 0xa400450`) in the system's app database, backing it up first to `/data/vivr/ps5-vi-vr/`.
+2. **Send `ps5-vi-vr-eu.elf`** to port `9021` with the game closed (wait ~15–20 seconds after closing a previous session before re-sending).
+3. **Turn your PS VR2 ON, then launch GTA VI (`PPSA01547`).** VR, `45 → 90 Hz` (`2×`), wide `92°` first-person FOV, and head tracking engage automatically when you enter the game world. Hold the touchpad for 0.6 s (or `L1 + R1 + touchpad click`) to open the in-headset menu.
 
 The game still launches flat whenever the PS VR2 is off or unplugged at launch, so you can play on the TV without
 changing anything. To stay on the TV with the headset on, set **VR headset** OFF, the first row of the menu's main page
@@ -231,14 +239,15 @@ patches, Spawn vehicles). Game patches holds the overlay, motion blur, skip intr
 resolution and draw distance), your own XML patches, VR settings (with VR graphics inside, to set them before a VR
 launch) and Peripherals.
 
-### Graphics presets (PS5 Pro)
+### Graphics presets (PS5 Pro — EU PPSA01547 `45 → 90 Hz` `2×`)
 
 | Preset | Render resolution | Graphics |
 |---|---|---|
-| PERFORMANCE | PSSR 35 % (1344×756) | the base PS5's preset, RT detail LOW |
-| **BALANCED** (default) | PSSR 45 % (1728×972) | the base PS5's preset, RT detail LOW |
-| QUALITY | PSSR 52 % (1984×1116) | the Pro's own preset and ray tracing |
-| EXTREME | PSSR 60 % (2304×1296) | the Pro's own preset and ray tracing: the sharpest, for light places; busy ones stutter |
+| PERFORMANCE | PSSR 35 % (1344×756) | base PS5 preset, RT detail LOW |
+| **DEFAULT (`45 → 90 Hz` `2×`)** | **PSSR 40 % (1536×864)** | base PS5 preset, low volumetrics, RT sun shadows off, `pssr-lodbias` |
+| BALANCED | PSSR 45 % (1728×972) | base PS5 preset, RT detail LOW |
+| QUALITY | PSSR 52 % (1984×1116) | Pro preset and ray tracing (best at 30 → 90 Hz) |
+| EXTREME | PSSR 60 % (2304×1296) | Pro preset and ray tracing: sharpest, heavy scenes may drop below 45 fps |
 
 PSSR upscales the render to 4K before the eye images are made. Changing any Pro setting makes the preset CUSTOM. A
 base PS5 has no presets: it renders at 1116p with TAA, with volumetrics low and a set of GPU headroom cuts on.
@@ -415,17 +424,13 @@ or the [Discord](https://discord.gg/VaUjGK9N9A)).
 [VR-DESIGN.md](VR-DESIGN.md) has the VR design and the measurements behind it. Working with an AI coding agent? Point
 it at [AGENTS.md](AGENTS.md).
 
-## Support
-
-**VIVR is free and will always be free.** It is made in spare time; if you enjoy it, you can buy me a coffee:
-
-<a href="https://buymeacoffee.com/thenayr"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" height="48"></a>
-
 ## Credits and license
 
 **License:** GPL-3.0-or-later ([LICENSE](LICENSE)).
 
 VIVR builds on, and took references from, these projects and people:
+
+- **[thenayr/vivr](https://github.com/thenayr/vivr)** — the original VIVR (VR for VI) project, PS VR2 stereo pipeline, head tracking, eye-tracked foveation, Sense / HOTAS / G29 support, and in-headset menu.
 
 - **[Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)** — the base: frame generation, the loader, the menu,
   FSR3 and LSFG support, by Swordpdf and the ps5-mvfg contributors. From its pull requests: native 13.60 support
