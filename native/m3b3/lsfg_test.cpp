@@ -1612,7 +1612,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         ftrunc(REP_LOG);
         ftrunc(VIVR_DIR "ps5-chain.txt");
         ftrunc(VIVR_DIR "ps5-worker.txt");
-#if G6_VR && 0 /* EU PPSA01547 flat build: skip VR eye buffers & thread (Stage 2 VR) */
+#if G6_VR
         /* one launch a file, the one before kept aside: appended across launches it reached 221 MB (2026-12-04) */
         (void)rename(VR_LOG, VR_LOG_PREV);
 #endif
@@ -1858,7 +1858,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
      * the menu's LSFG, CLEAN UI and LIGHT work on the TV (console 2026-12-04: they had stayed motion-vector) */
     lsfg::ShaderModules modules;
 #if G6_MVFG
-#if G6_VR && 0 /* EU PPSA01547 flat build: skip VR eye buffers & thread (Stage 2 VR) */
+#if G6_VR
     struct stat vr_st;
     const bool lsfg_wanted = stat(VR_OFF_FLAG, &vr_st) == 0 || !vr_hmd_present();
 #else

@@ -1421,6 +1421,8 @@ static void spawn_start(uint64_t hash, const char *name, uint64_t now)
 /* each pad read: the model streamed in yet? then the spawner, and the request released */
 static void spawn_step(uint64_t now)
 {
+    (void)now;
+    return; /* disabled on EU PPSA01547 flat port (NA offsets) */
     if (!g_spawn.active)
         return;
     const bool slot = (g_spawn.req & 0x3fffu) != 0;
@@ -1571,6 +1573,8 @@ static void fly_place(uint64_t ped, const float *pos, float yaw)
  * logs, on the pad thread */
 static void fly_tick(fly_nctx *ctx)
 {
+    (void)ctx;
+    return; /* disabled on EU PPSA01547 flat port (NA offsets) */
     if (!g_fly_tick_seen)
         g_fly_tick_seen = true;
     win_tick(); /* wheel.inc: the wheel's L3 window roll, R2 engine and L2 Auto Drive (each with its switch) */
@@ -1943,6 +1947,9 @@ static void fly_tasks_log(uint64_t ped, float z, bool fly, uint64_t now)
  * game) */
 static bool fly_step(const uint8_t *d, uint64_t now)
 {
+    (void)d;
+    (void)now;
+    return false; /* disabled on EU PPSA01547 flat port (NA offsets: FLY_VA_TIME_MS etc.) */
     const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_PLAYER);
     const uint32_t ms = *(volatile uint32_t *)(uintptr_t)(GAME_BASE + FLY_VA_TIME_MS);
     const bool seated = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_VEHICLE) != 0;
@@ -2531,8 +2538,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
 #endif
     if (!mask && !flying)
     {
-        hotas_apply(d, now); /* hotas.inc: the flight stick in a helicopter or a plane */
-        wheel_apply(d, now); /* wheel.inc: a steering wheel in any other vehicle */
+        /* hotas_apply / wheel_apply disabled on EU PPSA01547 flat port (NA HOTAS_VA_VEHICLE) */
     }
     if (tp_hide && !mask)
     {
