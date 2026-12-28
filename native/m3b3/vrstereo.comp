@@ -872,7 +872,7 @@ void main()
         if (on_side || on_sub)
         {
             const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
-            const float pad = on_sub ? 10.0 : 6.0;
+            const float pad = on_sub ? 14.0 : 6.0;
             float a = textureLod(ui, q * inv, 0.0).a;
             a = max(a, max(textureLod(ui, (q + vec2(pad, 0.0)) * inv, 0.0).a, textureLod(ui, (q - vec2(pad, 0.0)) * inv, 0.0).a));
             a = max(a, max(textureLod(ui, (q + vec2(0.0, pad)) * inv, 0.0).a, textureLod(ui, (q - vec2(0.0, pad)) * inv, 0.0).a));

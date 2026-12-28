@@ -687,6 +687,32 @@ void main()
         panelA = on_minimap(qA, 2.0);
         panelB = on_minimap(qB, 2.0);
     }
+    const float pq_scale = hdr() ? 2.15 : 1.0;
+    const vec4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
+    const vec3 dd = abs(a0.rgb - b0.rgb);
+    const float du = max(dd.r, max(dd.g, dd.b)) * pq_scale;
+    const float mlen = length(m);
+    /* Screen-space HUD & subtitle zones (verified from 4K EU PPSA01547 captures):
+     * - Top-left health/armor/focus bars: x [60..500], y [40..200]
+     * - Top-right wanted stars/cash/ammo: x [3240..3820], y [40..580]
+     * - Bottom-center subtitles:          x [640..3200], y [1740..2060]
+     * Reject warped samples qA/qB that land on static HUD/subtitle pixels (where frameA == frameB despite
+     * fast world motion) so HUD letters and bars never smear sideways across moving roads/backgrounds! */
+    const bool in_hud_zone =
+        (p.x >= 40 && p.x < 540 && p.y >= 30 && p.y < 230) ||
+        (p.x >= 3200 && p.x < 3835 && p.y >= 30 && p.y < 610) ||
+        (p.x >= 600 && p.x < 3240 && p.y >= 1700 && p.y < 2100);
+    if (in_hud_zone && mlen > 2.0)
+    {
+        const ivec2 ia = clamp(ivec2(round(qA)), ivec2(0), ivec2(int(pc.ow) - 1, int(pc.oh) - 1));
+        const ivec2 ib = clamp(ivec2(round(qB)), ivec2(0), ivec2(int(pc.ow) - 1, int(pc.oh) - 1));
+        const vec3 da = abs(fetch(frameA, ia).rgb - fetch(frameB, ia).rgb);
+        const vec3 db = abs(fetch(frameA, ib).rgb - fetch(frameB, ib).rgb);
+        if (max(da.r, max(da.g, da.b)) * pq_scale < 9.0)
+            panelA = true;
+        if (max(db.r, max(db.g, db.b)) * pq_scale < 9.0)
+            panelB = true;
+    }
     if (panelA != panelB)
         wA = panelA ? 0.0 : 1.0;
     both_vis = both_vis && !panelA && !panelB;
@@ -695,12 +721,9 @@ void main()
     /* Screen-space HUD and stationary shadow consistency.
      * In HDR10 ST.2084 PQ, 5..250 nits spans ~0.33 of [0,1], so scale PQ differences by 2.15x
      * to match SDR 8-bit perceptual contrast thresholds, and blend smoothly to avoid edge speckle. */
-    const float pq_scale = hdr() ? 2.15 : 1.0;
-    const vec4 a0 = fetch(frameA, p), b0 = fetch(frameB, p);
-    const vec3 dd = abs(a0.rgb - b0.rgb);
-    const float du = max(dd.r, max(dd.g, dd.b)) * pq_scale;
-    const float mlen = length(m);
-    if (du < 4.5 && mlen > 2.0)
+    if (in_hud_zone && du < 14.0 && mlen > 1.2)
+        o = pc.t < 0.5 ? a0 : b0;
+    else if (du < 4.5 && mlen > 2.0)
         o = (a0 + b0) * 0.5;
     else if (both_vis)
     {
