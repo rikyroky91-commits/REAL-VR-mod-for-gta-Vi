@@ -2765,7 +2765,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
        * stack copy drawn from here and the published frame the post effects test */
         static uint32_t s_cut_time = 0;
         static bool s_cut_on = false;
-        const uint32_t cn = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+        const uint32_t cn = (uint32_t)(TSC_NS(0, tsc()) / 1000000ull); /* EU PPSA01547: monotonic ms (VR_CAM_TIME_MS not yet ported) */
         if (g_vr_snap_pend)
         {
             g_vr_snap_pend = false;
