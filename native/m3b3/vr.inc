@@ -98,7 +98,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * Absent = right, "left", "both" = off (each eye half, as always). Live */
 #define VR_AIM_EYE_FLAG VIVR_DIR "ps5-fg-vr-aim-eye"
 #define VR_AIM_EYE_EASE_NS 150000000ull /* the shift moves over to the aiming eye in this long, and back */
-static volatile int g_vr_aim_eye = 1;        /* 1 = right, -1 = left, 0 = both */
+static volatile int g_vr_aim_eye = 0;        /* 1 = right, -1 = left, 0 = both (default: symmetric stereo) */
 static volatile bool g_vr_view_fp = false;   /* the game's view is first person (vr_poll_flag, [vr_fp_ctrl + 0x98] == 2) */
 static volatile uint64_t g_vr_ads_until = 0; /* tsc: L2 held until about then (menu.inc menu_pad_hook) */
 /* AIM PULL-BACK: while L2 is held in first person the camera eases back this far along the view (vr_cam_offset), on
@@ -344,7 +344,7 @@ static bool g_vr_fp_patch = false; /* the "First person" patch (fp-toggle) is in
 #define VR_HMD2_RESERVE (UINT64_C(160) << 20) /* left free by the eye buffer: Hmd2's 32 + 1 + 96 MiB at output start */
 #define VR_NBUF (VR_EYE_BASE + VR_EYES)
 #define VR_EYE_SCALE_FLAG VIVR_DIR "ps5-fg-vr-eye-scale" /* eye image resolution, 1.0 .. 1.5 (bigger = sharper); read once at stereo init */
-#define VR_EYE_SCALE_DEFAULT 1.4f /* console 2026-12-10: 1.40 (573 MiB) fits with and without Pro mode, the club at 90 flips */
+#define VR_EYE_SCALE_DEFAULT 1.0f /* EU PPSA01547 default 100% (1.40 overloaded GPU frame time / frame gen) */
 
 extern "C" int32_t sceSysmoduleLoadModule(uint16_t id);
 extern "C" int32_t sceUserServiceGetForegroundUser(int32_t *user);
@@ -5848,7 +5848,7 @@ static bool vr_poll_flag(void)
     {
         char t[SW_TEXT_MAX];
         const int n = sw_text(VR_AIM_EYE_FLAG, t, sizeof(t));
-        const int eye = n < 0 ? 1 : !strcmp(t, "left") ? -1 : !strcmp(t, "both") ? 0 : 1;
+        const int eye = n < 0 ? 0 : !strcmp(t, "left") ? -1 : !strcmp(t, "right") ? 1 : 0;
         if (eye != g_vr_aim_eye)
         {
             g_vr_aim_eye = eye;
@@ -5874,7 +5874,7 @@ static bool vr_poll_flag(void)
         else
         { /* absent: SMOOTH (owner 2026-12-11: "it should be the default"); "0" = OFF; empty = AIM (2) */
             const int na = sw_text(VR_HEAD_AIM_FLAG, t3, sizeof(t3));
-            const int m = na < 0 ? VR_AIM_LATE : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
+            const int m = na < 0 ? VR_AIM_LOOK : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
             want = m >= 1 && m <= VR_AIM_MODE_MAX;
             mode = want ? m : 2;
         }
