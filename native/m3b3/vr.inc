@@ -2152,6 +2152,7 @@ static bool vr_idle_offset(const float *f, float w[3])
 {
     (void)f; (void)w;
     return false; /* EU PPSA01547: VR_VA_PLAYER_PED / VR_CAM_TIME_MS not yet ported */
+    const uint64_t ped = 0;
     if ((g_vr_idle_hold <= 0.0f && !g_vr_cf_flying) || !g_vr_view_fp || ped < 0x100000000ull ||
         ped >= 0x80000000000ull)
     { /* the fly's hold runs with the idle hold off too */
@@ -2437,6 +2438,7 @@ static volatile uint32_t g_vr_fly_rag_frames = 0, g_vr_fly_rag3 = 0; /* since me
 static bool vr_ped_ragdoll(void)
 {
     return false; /* EU PPSA01547: VR_VA_PLAYER_PED not yet ported */
+    const uint64_t ped = 0;
     if (ped < 0x100000000ull || ped >= 0x80000000000ull)
         return false;
     const uint64_t body = *(volatile uint64_t *)(uintptr_t)(ped + 0x38),
