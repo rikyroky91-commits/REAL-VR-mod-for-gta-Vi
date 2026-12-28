@@ -176,14 +176,17 @@ void main()
             nz = v.y - 2.0 * float(held);
         }
         float z = z_own;
-        if (hi > lo * 1.015 + 1e-5)
+        /* Keep temporal depth hysteresis ONLY for distant thin geometry (hi < 0.04, > ~3.5 m: power lines,
+         * twigs against sky). For close/mid objects, people, arms, and weapons (hi >= 0.04), write exact
+         * undilated z_own directly: avoids binary hi/lo snapping and the 3-4 frame STAB_TO_FAR depth trail! */
+        if (hi < 0.04 && hi > lo * 1.015 + 1e-5)
         {
             nearer = (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
             z = nearer ? hi : lo;
             nz = nearer ? hi : 0.0;
             held = 0u;
         }
-        else if (nearer && held < hold && nz > hi * 1.015 + 1e-5)
+        else if (hi < 0.04 && nearer && held < hold && nz > hi * 1.015 + 1e-5)
         { // the raster missed the nearer surface this frame: keep it
             z = nz;
             f = was;
