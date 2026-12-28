@@ -645,7 +645,7 @@ static uint64_t fit_vblank(int32_t handle, int n, int32_t *rc_out)
  * bring-up, so it holds whoever applied the patch - the game's code itself cannot be read from inside the game (its
  * text is execute-only). The real-frame period is then never shorter than the game's frame: frame generation OFF
  * keeps the game's pace. */
-#define GT_STEP ((const volatile uint32_t *)(uintptr_t)0x0afab4a0ull) /* the game's frame step (data, RW segment) */
+#define GT_STEP ((const volatile uint32_t *)(uintptr_t)(GAME_BASE + 0x0ab01fe0ull)) /* EU PPSA01547 frame step (RW) */
 #define GT_STEP_STOCK 0x3d088889u   /* 1/30 s: as shipped */
 #define GT_STEP_PATCHED 0x39aec33eu /* what every frame-rate patch writes there (game_patches.h, the XML's) */
 static uint32_t g_game_fps = 0; /* the game's frame rate to keep; 0 = free (no cap of ours) */
@@ -657,10 +657,16 @@ static bool data_flag(const char *path)
 }
 static void game_fps_read(void)
 {
-    /* EU PPSA01547 flat port: NA GT_STEP (0x0afab4a0) is unmapped on ASLR FW 14.42; no fps patch applied -> stock 30 fps */
-    g_game_step = GT_STEP_STOCK;
-    g_game_fps = 30;
-    g_game_fps_why = "EU PPSA01547 flat build (no frame-rate patch applied: stock 30 fps)";
+    /* EU PPSA01547 (ASLR-safe GAME_BASE + 0x0ab01fe0): read live frame step written by one_patch_game */
+    g_game_step = *GT_STEP;
+    if (g_game_step == GT_STEP_STOCK)
+        g_game_fps = 30, g_game_fps_why = "EU PPSA01547 stock 30 fps (no unlock applied)";
+    else if (g_game_step != GT_STEP_PATCHED)
+        g_game_fps = 0, g_game_fps_why = "EU PPSA01547 frame step holds an unknown value - no cap of ours";
+    else if (data_flag(VIVR_DIR "ps5-fg-patch-fps-unlock") || data_flag(VIVR_DIR "ps5-fg-patch-fps-full"))
+        g_game_fps = 0, g_game_fps_why = "EU PPSA01547 unlocked: the game measures its frame time";
+    else
+        g_game_fps = 40, g_game_fps_why = "EU PPSA01547 40 fps unlock: the game measures its frame time, kept at 40";
     return;
     if (g_game_step == GT_STEP_STOCK)
         g_game_fps = 30, g_game_fps_why = "no frame-rate patch: the game steps its world per frame, timed for 30 fps";

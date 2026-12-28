@@ -466,11 +466,38 @@ static int gp_vr_pro_owns(const char *id, int vp, struct gp_vr_pro p) {
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
 int one_patch_game(int pid);
 int one_patch_game(int pid) {
-    (void)pid;
-    /* PPSA01547 EU flat port: skip all PPSA38500 game patches (unverified addresses on EU).
-     * PSSR off + TileHeap shrink are applied cleanly inside checks.inc using verified EU sites. */
-    out("game patches: skipped for PPSA01547 EU flat build\n");
     memset(g_gp_in, 0, sizeof(g_gp_in));
+    const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
+    if (!base)
+        return 0;
+    /* PPSA01547 EU: skip unported NA game patches, apply verified EU 40 fps frame-rate unlock writes
+     * (NOP both GT_STEP 1/30 s stores + lower data step 0x3d088889 -> 0x39aec33e) unless disabled by flag. */
+    struct stat ust;
+    if (stat(VIVR_DIR "ps5-fg-eu-no-unlock", &ust) == 0) {
+        out("game patches: EU PPSA01547 40 fps unlock disabled by flag\n");
+        return 1;
+    }
+    static const uint8_t s0_orig[8] = {0xc5, 0xfa, 0x11, 0x05, 0x37, 0x3d, 0xa6, 0x06};
+    static const uint8_t s1_orig[8] = {0xc5, 0xfa, 0x11, 0x05, 0x32, 0x42, 0xde, 0x06};
+    static const uint8_t sd_orig[4] = {0x89, 0x88, 0x08, 0x3d};
+    static const uint8_t nops[8]    = {0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
+    static const uint8_t sd_new[4]  = {0x3e, 0xc3, 0xae, 0x39};
+    uint8_t c0[8], c1[8], cd[4];
+    if (rd((pid_t)pid, base + 0x0409e2a1u, c0, 8) != 0)
+        return 0; /* code not readable yet */
+    if (rd((pid_t)pid, base + 0x03d1dda6u, c1, 8) != 0 || rd((pid_t)pid, base + 0x0ab01fe0u, cd, 4) != 0)
+        return 0;
+    const int ok0 = (memcmp(c0, s0_orig, 8) == 0 || memcmp(c0, nops, 8) == 0);
+    const int ok1 = (memcmp(c1, s1_orig, 8) == 0 || memcmp(c1, nops, 8) == 0);
+    const int okd = (memcmp(cd, sd_orig, 4) == 0 || memcmp(cd, sd_new, 4) == 0);
+    if (!ok0 || !ok1 || !okd) {
+        out("game patches: EU PPSA01547 unlock byte check mismatch (ok=%d,%d,%d), skipped\n", ok0, ok1, okd);
+        return 1;
+    }
+    const int w0 = (memcmp(c0, nops, 8) == 0) ? 0 : wr((pid_t)pid, base + 0x0409e2a1u, nops, 8);
+    const int w1 = (memcmp(c1, nops, 8) == 0) ? 0 : wr((pid_t)pid, base + 0x03d1dda6u, nops, 8);
+    const int wd = (memcmp(cd, sd_new, 4) == 0) ? 0 : wr((pid_t)pid, base + 0x0ab01fe0u, sd_new, 4);
+    out("game patches: EU PPSA01547 40 fps unlock applied (rc=%d,%d,%d)\n", w0, w1, wd);
     return 1;
     const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
     if (!base)

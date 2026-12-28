@@ -202,7 +202,7 @@ static float g_vr_aim_keep_deg = 0.0f; /* the drawn view's height in first perso
 /* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
  * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
 #define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
-#define VR_MIN_FOV_DEFAULT 70.0f
+#define VR_MIN_FOV_DEFAULT 82.0f
 static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
@@ -438,7 +438,8 @@ static struct
     int (*gaze_result)(const vr_gaze_param *, vr_gaze_result *);
     int32_t hmd; /* the open handle, registered with the tracker */
     uintptr_t hmd2_base, trk_base;
-    bool hmd2_1360_layout; /* device restart and ring recovery use private Hmd2 state */
+    uintptr_t ring_lock, ring_unlock;
+    bool hmd2_1360_layout; /* device restart uses private Hmd2 state */
 } g_vr;
 
 enum
@@ -3357,9 +3358,9 @@ static bool vr_record_begin(uint64_t seq)
         g_vr_aim_keep_deg = vfov * 57.29578f; /* aiming keeps it (VR_AIM_ZOOM_FLAG off) */
     if (scoped)
         vfov = u * VR_SCOPE_SCALE;
-    else if (g_vr_aim_zoom)
-    { /* aim zoom (VR_AIM_ZOOM_FLAG): the window's size from before L2, while held and until the game's view is back to
-       * it after (1.5 s at most) */
+    else if (g_vr_aim_zoom || !g_vr_fp_patch)
+    { /* aim zoom (VR_AIM_ZOOM_FLAG, or EU without external FOV patch): the window's size from before L2, while held
+       * and until the game's view is back to it after (1.5 s at most), so ADS never shrinks the VR window to 18 deg */
         static float s_win = 0.0f;
         static uint64_t s_aim_tsc = 0;
         const uint64_t t = tsc();
@@ -3721,6 +3722,7 @@ struct vr_fw_row
     uint32_t init, open, fov, qbuf, qdisp, rinit, renable, rdisable, rbegin, rpredict, rsetparam;
     uint32_t gstart, gstop, gresult;
     uint32_t tquery, tinit, treg, tresult;
+    uint32_t ring_lock, ring_unlock; /* Hmd2 libc mutex lock/unlock imports for BeginFrame ring recovery */
     bool hmd2_1360_layout;
 };
 #define VR_NI "Not Initialized"
@@ -3728,36 +3730,32 @@ struct vr_fw_row
 static const vr_fw_row k_vr_fw[] = {
     {"13.00-13.60", 0x7c686u, VR_NI, 0x1225e5u, VR_MIN,
      0x2a670u, 0x2a740u, 0x27940u, 0x218c0u, 0x21940u, 0x21a00u, 0x21f00u, 0x21f90u, 0x220d0u, 0x220e0u, 0x22110u,
-     0x31b60u, 0x31b80u, 0x35510u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, true},
+     0x31b60u, 0x31b80u, 0x35510u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, 0x67b70u, 0x67b90u, true},
     /* 14.42 (26.08-14.42.00): read from this console's own decrypted libSceHmd2.sprx / libSceVrTracker2.sprx
-     * (2026-12-27). The tracker's four exports are unchanged from 13.60 (its anchor moved to 0x11e8cd); Hmd2's code
-     * moved, so every Hmd2 offset below was disassembled from the 14.42 module: the reprojection cluster matched the
-     * 13.60 cluster's internal spacing uniquely (rinit at 0x21670 also holds 0x8a72001f), init holds 0x8a720001 and
-     * open (init+0xd0) holds 0x8a720007, GetFieldOfView writes four floats at 0x274b0, and the gaze trio was found
-     * from the stream ioctl 0x8004bc08 (gstart/gstop at 0x316b0/0x316d0) and the 0x10/0x38 size checks (gresult
-     * 0x35090). hmd2_1360_layout = false: the cmd fd global is still at 0xb803c, but the module start that reopens
-     * the devices for a late headset moved and is not confirmed, so that recovery is omitted (as on 12.20-13.42). */
+     * (2026-12-27/28). Ring context (0xc0440 + 0x3f28), mutex (+0xd848), entries/size/count/head/tail and stride
+     * (0x1590) match 13.60; BeginFrame (0x21d40 -> 0x1a190 -> 0x14bf0) calls mutex lock/unlock at 0x675d0/0x675f0.
+     * hmd2_1360_layout remains false: late-headset device_start is still unconfirmed on 14.42. */
     {"14.42", 0x7c706u, VR_NI, 0x11e8cdu, VR_MIN,
      0x2a220u, 0x2a2f0u, 0x274b0u, 0x21530u, 0x215b0u, 0x21670u, 0x21b70u, 0x21c00u, 0x21d40u, 0x21d50u, 0x21d80u,
-     0x316b0u, 0x316d0u, 0x35090u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, false},
+     0x316b0u, 0x316d0u, 0x35090u, 0xe0u, 0x230u, 0x11e0u, 0x2890u, 0x675d0u, 0x675f0u, false},
     {"12.20-12.40", 0x7c67eu, VR_NI, 0x1232e5u, VR_MIN,
      0x2a260u, 0x2a330u, 0x27520u, 0x21470u, 0x214f0u, 0x215b0u, 0x21ab0u, 0x21b40u, 0x21c80u, 0x21c90u, 0x21cc0u,
-     0x31760u, 0x31780u, 0x35110u, 0xe0u, 0x230u, 0x11b0u, 0x2870u, false},
+     0x31760u, 0x31780u, 0x35110u, 0xe0u, 0x230u, 0x11b0u, 0x2870u, 0u, 0u, false},
     {"11.40-11.60", 0x136ab2u, VR_NI, 0x11ae8du, VR_MIN,
      0x2a0c0u, 0x2a190u, 0x27360u, 0x21340u, 0x213c0u, 0x21480u, 0x21980u, 0x21a10u, 0x21b50u, 0x21b60u, 0x21b90u,
-     0x315a0u, 0x315c0u, 0x34f50u, 0xe0u, 0x230u, 0x11a0u, 0x2860u, false},
+     0x315a0u, 0x315c0u, 0x34f50u, 0xe0u, 0x230u, 0x11a0u, 0x2860u, 0u, 0u, false},
     {"10.00-10.60", 0x136686u, VR_NI, 0x11aa7du, VR_MIN,
      0x29f40u, 0x2a000u, 0x27240u, 0x212a0u, 0x21320u, 0x213c0u, 0x21890u, 0x21920u, 0x21a70u, 0x21a80u, 0x21ab0u,
-     0x31400u, 0x31420u, 0x34de0u, 0xe0u, 0x230u, 0x11a0u, 0x2880u, false},
+     0x31400u, 0x31420u, 0x34de0u, 0xe0u, 0x230u, 0x11a0u, 0x2880u, 0u, 0u, false},
     {"9.00", 0x13b4e2u, VR_NI, 0x115a3du, VR_MIN,
      0x2a310u, 0x2a3d0u, 0x275b0u, 0x215a0u, 0x21620u, 0x216c0u, 0x21ba0u, 0x21c30u, 0x21d80u, 0x21d90u, 0x21dc0u,
-     0x31870u, 0x31890u, 0x35ec0u, 0xe0u, 0x220u, 0x1170u, 0x2870u, false},
+     0x31870u, 0x31890u, 0x35ec0u, 0xe0u, 0x220u, 0x1170u, 0x2870u, 0u, 0u, false},
     {"8.40", 0x13ae30u, "warped depth mip chain R", 0x115421u, "SceVrtMtxDepthMapWork",
      0x29a30u, 0x29af0u, 0x26d00u, 0x21060u, 0x210e0u, 0x21180u, 0x21650u, 0x216e0u, 0x21810u, 0x21820u, 0x21850u,
-     0x30a60u, 0x30a80u, 0x34950u, 0xe0u, 0x220u, 0x1170u, 0x2880u, false},
+     0x30a60u, 0x30a80u, 0x34950u, 0xe0u, 0x220u, 0x1170u, 0x2880u, 0u, 0u, false},
     {"7.20-7.61", 0x1306c3u, "Awarped depth mip chain R", 0x116779u, "SceVrtMtxDepthMapWork",
      0x22f60u, 0x23020u, 0x20300u, 0x1ea90u, 0x1eb10u, 0x1eba0u, 0x1f060u, 0x1f0f0u, 0x1f220u, 0x1f230u, 0x1f260u,
-     0x29b50u, 0x29b70u, 0x2e0a0u, 0xe0u, 0x230u, 0xbf0u, 0x22f0u, false},
+     0x29b50u, 0x29b70u, 0x2e0a0u, 0xe0u, 0x230u, 0xbf0u, 0x22f0u, 0u, 0u, false},
 };
 #undef VR_NI
 #undef VR_MIN
@@ -3819,6 +3817,8 @@ static bool vr_bind(void)
     g_vr.trk_result = (int (*)(const void *, void *))(tb + fw->tresult);
     g_vr.hmd2_base = hb;
     g_vr.trk_base = tb;
+    g_vr.ring_lock = fw->ring_lock ? hb + fw->ring_lock : 0u;
+    g_vr.ring_unlock = fw->ring_unlock ? hb + fw->ring_unlock : 0u;
     return true;
 }
 
@@ -4241,11 +4241,11 @@ static uint64_t g_vr_release_log = 0; /* process time of the last log line */
 
 static void vr_ring_release(void)
 {
-    if (!g_vr.hmd2_1360_layout)
+    if (!g_vr.ring_lock || !g_vr.ring_unlock)
         return;
     uint8_t *const ring = (uint8_t *)(g_vr.hmd2_base + HMD2_RING_CONTEXT);
-    void (*const lock)(void *) = (void (*)(void *))(g_vr.hmd2_base + HMD2_MUTEX_LOCK);
-    void (*const unlock)(void *) = (void (*)(void *))(g_vr.hmd2_base + HMD2_MUTEX_UNLOCK);
+    void (*const lock)(void *) = (void (*)(void *))g_vr.ring_lock;
+    void (*const unlock)(void *) = (void (*)(void *))g_vr.ring_unlock;
     struct vr_hmd2_ring *const r = (struct vr_hmd2_ring *)ring;
     lock(ring + HMD2_RING_MUTEX);
     unsigned states[3] = {0, 0, 0};
@@ -5518,9 +5518,9 @@ static_assert(VR_VA_PSSR_WANT >= 0x0e6e2ed8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA
  * vr_haze_poll) */
 #define VR_VA_HAZE_OFF 0x0e6e2f5cu
 static_assert(VR_VA_HAZE_OFF >= 0x0e6e2ed8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR_WANT, "the free .bss below WANT");
-#define VR_RESET_PENDING (GAME_BASE + 0xe3bdd40ull) /* byte: the game's device-reset request (unported EU) */
-#define VR_IN_RESET (GAME_BASE + 0xe3bdd41ull)      /* byte: 1 while 0x852fa50 runs a reset (unported EU) */
-#define VR_RENDERER_UP (GAME_BASE + 0xe38418cull)   /* byte: the game asks for a reset only when this is 1 (unported EU) */
+#define VR_RESET_PENDING (GAME_BASE + 0x0e2da3c0ull) /* byte: the game's device-reset request (EU PPSA01547) */
+#define VR_IN_RESET (GAME_BASE + 0x0e2da3c1ull)      /* byte: 1 while a reset runs (EU PPSA01547) */
+#define VR_RENDERER_UP (GAME_BASE + 0x0e2a080cull)   /* byte: 1 when renderer is up (EU PPSA01547) */
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb32ed38ull) /* EU PPSA01547 verified: 5 PSSR, 6 fallback */
 /* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
  * the menu's PSSR row, menu.inc mvr_dflt) */
