@@ -468,6 +468,22 @@ bool compass_in(sampler2D s)
  * shared memory instead left the boxes always on, then randomly on / the compass box never, in the game (shared memory
  * there did not behave as the offline checks of these tests on the screenshots said it should). */
 const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
+vec2 sharp(vec2 q)
+{
+    vec2 f = fract(q - 0.5);
+    for (int k = 0; k < 4; k++)
+        f = f * f * (3.0 - 2.0 * f);
+    return floor(q - 0.5) + 0.5 + f;
+}
+bool a_shows_c(ivec2 o, vec2 m_r, float depth, uint prev_slot, vec2 S2, vec2 lim, ivec2 rlim)
+{
+    const vec2 q = (vec2(o) + 0.5) * S2 + pc.t * (m_r * S2);
+    const vec2 qa = head_on() ? head_map(pc.q_ab, q, lim) : q;
+    const ivec2 ra = clamp(ivec2(qa / S2), ivec2(0), rlim);
+    const float zA = metres(uintBitsToFloat(snap.px[prev_slot * RN + uint(ra.y) * MAX_RW + uint(ra.x)].y));
+    const float zP = metres(depth);
+    return zA > zP * 0.97 - 0.05 && zA < zP * 1.3 + 1.0;
+}
 #if PASS == 7
 void main()
 {
@@ -522,20 +538,45 @@ void main()
     const vec2 S2 = vec2(pc.sx, pc.sy);
     const ivec2 rlim = ivec2(int(pc.rw) - 1, int(pc.rh) - 1);
     const vec2 fsz = vec2(textureSize(frameA, 0));
+    const vec2 lim = vec2(osz);
     const vec2 c = vec2(p) + 0.5;
     const ivec2 r = clamp(ivec2(c / S2), ivec2(0), rlim);
-    const vec4 v = imageLoad(lvl0, r);
-    const vec2 m = v.xy * S2;
-    const bool hole = keys.k[pc.half_ * RN + uint(r.y) * MAX_RW + uint(r.x)] == 0u;
-    const vec2 qA = head_on() ? head_map(pc.q_ab, c + pc.t * m, vec2(osz)) : c + pc.t * m; // where frame A holds it
-    const vec2 qB = c - (1.0 - pc.t) * m;
-    const vec4 cA = bilinear(frameA, qA, fsz);
-    const vec4 cB = bilinear(frameB, qB, fsz);
-    const vec2 lim = vec2(osz);
-    const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
-    const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
     const uint prev = pc.seq - 1u;
     const bool prev_ok = (tags.tag[slot_of(prev)] & ~CUT) == prev;
+    const uint prev_slot = slot_of(prev);
+    vec4 v = imageLoad(lvl0, r);
+    const bool hole = keys.k[pc.half_ * RN + uint(r.y) * MAX_RW + uint(r.x)] == 0u;
+    /* ps5-fgng holes.comp: if a disocclusion hole's filled motion still misses in A, borrow the farthest
+     * valid neighbor among 16 taps (12/24/48/96 render px L/R/U/D) whose motion A actually shows. */
+    if (hole && prev_ok && (v.w == 0.0 || !a_shows_c(r, v.xy, v.z, prev_slot, S2, lim, rlim)))
+    {
+        float bz = 1e30;
+        vec4 bv = v;
+        bool found = false;
+        for (int k = 0; k < 16; k++)
+        {
+            const int rad = 12 << (k >> 2);
+            const ivec2 q = clamp(r + ivec2((k & 3) == 0 ? rad : ((k & 3) == 1 ? -rad : 0),
+                                            (k & 3) == 2 ? rad : ((k & 3) == 3 ? -rad : 0)),
+                                  ivec2(0), rlim);
+            const vec4 vq = imageLoad(lvl0, q);
+            if (vq.w > 0.0 && vq.z < bz && a_shows_c(r, vq.xy, vq.z, prev_slot, S2, lim, rlim))
+            {
+                bz = vq.z;
+                bv = vq;
+                found = true;
+            }
+        }
+        if (found)
+            v = bv;
+    }
+    const vec2 m = v.xy * S2;
+    const vec2 qA = head_on() ? head_map(pc.q_ab, c + pc.t * m, lim) : c + pc.t * m; // where frame A holds it
+    const vec2 qB = c - (1.0 - pc.t) * m;
+    const vec4 cA = bilinear(frameA, sharp(qA), fsz);
+    const vec4 cB = bilinear(frameB, sharp(qB), fsz);
+    const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
+    const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
 
     float wA = 1.0 - pc.t;
     bool both_vis = false;
