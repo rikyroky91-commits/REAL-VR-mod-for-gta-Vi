@@ -728,16 +728,6 @@ static bool refresh_plausible(double hz)
 }
 static void measure_refresh(int32_t handle)
 {
-    /* EU PPSA01547: request 120 Hz output (mode 15, verified by ps5-fgng on this TV: 119.88 Hz) before measuring,
-     * so vr_low_tv() is false and VR runs on the 40 fps base instead of clamping to 29.97 fps. */
-    if (!sw_on(VIVR_DIR "ps5-fg-eu-no-120hz"))
-    {
-        const int32_t hrc = sceVideoOutConfigureOutput(handle, 15u, nullptr, nullptr, nullptr);
-        flog(VIVR_DIR "ps5-worker.txt", "refresh: request 120 Hz (mode 15) on handle %d -> rc 0x%08x\n",
-             (int)handle, (unsigned)hrc);
-        if (hrc == 0)
-            usleep(100000);
-    }
     int32_t rc = 0;
     uint64_t vb = fit_vblank(handle, 240, &rc);
     for (int t = 0; t < 2 && rc == 0 && vb && !refresh_plausible((double)g_tsc_hz / (double)vb); t++)
