@@ -50,7 +50,17 @@
 
 ## Gameplay showcase
 
-> Demo clips recorded on **PS5 Pro (`14.42`) + PS VR2** at `45 → 90 Hz` (`2×`) will be embedded here in [`docs/media/`](docs/media/) as soon as the gameplay capture is processed.
+Recorded live on **PS5 Pro (`26.08-14.42.00`) + PS VR2 + Sense controllers** running EU `PPSA01547` (`01.003.001`) at **`45 → 90 Hz` (`2×`)**:
+
+| First-Person VR Cockpit (`92°` FOV) | Vice City Street View (`PSSR 40%` → 4K) |
+|---|---|
+| ![First-Person VR Cockpit](docs/media/screenshot-cockpit-vr.jpg) | ![Vice City Street View VR](docs/media/screenshot-street-car-vr.jpg) |
+
+### Demo Clips (`720p60`)
+
+- **[Sports Car VR Cockpit Driving (`45 → 90 Hz` `2×`, `92°` FOV)](docs/media/demo-cockpit-vr.mp4)** (`3.4 MB`)
+- **[First-Person VR ADS Shootout (`PPSA01547` + FW `14.42`)](docs/media/demo-shootout-ads.mp4)** (`3.6 MB`)
+- **[High-Speed Police Cruiser VR Chase & Crash (`6DoF` Head Tracking)](docs/media/demo-police-chase.mp4)** (`4.7 MB`)
 
 ## What it is
 
