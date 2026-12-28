@@ -3476,7 +3476,7 @@ static bool vr_record_begin(uint64_t seq)
         const float step = s_cap_t ? (float)TSC_NS(s_cap_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
         s_cap_t = now;
         s_ads_mix = target > s_ads_mix ? fminf(target, s_ads_mix + step) : fmaxf(target, s_ads_mix - step);
-        const float ads_cap = fminf(g_vr_cap, 32.0f);
+        const float ads_cap = fminf(g_vr_cap, 20.0f);
         const float eff_cap = g_vr_cap + (ads_cap - g_vr_cap) * s_ads_mix;
         pc.cap = eff_cap * (float)g_vr_eye_w / 1920.0f;
     }
@@ -3638,7 +3638,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     }
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
-    const uint32_t guide = (g_vr_edge_guide || g_vr_aim_ok) ? 32u : 0u; /* vrstereo.comp: edge-guided depth (auto during ADS) */
+    const uint32_t guide = (g_vr_edge_guide || g_vr_aim_ok) ? 32u : 0u; /* vrstereo.comp: fast 1D edge-only depth snap */
     if (turned)
     {
         vr_pose id = {}, tq = {};
@@ -5818,7 +5818,7 @@ static bool vr_poll_flag(void)
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
-    g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
+    g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 1.0f, 0.0f, 1.0f) >= 0.5f;
     g_vr_ui_depth = !sw_on(VR_UI_DEPTH_OFF_FLAG);
     g_vr_ui_show = sw_on(VR_UI_DEPTH_SHOW_FLAG);
     vr_pssr_live_poll();

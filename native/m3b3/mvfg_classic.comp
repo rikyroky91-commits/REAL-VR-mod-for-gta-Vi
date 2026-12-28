@@ -155,22 +155,27 @@ void main()
     }
     if ((pc.stab & STAB_ON) != 0u)
     {
+        /* Use this texel's OWN undilated depth d0 (not 5-tap dilated bd!) for stereo stabz:
+         * using dilated bd inflated every foreground person/object/weapon by +1 render texel (+2.5 4K px)
+         * in all 4 directions, tearing a ring of background around every object even on still frames! */
+        const float z_own = (d0 > 0.0) ? d0 : 0.0;
         const uint hold = (pc.stab >> 16) & 255u;
-        float f = bd;
-        bool nearer = true;
+        float f = z_own;
+        bool nearer = z_own >= 0.5 * (lo + hi);
         float was = 0.0, nz = 0.0; // the history's smoothed depth; the nearer depth this texel last showed
         uint held = 0u;            // the frames that depth has been held
-        const ivec2 g = ivec2(floor(vec2(o) + 0.5 + bm)); // A's texel: nearest, as the sign does not interpolate
+        const vec2 m0 = unpackHalf2x16(w0.x);
+        const ivec2 g = ivec2(floor(vec2(o) + 0.5 + m0)); // A's texel: nearest, using own motion m0
         if ((pc.stab & STAB_HIST) != 0u && all(greaterThanEqual(g, ivec2(0))) && all(lessThanEqual(g, lim)))
         {
             const vec2 v = (pc.stab & STAB_CUR1) != 0u ? imageLoad(hist0, g).xy : imageLoad(hist1, g).xy;
             nearer = v.x >= 0.0;
             was = abs(v.x);
-            f = mix(clamp(was, lo, hi), bd, float((pc.stab >> 8) & 255u) / 255.0);
+            f = mix(clamp(was, lo, hi), z_own, float((pc.stab >> 8) & 255u) / 255.0);
             held = uint(v.y * 0.5);
             nz = v.y - 2.0 * float(held);
         }
-        float z = bd;
+        float z = z_own;
         if (hi > lo * 1.015 + 1e-5)
         {
             nearer = (f - lo) / (hi - lo) > (nearer ? STAB_TO_FAR : STAB_TO_NEAR);
@@ -574,8 +579,8 @@ void main()
     const vec2 m = v.xy * S2;
     const vec2 qA = head_on() ? head_map(pc.q_ab, c + pc.t * m, lim) : c + pc.t * m; // where frame A holds it
     const vec2 qB = c - (1.0 - pc.t) * m;
-    const vec4 cA = bilinear(frameA, sharp(qA), fsz);
-    const vec4 cB = bilinear(frameB, sharp(qB), fsz);
+    const vec4 cA = bilinear(frameA, qA, fsz);
+    const vec4 cB = bilinear(frameB, qB, fsz);
     const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));
     const bool inB = all(greaterThanEqual(qB, vec2(0.0))) && all(lessThan(qB, lim));
 
@@ -627,9 +632,31 @@ void main()
                     visA = false;
             }
         }
-        const bool visB = inB;
+        bool visB = inB;
+        float zA_seen = 0.0, zB_seen = 0.0;
+        if (visB)
+        {
+            /* Reject over-dilated foreground rims in frameB: if PASS 1 dilation + PASS 2 2x2 scatter
+             * put a foreground person/weapon's motion onto a background pixel, snap[seq] at qB has the
+             * real background depth (farther than zP) -> do not paste a smeared rim of the occluder. */
+            const ivec2 rb = clamp(ivec2(qB / S2), ivec2(0), rlim);
+            const float dB = uintBitsToFloat(snap.px[slot_of(pc.seq) * RN + uint(rb.y) * MAX_RW + uint(rb.x)].y);
+            const float zB = metres(dB), zP = metres(v.z);
+            zB_seen = zB;
+            const float padB = zP < 1.2 ? 0.18 : 2.0;
+            if (!(zB > zP * 0.85 - 0.05 && zB < zP * 1.45 + padB))
+                visB = false;
+        }
+        if (inA && prev_ok)
+        {
+            const ivec2 ra = clamp(ivec2(qA / S2), ivec2(0), rlim);
+            zA_seen = metres(uintBitsToFloat(snap.px[prev_slot * RN + uint(ra.y) * MAX_RW + uint(ra.x)].y));
+        }
         both_vis = visA && visB;
-        wA = both_vis ? (1.0 - pc.t) : (visA ? 1.0 : (visB ? 0.0 : (1.0 - pc.t)));
+        /* When both visA and visB fail (over-dilated rim on a moving silhouette), pick the farther
+         * (background) sample rather than blending two mismatched surfaces together. */
+        wA = both_vis ? (1.0 - pc.t)
+                      : (visA ? 1.0 : (visB ? 0.0 : (inA && (!inB || zA_seen >= zB_seen) ? 1.0 : 0.0)));
     }
     /* the world next to the minimap (owner 2026-11-29 videos: white speckles, then a second panel offset down-left,
      * along its edges once the box shrank to the panel): a warped sample that lands on the panel carries the panel's
@@ -671,7 +698,7 @@ void main()
         /* mvfg.comp build 15 (anti-ghosting): when cA and cB disagree in colour (shadows, reflections,
          * moving people/objects, arms/weapons), blending them produces a double image. Smoothly collapse
          * to the single nearer real sample for one solid, ghost-free copy. */
-        const float w_ghost = clamp((dw - 22.0) / 18.0, 0.0, 1.0);
+        const float w_ghost = clamp((dw - 14.0) / 16.0, 0.0, 1.0);
         if (w_ghost > 0.0)
             o = mix(o, pc.t < 0.5 ? cA : cB, w_ghost);
     }
