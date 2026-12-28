@@ -193,7 +193,7 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 #define VR_AIM_ZOOM_FLAG VIVR_DIR "ps5-fg-vr-aim-zoom"
 #define VR_VA_FOV_FP 0x0e6e2f68u  /* float: live first-person VR FOV floor (degrees tall, make_xml_eu.py FOV0) */
 #define VR_FP_FOV_FLAG VIVR_DIR "ps5-fg-vr-fp-fov"
-#define VR_FP_FOV_DEFAULT 100.0f  /* 100 deg vertical = 90% PS VR2 height, 129.5 deg horiz (+24 deg turn margin) */
+#define VR_FP_FOV_DEFAULT 92.0f  /* 92 deg vertical = 78% PS VR2 height, 123 deg horiz (+18 deg turn margin), sharp PSSR 52% */
 #define VR_VA_FOV_ZOOM 0x0e6e2f70u
 #define VR_VA_FOV_UNZOOMED 0x0e6e2f74u
 #define VR_VA_FOV_AIM 0x0e6e2f6cu /* float: the field of view aiming in first person is raised to, else 0 (the FOV wrapper) */
@@ -4944,6 +4944,9 @@ static float vr_read_number(const char *path, float dflt, float lo, float hi)
 {
     char text[32];
     const int n = vr_read_text(path, text, sizeof(text));
+    for (int i = 0; i < n; i++)
+        if (text[i] == ',')
+            text[i] = '.';
     const float v = n > 0 ? strtof(text, nullptr) : dflt;
     return v >= lo && v <= hi ? v : dflt;
 }
@@ -5540,7 +5543,7 @@ static_assert(VR_VA_HAZE_OFF >= 0x0e6e2ed8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb32ed38ull) /* EU PPSA01547 verified: 5 PSSR, 6 fallback */
 /* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
  * the menu's PSSR row, menu.inc mvr_dflt) */
-#define VR_PSSR_DEFAULT 45
+#define VR_PSSR_DEFAULT 52
 static void vr_pssr_live_poll(void)
 {
     static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;

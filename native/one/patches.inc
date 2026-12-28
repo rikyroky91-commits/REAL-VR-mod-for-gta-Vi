@@ -353,7 +353,7 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
 /* a Pro's VR default (owner 2026-12-04): at PSSR 45 % the head-turn hitches were gone, 0-6 game overruns a 20 s pan
  * against 130-140 at 52 % (docs/vr-tests.md). native/m3b3/vr.inc VR_PSSR_DEFAULT is the same */
-#define GP_VR_PSSR_DEFAULT 45
+#define GP_VR_PSSR_DEFAULT 52
 /* the PSSR rungs. 52 is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was chosen
  * against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that fix). 60 is
  * 2304x1296, the menu's EXTREME (owner 2026-12-07; 67 %, the game's own 2560x1440, was judged overkill) */

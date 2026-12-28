@@ -482,7 +482,8 @@ bool a_shows_c(ivec2 o, vec2 m_r, float depth, uint prev_slot, vec2 S2, vec2 lim
     const ivec2 ra = clamp(ivec2(qa / S2), ivec2(0), rlim);
     const float zA = metres(uintBitsToFloat(snap.px[prev_slot * RN + uint(ra.y) * MAX_RW + uint(ra.x)].y));
     const float zP = metres(depth);
-    return zA > zP * 0.97 - 0.03 && zA < zP * 1.25 + min(0.12, zP * 0.30);
+    const float pad = zP < 1.2 ? 0.12 : 1.0;
+    return zA > zP * 0.97 - 0.05 && zA < zP * 1.3 + pad;
 }
 #if PASS == 7
 void main()
@@ -555,7 +556,7 @@ void main()
         bool found = false;
         for (int k = 0; k < 16; k++)
         {
-            const int rad = 8 << (k >> 2);
+            const int rad = 12 << (k >> 2);
             const ivec2 q = clamp(r + ivec2((k & 3) == 0 ? rad : ((k & 3) == 1 ? -rad : 0),
                                             (k & 3) == 2 ? rad : ((k & 3) == 3 ? -rad : 0)),
                                   ivec2(0), rlim);
@@ -615,7 +616,8 @@ void main()
                 mvA = head_map(conj(pc.q_prev), ca + mvA, vec2(pc.rw, pc.rh)) - ca;
             }
             const float zA = metres(uintBitsToFloat(sa.y)), zP = metres(v.z);
-            visA = zA > zP * 0.985 - 0.02 && zA < zP * 1.30 + min(0.15, zP * 0.35);
+            const float pad = zP < 1.2 ? 0.15 : 2.0;
+            visA = zA > zP * 0.985 - 0.02 && zA < zP * 1.35 + pad;
             /* Motion-vector occlusion: catches character feet / vehicle tires & bumper against the road
              * where zA ≈ zP but mvA strongly disagrees with v.xy. */
             if (visA && zA < zP * 1.05 + 0.30)

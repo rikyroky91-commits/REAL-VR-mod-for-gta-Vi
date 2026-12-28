@@ -249,7 +249,7 @@ def build_fov_vr70():
     c += "8b05" + rel(p + 0x83, 6, FOV_FP)         # +0x83: mov eax, dword [FOV_FP]
     c += "85c0"                                    # +0x89: test eax, eax
     c += "7505"                                    # +0x8b: jnz +5 (-> +0x92)
-    c += "b80000c842"                              # +0x8d: mov eax, 100.0f (fallback before module loads)
+    c += "b80000b842"                              # +0x8d: mov eax, 92.0f (fallback before module loads)
     c += "c5f96ed0"                                # +0x92: vmovd xmm2, eax
     c += "c5fa5fd2"                                # +0x96: vmaxss xmm2, xmm0, xmm2
     c += "c5fa1115" + rel(p + 0x9a, 8, FOV_UNZOOMED) # +0x9a: vmovss [FOV_UNZOOMED], xmm2
