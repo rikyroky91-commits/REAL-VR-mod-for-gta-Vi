@@ -215,6 +215,7 @@ CAM_ENTRY = 0x04a83f70
 FOV_GLOBAL = 0x0d742800
 FOV_GLOBAL_10 = 0x0d742810
 FP_CTRL_PTR = 0x0e6e2f48
+FOV_FP = 0x0e6e2f68
 FOV_AIM = 0x0e6e2f6c
 FOV_ZOOM = 0x0e6e2f70
 FOV_UNZOOMED = 0x0e6e2f74
@@ -224,7 +225,7 @@ FOV2 = 0x08ec9940
 
 
 def build_fov_vr70():
-    # FOV0 (192 B): identical logic to upstream make_xml.py fov_vr70[0]
+    # FOV0 (208 B): EU PPSA01547 VR first-person FOV with live floor at [FOV_FP] (default 100.0 deg)
     p = FOV0
     c = ""
     c += "4883ec08"                                # +0x00: sub rsp, 8
@@ -232,9 +233,9 @@ def build_fov_vr70():
     c += "4883c408"                                # +0x09: add rsp, 8
     c += "488b05" + rel(p + 0x0d, 7, FP_CTRL_PTR)  # +0x0d: mov rax, [FP_CTRL_PTR]
     c += "4885c0"                                  # +0x14: test rax, rax
-    c += "0f8491000000"                            # +0x17: je +0x91 (-> +0xae)
+    c += "0f849b000000"                            # +0x17: je +0x9b (-> +0xb8)
     c += "83b89800000002"                          # +0x1d: cmp dword [rax+0x98], 2
-    c += "0f8584000000"                            # +0x24: jne +0x84 (-> +0xae)
+    c += "0f858e000000"                            # +0x24: jne +0x8e (-> +0xb8)
     c += "b809eda53f"                              # +0x2a: mov eax, 1.2963f
     c += "c5f96ec0"                                # +0x2f: vmovd xmm0, eax
     c += "c5fa5905" + rel(p + 0x33, 8, FOV_GLOBAL) # +0x33: vmulss xmm0, xmm0, [FOV]
@@ -245,20 +246,24 @@ def build_fov_vr70():
     c += "b80000803f" + "c5f96ed0" + "c5f25dca"    # +0x65..+0x71: xmm1 = min(xmm1, 1)
     c += "b820869442" + "c5f96ed0" + "c5f259ca"    # +0x72..+0x7e: xmm1 *= 74.262f
     c += "c5fa5fc1"                                # +0x7f: vmaxss xmm0, xmm0, xmm1
-    c += "b800008c42" + "c5f96ed0" + "c5fa5fd2"    # +0x83..+0x8f: xmm2 = max(xmm0, 70.0f)
-    c += "c5fa1115" + rel(p + 0x90, 8, FOV_UNZOOMED) # +0x90: vmovss [FOV_UNZOOMED], xmm2
-    c += "833d" + rel(p + 0x98, 7, FOV_ZOOM) + "00"  # +0x98: cmp dword [FOV_ZOOM], 0 (wait: 7 bytes!)
-    # Check offset carefully! Let's verify byte lengths via assert:
-    assert len(c) == 0x9f * 2
-    c += "7504"                                    # +0x9f: jne +4 (-> +0xa5)
-    c += "c5f828c2"                                # +0xa1: vmovaps xmm0, xmm2
-    c += "c5fa1105" + rel(p + 0xa5, 8, FOV_GLOBAL) # +0xa5: vmovss [FOV], xmm0
-    c += "c3"                                      # +0xad: ret
-    assert len(c) == 0xae * 2
-    c += "c705" + rel(p + 0xae, 10, FOV_UNZOOMED) + "00000000"  # +0xae: mov dword [FOV_UNZOOMED], 0
-    c += "c3"                                      # +0xb8: ret
-    c += "0f1f8000000000"                          # +0xb9..+0xbf: 7-byte nop
-    assert len(c) == 192 * 2
+    c += "8b05" + rel(p + 0x83, 6, FOV_FP)         # +0x83: mov eax, dword [FOV_FP]
+    c += "85c0"                                    # +0x89: test eax, eax
+    c += "7505"                                    # +0x8b: jnz +5 (-> +0x92)
+    c += "b80000c842"                              # +0x8d: mov eax, 100.0f (fallback before module loads)
+    c += "c5f96ed0"                                # +0x92: vmovd xmm2, eax
+    c += "c5fa5fd2"                                # +0x96: vmaxss xmm2, xmm0, xmm2
+    c += "c5fa1115" + rel(p + 0x9a, 8, FOV_UNZOOMED) # +0x9a: vmovss [FOV_UNZOOMED], xmm2
+    c += "833d" + rel(p + 0xa2, 7, FOV_ZOOM) + "00"  # +0xa2: cmp dword [FOV_ZOOM], 0
+    assert len(c) == 0xa9 * 2
+    c += "7504"                                    # +0xa9: jne +4 (-> +0xaf)
+    c += "c5f828c2"                                # +0xab: vmovaps xmm0, xmm2
+    c += "c5fa1105" + rel(p + 0xaf, 8, FOV_GLOBAL) # +0xaf: vmovss [FOV], xmm0
+    c += "c3"                                      # +0xb7: ret
+    assert len(c) == 0xb8 * 2
+    c += "c705" + rel(p + 0xb8, 10, FOV_UNZOOMED) + "00000000"  # +0xb8: mov dword [FOV_UNZOOMED], 0
+    c += "c3"                                      # +0xc2: ret
+    c += "90" * 13                                 # +0xc3..+0xcf: pad to 208 B (clear of FOV1 @ 0x8ec9900)
+    assert len(c) == 208 * 2
 
     # FOV1 (18 B): camera func entry hook
     c1 = (
@@ -291,7 +296,7 @@ def build_fov_vr70():
     assert len(c2) == 74 * 2
 
     return [
-        (FOV0 + BASE, "00" * 192, c),
+        (FOV0 + BASE, "00" * 208, c),
         (FOV1 + BASE, "00" * 18, c1),
         (FOV2 + BASE, "00" * 74, c2),
         (FOV_CALL + BASE, "e895213afc", "e8" + rel(FOV_CALL, 5, FOV2)),

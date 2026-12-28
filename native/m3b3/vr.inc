@@ -66,7 +66,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
  * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
-#define VR_CAP_DEFAULT 160.0f
+#define VR_CAP_DEFAULT 96.0f
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.05f /* console 2026-12-05: 0.25 -> 0.1 -> 0.05 each calmed thin lines, motion fine */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
@@ -106,7 +106,7 @@ static volatile uint64_t g_vr_ads_until = 0; /* tsc: L2 held until about then (m
  * the depth at its extreme; leaning back 10-20 cm while aiming "felt better than the default" (owner 2026-12-11).
  * cm, 0 = off. Live */
 #define VR_AIM_BACK_FLAG VIVR_DIR "ps5-fg-vr-aim-back"
-#define VR_AIM_BACK_DEFAULT 15.0f
+#define VR_AIM_BACK_DEFAULT 20.0f
 static volatile float g_vr_aim_back = VR_AIM_BACK_DEFAULT * 0.01f; /* metres */
 /* SCOPE VIEW: in first person, while the game's field of view is under VR_SCOPE_FOV_DEG (a scope: the FOV patch's
  * wrapper leaves that as the game has it while aiming, patches/make_xml.py fov_vr70, same threshold), the picture is
@@ -191,10 +191,13 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * degrees) through: never written, so 0. VR_VA_FOV_UNZOOMED: that patch's unzoomed field of view (degrees tall; 0 =
  * not first person). Both game .bss the game leaves alone (reg_shared.h) */
 #define VR_AIM_ZOOM_FLAG VIVR_DIR "ps5-fg-vr-aim-zoom"
+#define VR_VA_FOV_FP 0x0e6e2f68u  /* float: live first-person VR FOV floor (degrees tall, make_xml_eu.py FOV0) */
+#define VR_FP_FOV_FLAG VIVR_DIR "ps5-fg-vr-fp-fov"
+#define VR_FP_FOV_DEFAULT 100.0f  /* 100 deg vertical = 90% PS VR2 height, 129.5 deg horiz (+24 deg turn margin) */
 #define VR_VA_FOV_ZOOM 0x0e6e2f70u
 #define VR_VA_FOV_UNZOOMED 0x0e6e2f74u
 #define VR_VA_FOV_AIM 0x0e6e2f6cu /* float: the field of view aiming in first person is raised to, else 0 (the FOV wrapper) */
-static_assert(VR_VA_FOV_AIM + 4u <= VR_VA_FOV_ZOOM && VR_VA_FOV_AIM >= 0x0e6e2ed8u,
+static_assert(VR_VA_FOV_FP + 4u <= VR_VA_FOV_AIM && VR_VA_FOV_AIM + 4u <= VR_VA_FOV_ZOOM && VR_VA_FOV_FP >= 0x0e6e2ed8u,
               "the aim field of view's word is not between the published inputs and the aim zoom's words");
 static_assert(VR_VA_FOV_UNZOOMED + 4u <= VR_VA_LOOK_SLOT, "the aim zoom's words overlap the look hook's slot");
 static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
@@ -202,7 +205,7 @@ static float g_vr_aim_keep_deg = 0.0f; /* the drawn view's height in first perso
 /* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
  * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
 #define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
-#define VR_MIN_FOV_DEFAULT 70.0f
+#define VR_MIN_FOV_DEFAULT 80.0f
 static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each
@@ -229,8 +232,11 @@ static volatile uint64_t g_vr_ride_veh = 0;  /* the vehicle g_vr_ride_adj is for
 static volatile uint32_t g_vr_ride_note = 0; /* vr_say_poll's note: count << 16 | (cm + 128) & 0xff */
 /* exists: in look mode (aim mode 6) running goes where the head looks; else where the body faces (the left stick is
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
+/* default ON (head-directed walking in GUN mode): absent = run where the head looks; VR_MOVE_BODY_FLAG present =
+ * run where the body faces (left stick turned back by head yaw, menu.inc menu_pad_hook). Live */
 #define VR_MOVE_HEAD_FLAG VIVR_DIR "ps5-fg-vr-move-head"
-static volatile bool g_vr_move_head = false;
+#define VR_MOVE_BODY_FLAG VIVR_DIR "ps5-fg-vr-move-body"
+static volatile bool g_vr_move_head = true;
 /* on by default (VR_PITCH_HOLD_OFF_FLAG turns it off), with aim off and in look mode: the game's own levelling of the
  * camera's pitch is taken back each frame (console 2026-12-09: running, the view "tries to move my vision back to
  * center" with the look input held active; 2026-12-10 the same with aim off). The camera hook measures it - the
@@ -3458,8 +3464,21 @@ static bool vr_record_begin(uint64_t seq)
     /* an eye's focal length in eye pixels (eye_w across the window's 2 x tangent) x the baseline in metres; an eye
      * pixel is window / eye_w wide (half a 4K pixel at scale 1) */
     pc.k = ipd > 0.0f && !g_vr_paused && !scoped ? (float)(g_vr_eye_w / 2u) / tw * (ipd * 0.001f) : 0.0f;
-    /* the largest disparity is in eye pixels of the scale-1 eye (1920 wide): the same angle at any eye scale */
-    pc.cap = g_vr_cap * (float)g_vr_eye_w / 1920.0f;
+    /* the largest disparity is in eye pixels of the scale-1 eye (1920 wide): the same angle at any eye scale.
+     * While aiming down sights (g_vr_aim_ok), smoothly ease disparity cap down to 44 eye px so the close-up arm
+     * and weapon never create a huge stereo disocclusion halo around their silhouette. */
+    {
+        static float s_ads_mix = 0.0f;
+        static uint64_t s_cap_t = 0;
+        const uint64_t now = tsc();
+        const float target = g_vr_aim_ok ? 1.0f : 0.0f;
+        const float step = s_cap_t ? (float)TSC_NS(s_cap_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
+        s_cap_t = now;
+        s_ads_mix = target > s_ads_mix ? fminf(target, s_ads_mix + step) : fmaxf(target, s_ads_mix - step);
+        const float ads_cap = fminf(g_vr_cap, 44.0f);
+        const float eff_cap = g_vr_cap + (ads_cap - g_vr_cap) * s_ads_mix;
+        pc.cap = eff_cap * (float)g_vr_eye_w / 1920.0f;
+    }
     pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
                (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) | (g_vr_fovea_show ? 128u : 0u) |
                /* the banner, the menu panel or the gaze ring shows: only then does each pixel look them up */
@@ -3618,7 +3637,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     }
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
-    const uint32_t guide = g_vr_edge_guide ? 32u : 0u;               /* vrstereo.comp disparity: edge-guided depth */
+    const uint32_t guide = (g_vr_edge_guide || g_vr_aim_ok) ? 32u : 0u; /* vrstereo.comp: edge-guided depth (auto during ADS) */
     if (turned)
     {
         vr_pose id = {}, tq = {};
@@ -5509,7 +5528,7 @@ static bool vr_hmd_present(void)
  * view is off from the request until the new scale runs, then on with that scale's layer (VR_UI_PSSR). */
 #define VR_VA_PSSR_WANT 0x0e6e2f60u
 #define VR_VA_PSSR_APPLIED 0x0e6e2f64u
-static_assert(VR_VA_PSSR_WANT >= 0x0e6e2ed8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_AIM,
+static_assert(VR_VA_PSSR_WANT >= 0x0e6e2ed8u && VR_VA_PSSR_APPLIED + 4u <= VR_VA_FOV_FP,
               "the free .bss after mv_pub, below the FOV wrapper's floats");
 /* make_xml.py heat_haze_live: its stub answers "no heat-haze layer" while this byte is 1 (0 as the game starts;
  * vr_haze_poll) */
@@ -5802,7 +5821,17 @@ static bool vr_poll_flag(void)
     vr_ui_search_poll(); /* the UI layer search: install / re-find the HUD-in-view descriptor (dcbprobe.inc uiauto_*) */
     g_vr_hud_pull = (uint32_t)(vr_read_number(VR_HUD_PULL_FLAG, VR_HUD_PULL_DEFAULT, 0.3f, 0.95f) * 100.0f + 0.5f);
     g_vr_aim_zoom = vr_read_number(VR_AIM_ZOOM_FLAG, 0.0f, 0.0f, 1.0f) > 0.5f;
-    g_vr_move_head = sw_on(VR_MOVE_HEAD_FLAG);
+    g_vr_move_head = !sw_on(VR_MOVE_BODY_FLAG);
+    {
+        const float fp_fov = vr_read_number(VR_FP_FOV_FLAG, VR_FP_FOV_DEFAULT, 70.0f, 108.0f);
+        static float s_fp_fov = 0.0f;
+        if (fp_fov != s_fp_fov)
+        {
+            s_fp_fov = fp_fov;
+            *(volatile float *)(uintptr_t)(GAME_BASE + VR_VA_FOV_FP) = fp_fov;
+            flog(VR_LOG, "fov: first-person VR floor %.1f degrees tall\n", (double)fp_fov);
+        }
+    }
     g_vr_pitch_hold = sw_on(VR_PITCH_HOLD_OFF_FLAG) ? 0.0f
                       : sw_on(VR_PITCH_HOLD_FLAG) ? vr_read_number(VR_PITCH_HOLD_FLAG, 1.0f, 0.1f, 1.0f)
                                                    : 1.0f;
@@ -5868,9 +5897,10 @@ static bool vr_poll_flag(void)
             mode = want ? m : 2;
         }
         else
-        { /* absent: SMOOTH (owner 2026-12-11: "it should be the default"); "0" = OFF; empty = AIM (2) */
+        { /* absent: GUN (mode 6: head turns camera, weapon, and walking direction on foot; auto-drops to AIM in vehicles);
+           * "0" = OFF; empty = AIM (2); "7" = SMOOTH */
             const int na = sw_text(VR_HEAD_AIM_FLAG, t3, sizeof(t3));
-            const int m = na < 0 ? VR_AIM_LATE : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
+            const int m = na < 0 ? VR_AIM_LOOK : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
             want = m >= 1 && m <= VR_AIM_MODE_MAX;
             mode = want ? m : 2;
         }

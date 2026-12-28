@@ -852,21 +852,21 @@ static const struct
     const char *path;
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_FILL_MIRROR_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
-              {IT_VRMOVE, VR_MOVE_HEAD_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
+              {IT_VRMOVE, VR_MOVE_BODY_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
               {IT_WHWIN, WHEEL_WINDOWS_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
-/* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook), absent (or "7")
- * = SMOOTH (vr.inc VR_AIM_LATE, the default) */
-static const char *const MVR_AIM[4] = {"0", "2", "6", nullptr};
+/* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, absent (or "6") = GUN (vr.inc vr_look_hook,
+ * the default), "7" = SMOOTH (vr.inc VR_AIM_LATE) */
+static const char *const MVR_AIM[4] = {"0", "2", nullptr, "7"};
 /* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG "same" = SAME (as Aim follows head), absent (or "0") = OFF (the default),
  * "2" = AIM, "6" = GUN, "7" = SMOOTH */
 static const char *const MVR_AIM3[5] = {"same", nullptr, "2", "6", "7"};
-/* Aiming eye: VR_AIM_EYE_FLAG absent = RIGHT, "left" = LEFT, "both" = BOTH (vr.inc: off) */
-static const char *const MVR_AIMEYE[3] = {nullptr, "left", "both"};
+/* Aiming eye: VR_AIM_EYE_FLAG "right" = RIGHT, "left" = LEFT, absent (or "both") = BOTH (default symmetric stereo) */
+static const char *const MVR_AIMEYE[3] = {"right", "left", nullptr};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
 static const char *const MVR_SIZE[3] = {nullptr, "auto1.2", "auto1.4"};
 static int g_mvr_last[IT_COUNT]; /* the values last read or written */
@@ -1004,11 +1004,11 @@ static void mvr_read(void)
     char h[SW_TEXT_MAX];
     g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
     const int an = sw_text(VR_HEAD_AIM_FLAG, h, sizeof(h));
-    g_ival[IT_VRAIM] = an < 0 || !strcmp(h, "7")        ? 3
-                       : !strcmp(h, "0")                ? 0
-                       : an == 0 || !strcmp(h, "2")     ? 1
-                       : !strcmp(h, "6")                ? 2
-                                                        : 4;
+    g_ival[IT_VRAIM] = an < 0 || !strcmp(h, "6")    ? 2
+                       : !strcmp(h, "0")            ? 0
+                       : an == 0 || !strcmp(h, "2") ? 1
+                       : !strcmp(h, "7")            ? 3
+                                                    : 4;
     const int a3 = sw_text(VR_HEAD_AIM_3P_FLAG, h, sizeof(h));
     g_ival[IT_VRAIM3] = a3 > 0 && !strncmp(h, "same", 4) ? 0
                         : a3 <= 0 || !strcmp(h, "0")    ? 1
@@ -1017,7 +1017,7 @@ static void mvr_read(void)
                         : !strcmp(h, "7")               ? 4
                                                         : 5;
     const int ae = sw_text(VR_AIM_EYE_FLAG, h, sizeof(h));
-    g_ival[IT_VRAIMEYE] = ae < 0 ? 0 : !strcmp(h, "left") ? 1 : !strcmp(h, "both") ? 2 : 0;
+    g_ival[IT_VRAIMEYE] = ae < 0 || !strcmp(h, "both") ? 2 : !strcmp(h, "left") ? 1 : 0;
     if (sw_on(VR_HUD_OFF_FLAG))
         g_ival[IT_VRHUD] = 0;
     else
