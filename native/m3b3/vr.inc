@@ -6140,6 +6140,8 @@ static void *vr_thread(void *arg)
 alignas(0x4000) static uint8_t g_vr_stack[256u * 1024u];
 static void vr_start(void)
 {
+    flog(VIVR_DIR "ps5-worker.txt", "vr: disabled in EU PPSA01547 flat build (Stage 2 VR)\n");
+    return;
     pthread_attr_t attr;
     pthread_t th = {};
     int rc_set = -99, rc_create = -99;
