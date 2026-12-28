@@ -348,6 +348,7 @@ static volatile bool g_hk_counters = false;            /* the counters file want
 static const char *volatile g_hk_why = nullptr;        /* its reason when a pause asked (a string literal) */
 static volatile uint64_t g_hk_rounds = 0, g_hk_max_ns = 0;
 static void write_counters(const char *why);
+static volatile uint64_t g_flip_entered = 0, g_flip_stage = 0, g_flip_returned = 0;
 static void *hk_thread(void *arg)
 {
     (void)arg;
@@ -393,6 +394,22 @@ static void *hk_thread(void *arg)
         {
             const char *const why = __atomic_exchange_n(&g_hk_why, (const char *)nullptr, __ATOMIC_ACQ_REL);
             write_counters(why ? why : "running");
+        }
+        {
+            static uint64_t s_diag_next = 0;
+            static int s_diag_n = 0;
+            if (s_diag_n < 15 && now >= s_diag_next)
+            {
+                s_diag_n++;
+                s_diag_next = now + NS_TO_TSC(2000000000ull);
+                flog(VIVR_DIR "ps5-worker.txt",
+                     "diag_eu[%d]: flip_in=%llu st=%llu out=%llu seq=%llu wdone=%llu mv=%llu/%llu sub=%llu pad=%llu stop=%d\n",
+                     s_diag_n, (unsigned long long)g_flip_entered, (unsigned long long)g_flip_stage,
+                     (unsigned long long)g_flip_returned, (unsigned long long)g_flip_seq,
+                     (unsigned long long)g_worker_done, (unsigned long long)g_mv_calls, (unsigned long long)g_mv_done,
+                     (unsigned long long)g_dcbp_submit_calls, (unsigned long long)g_menu_pad_calls,
+                     (int)g_stopped);
+            }
         }
         dlog_drain();
         const uint64_t d = TSC_NS(now, tsc());
@@ -954,7 +971,6 @@ static uint64_t g_present_last_ns = 0, g_present_jobs = 0, g_torn_skips = 0;
 static uint64_t g_ring_waits = 0, g_ring_wait_ns = 0, g_queue_max = 0, g_direct_frames = 0;
 static bool g_present_thread_ok = false;
 static void inline_counters_append(void); /* the inline pipeline's line (defined below) */
-static volatile uint64_t g_flip_entered = 0, g_flip_stage = 0, g_flip_returned = 0;
 static void label_counters_append(void)
 {
     inline_counters_append();
