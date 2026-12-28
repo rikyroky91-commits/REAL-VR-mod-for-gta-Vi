@@ -202,7 +202,7 @@ static float g_vr_aim_keep_deg = 0.0f; /* the drawn view's height in first perso
 /* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
  * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
 #define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
-#define VR_MIN_FOV_DEFAULT 72.0f
+#define VR_MIN_FOV_DEFAULT 92.0f
 static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
  * real frames (the stick's, the head's, comfort's) is taken out of the motion like the head's alone was, and each

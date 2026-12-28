@@ -709,12 +709,12 @@ static void mvfg_poll(void)
              mask ? "shown from the nearer real frame while up" : "interpolated like the rest");
     }
 #if G6_VR
-    const bool gen92 = !sw_on(VIVR_DIR "ps5-fg-vr-classic");
+    const bool gen92 = sw_on(VIVR_DIR "ps5-fg-vr-gen92");
     if (gen92 != g_fg_vr_gen92)
     {
         g_fg_vr_gen92 = gen92;
         flog(VIVR_DIR "ps5-worker.txt", "live: VR generator %s\n",
-             gen92 ? "upstream's (mvfg.comp, default)" : "the VR one (mvfg_classic.comp, " VIVR_DIR "ps5-fg-vr-classic)");
+             gen92 ? "upstream's (" VIVR_DIR "ps5-fg-vr-gen92)" : "the VR one (mvfg_classic.comp)");
     }
 #endif
     const bool always = sw_on(VIVR_DIR "ps5-fg-hudalways");
