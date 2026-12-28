@@ -276,7 +276,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "Prompts and markers sit in front of what is beside\nthem, so object edges do not cover them. At once."},
     {"▦", "3D strength", 5, {"FLAT", "45 MM", "52 MM", "58 MM", "63 MM", "OTHER"},
      "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
-    {"◷", "Nearest depth", 5, {"22", "34", "46", "64", "96", "OTHER"},
+    {"◷", "Nearest depth", 5, {"22", "28", "35", "46", "64", "OTHER"},
      "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
     {"≈", "Gaps", 2, {"CLEAN", "BLUR"},
      "What fills the gaps beside near things: clean\nbackground stretch (fast), or 2D blur. Applies at once."},
