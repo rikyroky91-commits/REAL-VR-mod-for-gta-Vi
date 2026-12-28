@@ -68,9 +68,9 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
 #define VR_CAP_DEFAULT 64.0f
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
-#define VR_STEADY_DEFAULT 0.05f /* console 2026-12-05: 0.25 -> 0.1 -> 0.05 each calmed thin lines, motion fine */
+#define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
-#define VR_HOLD_DEFAULT 3u
+#define VR_HOLD_DEFAULT 0u /* 0 = no multi-frame depth trailing behind moving objects */
 #define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror"
 #define VR_FILL_BLUR_FLAG VIVR_DIR "ps5-fg-vr-fill-blur" /* exists: blur holes instead of mirroring background (default: mirror) */
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
@@ -459,7 +459,7 @@ enum
 static int g_vr_state = VR_IDLE;
 static volatile bool g_vr_output = false; /* VR mode + bus 32 running (read by the worker: stereo or not) */
 static volatile bool g_vr_mode_on = false; /* EnableVrMode took: only then may generated frames skip the TV */
-static volatile uint32_t g_vr_hz = 120u;   /* the headset's refresh (VR_HZ_FLAG; default 120 Hz = 40 fps base) */
+static volatile uint32_t g_vr_hz = 90u;    /* the headset's refresh (default 90 Hz = 45 fps real -> 90 Hz 2x) */
 /* the game's frame period while the headset shows it (the flip hook's limiter), 0 = the TV's. Uncapped, GTA filled the
  * GPU and the headset's compositor (Hmd2's reprojection, on the GPU too) missed refreshes: the VR port counted 67 .. 81
  * vblanks a second at 33 .. 38 fps against 90 at the 40 fps cap (console 2026-12-01), every miss a hitch head
@@ -523,7 +523,7 @@ static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: 
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
 static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
-static volatile bool g_vr_edge_guide = true;            /* VR_EDGE_GUIDE_FLAG (default ON): vrstereo.comp pc.phase bit 5 */
+static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (auto-ON in ADS; off globally for 45 fps GPU budget) */
 static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
 static volatile bool g_vr_ui_show = false;              /* VR_UI_DEPTH_SHOW_FLAG: vrstereo.comp pc.phase bit 7 */
 static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
@@ -4134,7 +4134,7 @@ static bool vr_output_start(void)
         else
             flog(VR_LOG, "output: rectilinear eye images (VR_WARP_FLAG)\n");
     }
-    g_vr_hz = vr_read_number(VR_HZ_FLAG, 120.0f, 90.0f, 120.0f) >= 119.0f ? 120u : 90u;
+    g_vr_hz = vr_read_number(VR_HZ_FLAG, 90.0f, 90.0f, 120.0f) >= 119.0f ? 120u : 90u;
     const uint64_t vr_mode = g_vr_hz == 120u ? VR_MODE_120HZ : VR_MODE_90HZ;
     vr_av_gate(false); /* without it EnableVrMode is refused (0x80290019) and the headset stays cinematic */
     const int erc = g_vr.rep_enable(vr_mode);
@@ -4181,7 +4181,8 @@ static bool vr_output_start(void)
     const int32_t rrc = sceVideoOutRegisterBuffers2(vh, 0, 0, g_vr_bufs, nbuf, g_vr_attr, 0x10, nullptr);
     const int32_t crc = rrc == 0 ? sceVideoOutConfigureOutput(vh, vr_mode, nullptr, nullptr, nullptr) : -1;
     {
-        const float hz = (float)g_vr_hz, fps = vr_read_number(VR_FPS_FLAG, hz / 3.0f, 20.0f, hz);
+        const float hz = (float)g_vr_hz, dflt_fps = g_vr_hz == 90u ? 45.0f : 40.0f;
+        const float fps = vr_read_number(VR_FPS_FLAG, dflt_fps, 20.0f, hz);
         g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
         flog(VR_LOG, "output: %u Hz, the game held to %.1f fps\n", (unsigned)g_vr_hz, (double)fps);
     }
@@ -5544,7 +5545,7 @@ static_assert(VR_VA_HAZE_OFF >= 0x0e6e2ed8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb32ed38ull) /* EU PPSA01547 verified: 5 PSSR, 6 fallback */
 /* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
  * the menu's PSSR row, menu.inc mvr_dflt) */
-#define VR_PSSR_DEFAULT 45
+#define VR_PSSR_DEFAULT 40
 static void vr_pssr_live_poll(void)
 {
     static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;
@@ -5555,7 +5556,7 @@ static void vr_pssr_live_poll(void)
         s_want = g_vr_pssr_launch; /* the row starts at the launch's value: nothing to switch */
     /* no switch: a Pro's default (a PSSR launch is a Pro's), so the menu's pick back to it, which removes the switch,
      * switches back live */
-    const int pssr_dflt = g_vr_hz == 120u ? 45 : 52;
+    const int pssr_dflt = VR_PSSR_DEFAULT;
     int p = (int)(vr_read_number(VIVR_DIR "ps5-fg-vr-res", (float)pssr_dflt, 0.0f, 2000.0f) + 0.5f);
     if (p == 50)
         p = 52; /* a flag the former 50 % rung saved (native/one/patches.inc gp_vr_res) */
@@ -5817,7 +5818,7 @@ static bool vr_poll_flag(void)
     g_vr_tilt = !sw_on(VR_TILT_OFF_FLAG);
     g_vr_fp_start = !sw_on(VR_FP_START_OFF_FLAG);
     g_vr_hud = !sw_on(VR_HUD_OFF_FLAG);
-    g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 1.0f, 0.0f, 1.0f) >= 0.5f;
+    g_vr_edge_guide = vr_read_number(VR_EDGE_GUIDE_FLAG, 0.0f, 0.0f, 1.0f) >= 0.5f;
     g_vr_ui_depth = !sw_on(VR_UI_DEPTH_OFF_FLAG);
     g_vr_ui_show = sw_on(VR_UI_DEPTH_SHOW_FLAG);
     vr_pssr_live_poll();

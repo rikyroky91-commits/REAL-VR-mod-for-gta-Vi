@@ -583,24 +583,10 @@ void main()
     bool both_vis = false;
     if (hole)
     {
-        /* Disocclusion hole: nothing in frameB landed here at time t, so qB in frameB hits the
-         * foreground occluder. Compare frameA depth against frameB's occluder depth instead of
-         * falling back to a 50% ghost blend of cB. */
-        if (inA && !inB)
-            wA = 1.0;
-        else if (!inA && inB)
-            wA = 0.0;
-        else if (inA && prev_ok)
-        {
-            const ivec2 ra = clamp(ivec2(qA / S2), ivec2(0), rlim);
-            const ivec2 rb = clamp(ivec2(qB / S2), ivec2(0), rlim);
-            const float dA = uintBitsToFloat(snap.px[slot_of(prev) * RN + uint(ra.y) * MAX_RW + uint(ra.x)].y);
-            const float dB = uintBitsToFloat(snap.px[slot_of(pc.seq) * RN + uint(rb.y) * MAX_RW + uint(rb.x)].y);
-            const float zA = metres(dA), zB = metres(dB);
-            wA = (zA >= zB * 0.96 - 0.03) ? 1.0 : 0.0;
-        }
-        else if (inA)
-            wA = 1.0;
+        /* Disocclusion hole (mvfg.comp 2026-12-02): nothing in frameB landed here at time t, so qB in frameB
+         * hits the foreground occluder. Always take frameA alone when inA so the occluder is never pasted
+         * as a ghost copy beside itself. */
+        wA = inA ? 1.0 : 0.0;
     }
     else
     {
@@ -608,16 +594,30 @@ void main()
         if (visA && prev_ok)
         {
             const ivec2 ra = clamp(ivec2(qA / S2), ivec2(0), rlim);
-            const uvec2 sa = snap.px[slot_of(prev) * RN + uint(ra.y) * MAX_RW + uint(ra.x)];
+            const uvec2 sa = snap.px[prev_slot * RN + uint(ra.y) * MAX_RW + uint(ra.x)];
             vec2 mvA = unpackHalf2x16(sa.x);
             if (head_on())
             { /* A's own motion less its head turn, like B's (prep) */
                 const vec2 ca = vec2(ra) + 0.5;
                 mvA = head_map(conj(pc.q_prev), ca + mvA, vec2(pc.rw, pc.rh)) - ca;
             }
-            const float zA = metres(uintBitsToFloat(sa.y)), zP = metres(v.z);
+            const float dA = uintBitsToFloat(sa.y);
+            const float zA = metres(dA), zP = metres(v.z);
             const float pad = zP < 1.2 ? 0.15 : 2.0;
             visA = zA > zP * 0.985 - 0.02 && zA < zP * 1.35 + pad;
+            /* mvfg.comp build 22: 4-neighbor depth-edge occlusion in A - rejects A when an adjacent texel
+             * is clearly nearer than the point, preventing displaced ghost outlines behind moving objects/people. */
+            if (visA)
+            {
+                float dn = dA;
+                for (int k = 0; k < 4; ++k)
+                {
+                    const ivec2 rn = clamp(ra + ivec2(k == 0 ? 1 : (k == 1 ? -1 : 0), k == 2 ? 1 : (k == 3 ? -1 : 0)),
+                                           ivec2(0), rlim);
+                    dn = max(dn, uintBitsToFloat(snap.px[prev_slot * RN + uint(rn.y) * MAX_RW + uint(rn.x)].y));
+                }
+                visA = metres(dn) > zP * 0.90 - 0.05;
+            }
             /* Motion-vector occlusion: catches character feet / vehicle tires & bumper against the road
              * where zA ≈ zP but mvA strongly disagrees with v.xy. */
             if (visA && zA < zP * 1.05 + 0.30)
@@ -656,15 +656,24 @@ void main()
     const float mlen = length(m);
     if (du < 4.5 && mlen > 2.0)
         o = (a0 + b0) * 0.5;
-    else if (both_vis && mlen > 3.0)
+    else if (both_vis)
     {
         const vec3 dwv = abs(cA.rgb - cB.rgb);
         const float dw = max(dwv.r, max(dwv.g, dwv.b)) * pq_scale;
-        const float w_ratio = clamp((0.32 * dw - du) / max(0.12 * dw, 1.0), 0.0, 1.0);
-        const float w_du    = clamp((26.0 - du) / 10.0, 0.0, 1.0);
-        const float w_dw    = clamp((dw - 32.0) / 16.0, 0.0, 1.0);
-        const float w_stay  = w_ratio * w_du * w_dw;
-        o = mix(o, a0 * (1.0 - pc.t) + b0 * pc.t, w_stay);
+        if (mlen > 3.0)
+        {
+            const float w_ratio = clamp((0.32 * dw - du) / max(0.12 * dw, 1.0), 0.0, 1.0);
+            const float w_du    = clamp((26.0 - du) / 10.0, 0.0, 1.0);
+            const float w_dw    = clamp((dw - 32.0) / 16.0, 0.0, 1.0);
+            const float w_stay  = w_ratio * w_du * w_dw;
+            o = mix(o, a0 * (1.0 - pc.t) + b0 * pc.t, w_stay);
+        }
+        /* mvfg.comp build 15 (anti-ghosting): when cA and cB disagree in colour (shadows, reflections,
+         * moving people/objects, arms/weapons), blending them produces a double image. Smoothly collapse
+         * to the single nearer real sample for one solid, ghost-free copy. */
+        const float w_ghost = clamp((dw - 22.0) / 18.0, 0.0, 1.0);
+        if (w_ghost > 0.0)
+            o = mix(o, pc.t < 0.5 ? cA : cB, w_ghost);
     }
     if (panelA && panelB)
         o = pc.t < 0.5 ? a0 : b0;

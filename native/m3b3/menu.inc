@@ -1002,8 +1002,7 @@ static void mvr_read(void)
         }
     }
     char h[SW_TEXT_MAX];
-    const int hzn = sw_text(VR_HZ_FLAG, h, sizeof(h));
-    g_ival[IT_VRHZ] = hzn <= 0 || strtof(h, nullptr) >= 119.0f ? 1 : 0;
+    g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
     const int an = sw_text(VR_HEAD_AIM_FLAG, h, sizeof(h));
     g_ival[IT_VRAIM] = an < 0 || !strcmp(h, "6")    ? 2
                        : !strcmp(h, "0")            ? 0
@@ -1056,7 +1055,7 @@ static void mvr_write(void)
     if (g_ival[IT_VRHZ] != g_mvr_last[IT_VRHZ])
     {
         g_mvr_last[IT_VRHZ] = g_ival[IT_VRHZ];
-        mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? nullptr : "90"); /* read when the output starts (default 120 Hz) */
+        mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? "120" : nullptr); /* read when the output starts (default 90 Hz 45->90) */
     }
     if (g_ival[IT_VRAIM] != g_mvr_last[IT_VRAIM] && g_ival[IT_VRAIM] >= 0 && g_ival[IT_VRAIM] < 4)
     {
