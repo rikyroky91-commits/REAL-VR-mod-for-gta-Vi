@@ -19,7 +19,7 @@
 
 #include "xml_patches.h"
 
-#define UP_APPVER "01.002.001" /* the build every address here is for (game_patches.h, fingerprint.h) */
+#define UP_APPVER "01.003.001" /* EU PPSA01547 build every address here is for (game_patches.h, fingerprint.h) */
 /* the paths: overridable for the host test (tests/user_patches_test.c) */
 #ifndef UP_PSP_XML
 #define UP_PSP_XML "/data/user/patches/xml_prospero/" TITLE_ID ".xml"
@@ -59,21 +59,13 @@ static const struct {
     uint32_t va, len;
     const char *what;
 } UP_KEEP[] = {
-    {0x8f678e0u, 0x10u, "frame generation's display-buffer hook (m2inj)"},
-    {0xa3eaa28u, 8u, "frame generation's display-buffer hook (m2inj)"},
-    {0x8f69210u, 0x10u, "frame generation's flip hook (m3b3c)"},
-    {0xa3eb6c0u, 8u, "frame generation's flip hook (m3b3c)"},
-    {0xa3ea780u, 8u, "the menu's controller hook (menu.inc)"},
-    {0x8f67550u, 0x10u, "the PSSR check (frame generation sets it)"},
-    {0xa3ea860u, 8u, "the PSSR check (frame generation sets it)"},
-    /* v0.6: no longer the code cave - frame generation's own code goes around the entries written here (cave.inc) */
+    {0x8ec78d0u, 0x10u, "frame generation's display-buffer hook (m2inj)"},
+    {0x8ec7960u, 0x10u, "frame generation's flip hook (m3b3c)"},
+    {0x8ec7540u, 0x10u, "the PSSR check (frame generation sets it)"},
     {VA_APPLY_SLOT, 8u, "the upscaler hook (mvview)"},
     {VA_APPLY_SLOT_PSSR, 8u, "the upscaler hook (mvview)"},
-    {0x2afbfc0u, 0x100u, "the upscaler the motion vectors come from"},
-    {0x62e8200u, 0xe00u, "the upscaler the motion vectors come from"},
-    {0x62eae60u, 0x800u, "the upscaler the motion vectors come from"},
-    {0xa3eb360u, 0x10u, "the early snapshot's hooks on the PSSR library (mvfg.inc)"},
-    {0xe7c5500u, VA_EBOOT_END - 0xe7c5500u, "frame generation's shared data"},
+    {0x61f9800u, 0x800u, "the upscaler the motion vectors come from"},
+    {0x0e6e2000u, VA_EBOOT_END - 0x0e6e2000u, "frame generation's shared data"},
 };
 static int up_overlaps(uint32_t a, uint32_t alen, uint32_t b, uint32_t blen) {
     return a < b + blen && b < a + alen;
@@ -93,7 +85,7 @@ static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
 static int up_game_is_ours(pid_t pid, uintptr_t base, char *why, size_t cap) {
     static uint8_t buf[0x1000];
     for (size_t r = 0; r < sizeof(FP_REGIONS) / sizeof(FP_REGIONS[0]); r++) {
-        if (FP_REGIONS[r].va == 0x8f67550u)
+        if (FP_REGIONS[r].va == 0x8ec7540u || FP_REGIONS[r].va == 0x8ec7548u)
             continue;
         const uint32_t n = FP_REGIONS[r].len;
         if (n > sizeof(buf) || rd(pid, base + FP_REGIONS[r].va, buf, n) != 0) {

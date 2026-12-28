@@ -23,7 +23,7 @@
 #include "game_patches.h"
 
 #define GP_BASE 0x400000u /* the XML's addresses are the eboot's at its usual base */
-#define GP_STEP_SITE 0x0afab4a0u /* the game's 1/30 s frame step (data): every frame-rate patch rewrites it */
+#define GP_STEP_SITE 0x0af01fe0u /* EU PPSA01547: the game's 1/30 s frame step (data VA 0x0ab01fe0 + 0x400000) */
 
 /* A base PS5 cannot start the game with frame generation unless "GPU memory -1 GiB" is on: the game's one 6236 MiB GPU
  * block no longer fits after our display buffers (a tester's 11.20 log: 6126 MiB left, rc 0x80020023, crash). So on a
@@ -75,9 +75,9 @@ const char *one_no_pool(void) {
  *    1 GiB pool did not fit (black screen). -1 GiB gives that room back (#36 ran PSSR with the block at 4700 MiB,
  *    1536 MiB smaller, for 320 s).
  * A base PS5 has no PSSR: the switch changes nothing there. */
-#define GP_PSSR_STUB 0x8f67550u
-static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x0a, 0x33, 0x48, 0x01, 0x68, 0x06,
-                                         0x01, 0x00, 0x00, 0xe9, 0x80, 0xef, 0xff, 0xff}; /* jmp [GOT]; push; jmp PLT0 */
+#define GP_PSSR_STUB 0x8ec7540u /* EU PPSA01547 verified PSSR availability PLT stub */
+static const uint8_t GP_PSSR_ORIG[16] = {0xff, 0x25, 0x12, 0xf4, 0x47, 0x01, 0x68, 0x07,
+                                         0x01, 0x00, 0x00, 0xe9, 0x70, 0xef, 0xff, 0xff}; /* jmp [GOT]; push; jmp PLT0 */
 static const uint8_t GP_PSSR_OFF[3] = {0x31, 0xc0, 0xc3};                               /* xor eax,eax; ret */
 static int gp_keep_pssr(void) {
     struct stat st;
@@ -468,37 +468,6 @@ int one_patch_game(int pid);
 int one_patch_game(int pid) {
     memset(g_gp_in, 0, sizeof(g_gp_in));
     const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
-    if (!base)
-        return 0;
-    /* PPSA01547 EU: skip unported NA game patches, apply verified EU 40 fps frame-rate unlock writes
-     * (NOP both GT_STEP 1/30 s stores + lower data step 0x3d088889 -> 0x39aec33e) unless disabled by flag. */
-    struct stat ust;
-    if (stat(VIVR_DIR "ps5-fg-eu-no-unlock", &ust) == 0) {
-        out("game patches: EU PPSA01547 40 fps unlock disabled by flag\n");
-        return 1;
-    }
-    static const uint8_t s0_orig[8] = {0xc5, 0xfa, 0x11, 0x05, 0x37, 0x3d, 0xa6, 0x06};
-    static const uint8_t s1_orig[8] = {0xc5, 0xfa, 0x11, 0x05, 0x32, 0x42, 0xde, 0x06};
-    static const uint8_t sd_orig[4] = {0x89, 0x88, 0x08, 0x3d};
-    static const uint8_t nops[8]    = {0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90, 0x90};
-    static const uint8_t sd_new[4]  = {0x3e, 0xc3, 0xae, 0x39};
-    uint8_t c0[8], c1[8], cd[4];
-    if (rd((pid_t)pid, base + 0x0409e2a1u, c0, 8) != 0)
-        return 0; /* code not readable yet */
-    if (rd((pid_t)pid, base + 0x03d1dda6u, c1, 8) != 0 || rd((pid_t)pid, base + 0x0ab01fe0u, cd, 4) != 0)
-        return 0;
-    const int ok0 = (memcmp(c0, s0_orig, 8) == 0 || memcmp(c0, nops, 8) == 0);
-    const int ok1 = (memcmp(c1, s1_orig, 8) == 0 || memcmp(c1, nops, 8) == 0);
-    const int okd = (memcmp(cd, sd_orig, 4) == 0 || memcmp(cd, sd_new, 4) == 0);
-    if (!ok0 || !ok1 || !okd) {
-        out("game patches: EU PPSA01547 unlock byte check mismatch (ok=%d,%d,%d), skipped\n", ok0, ok1, okd);
-        return 1;
-    }
-    const int w0 = (memcmp(c0, nops, 8) == 0) ? 0 : wr((pid_t)pid, base + 0x0409e2a1u, nops, 8);
-    const int w1 = (memcmp(c1, nops, 8) == 0) ? 0 : wr((pid_t)pid, base + 0x03d1dda6u, nops, 8);
-    const int wd = (memcmp(cd, sd_new, 4) == 0) ? 0 : wr((pid_t)pid, base + 0x0ab01fe0u, sd_new, 4);
-    out("game patches: EU PPSA01547 40 fps unlock applied (rc=%d,%d,%d)\n", w0, w1, wd);
-    return 1;
     if (!base)
         return 0;
     static int loaded_for; /* the players' files: read once for a game process */

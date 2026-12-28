@@ -1,0 +1,299 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Patch>
+  <TitleID>
+    <ID>PPSA01547</ID>
+  </TitleID>
+  <Metadata Title="the game" Name="60 FPS" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0449e2a1" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0411dda6" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0af01fe0" Value="3ec3ae39" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Full refresh (60 Hz: 60 cap, 120 Hz: uncapped)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0449e2a1" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0411dda6" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0af01fe0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x04758240" Value="be000000004531f690909090" />
+      <Line Type="bytes" Address="0x08891658" Value="be000000004531f690909090" />
+      <Line Type="bytes" Address="0x088970d1" Value="be000000004531ff9090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR off (frame generation on backports that keep PSSR)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x092c7540" Value="31c0c3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="GPU memory -1 GiB (base PS5 frame generation)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x00c06e3b" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x01041dd8" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x01042009" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x067b8558" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x06ac1db2" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x087f7794" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x087f7b84" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x088b84b4" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x08e6d8cc" Value="0000c04501000000" />
+      <Line Type="bytes" Address="0x08e6df48" Value="0000c04501000000" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Motion blur off (cleaner generated frames)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x04353ac2" Value="30c090909090" />
+      <Line Type="bytes" Address="0x067d20f6" Value="30c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Locked 40 FPS (120 Hz)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0449e2a1" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0411dda6" Value="9090909090909090" />
+      <Line Type="bytes" Address="0x0af01fe0" Value="3ec3ae39" />
+      <Line Type="bytes" Address="0x04758240" Value="be020000004531f690909090" />
+      <Line Type="bytes" Address="0x08891658" Value="be020000004531f690909090" />
+      <Line Type="bytes" Address="0x088970d1" Value="be020000004531ff9090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Skip intro logos" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0472c793" Value="c7470801000000eb0f" />
+      <Line Type="bytes" Address="0x0472c7a0" Value="817f04a45f0e057502ebe8e940e8ffff" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR off, Pro mode kept (frame generation)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f4a3a" Value="0f1f00" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Draw distance 75%" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411ddfa" Value="b80000403fc5f96ec089053f45990990" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Draw distance 50%" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411ddfa" Value="b80000003fc5f96ec089053f45990990" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Ray-traced sun shadows (PS5 Pro look)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x032ab661" Value="41be0100000090" />
+      <Line Type="bytes" Address="0x032aba66" Value="4885e40f1f4000" />
+      <Line Type="bytes" Address="0x032acaa4" Value="be0100000090" />
+      <Line Type="bytes" Address="0x032acabb" Value="be0100000090" />
+      <Line Type="bytes" Address="0x032ad4e2" Value="41b90100000090" />
+      <Line Type="bytes" Address="0x044b8957" Value="b8010000006690" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: ray-traced sun shadows, Pro tier" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x032ab661" Value="41be0200000090" />
+      <Line Type="bytes" Address="0x032aba66" Value="4885e40f1f4000" />
+      <Line Type="bytes" Address="0x032acaa4" Value="be0200000090" />
+      <Line Type="bytes" Address="0x032acabb" Value="be0200000090" />
+      <Line Type="bytes" Address="0x032ad4e2" Value="41b90200000090" />
+      <Line Type="bytes" Address="0x044b8957" Value="b8020000006690" />
+      <Line Type="bytes" Address="0x0411e2d8" Value="b80000000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: no ray-traced sun shadows" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x032ab661" Value="41be0000000090" />
+      <Line Type="bytes" Address="0x032aba66" Value="4839e40f1f4000" />
+      <Line Type="bytes" Address="0x032acaa4" Value="be0000000090" />
+      <Line Type="bytes" Address="0x032acabb" Value="be0000000090" />
+      <Line Type="bytes" Address="0x032ad4e2" Value="41b90000000090" />
+      <Line Type="bytes" Address="0x044b8957" Value="b8000000006690" />
+      <Line Type="bytes" Address="0x0411e2d8" Value="b80200000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: BVH quality 3" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411e310" Value="b80300000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="VR Pro: BVH quality 2" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411e310" Value="b80200000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="First person FOV (VR 70)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x092c9800" Value="4883ec08e8a7eaaaf74883c408488b05349781054885c00f849100000083b898000000020f8584000000b809eda53fc5f96ec0c5fa5905c58f8704c5fa100dcd8f8704b8cdcc4c3ec5f96ed0c5f25ccab84fec443fc5f96ed0c5f259cac5e857d2c5f25fcab80000803fc5f96ed0c5f25dcab820869442c5f96ed0c5f259cac5fa5fc1b800008c42c5f96ed0c5fa5fd2c5fa1115dc968105833dd1968105007504c5f828c2c5fa1105538f8704c3c705bc96810500000000c30f1f8000000000" />
+      <Line Type="bytes" Address="0x092c9900" Value="48893d41968105554889e54157e964a6bbfb" />
+      <Line Type="bytes" Address="0x092c9940" Value="4883ec08e867e9aaf74883c408c5fa100d17968105c5e857d2c5f82fca7626b800007041c5f96ed0c5f82f15908e87047712c5f82f0d868e87047608c5fa110d7c8e8704c3e983feffff" />
+      <Line Type="bytes" Address="0x049d6116" Value="e825388f04" />
+      <Line Type="bytes" Address="0x04e83f70" Value="e98b59440490" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 1368p" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f98e0" Value="c787900000002222223fc787940000002222223fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 1344p" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f98e0" Value="c78790000000f5491f3fc78794000000f5491f3fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 1296p" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f98e0" Value="c787900000009a99193fc787940000009a99193fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 1116p" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f98e0" Value="c787900000004444043fc787940000004444043fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 1080p" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f98e0" Value="c787900000000000003fc787940000000000003fc3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Render 720p" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f98e0" Value="c78790000000abaaaa3ec78794000000abaaaa3ec3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No vignette" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x00d730cd" Value="909090909090" />
+      <Line Type="bytes" Address="0x00d730f4" Value="909090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No dark edges" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x067cd689" Value="c5f81005dffc8003" />
+      <Line Type="bytes" Address="0x067cd6a4" Value="c5fa10053ab16303" />
+      <Line Type="bytes" Address="0x067cd6b2" Value="c5f8c6052bb163034c" />
+      <Line Type="bytes" Address="0x067cd76e" Value="c5fa100570b06303" />
+      <Line Type="bytes" Address="0x067cd77c" Value="c5f8c60561b063034c" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Fast exposure adaptation" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x067cb691" Value="c5fa100515f3e002" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No stealth exposure" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x00d730dc" Value="909090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No motion blur (full)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x03bcbf45" Value="c5f857c090" />
+      <Line Type="bytes" Address="0x03bcc088" Value="c5f857c090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No camera-cut blink" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x015407c0" Value="e93b92d80790" />
+      <Line Type="bytes" Address="0x092c9a00" Value="81ff455cbbb3740b554889e54157e9b36d27f8c3" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Low volumetrics" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411e06c" Value="31c090909090" />
+      <Line Type="bytes" Address="0x0411e078" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="No RT shadows" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x02638f88" Value="b10090909090" />
+      <Line Type="bytes" Address="0x032aba7d" Value="b10090909090" />
+      <Line Type="bytes" Address="0x0411e211" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Low BVH" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411e310" Value="31c090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Shadow maps 1280" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411e2d8" Value="b80100000090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Reflections half size" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0411ddc4" Value="39c09090909090" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR 35 % (PSSR kept)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f56e5" Value="e95643cd02909090909090" />
+      <Line Type="bytes" Address="0x092c9a40" Value="803d7a0941050074108b051195810585c0740689050b9581058b050595810585c07505b83333b33ec5f96ec0e9b6bc32fd" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR 40 % (PSSR kept)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f56e5" Value="e95643cd02909090909090" />
+      <Line Type="bytes" Address="0x092c9a40" Value="803d7a0941050074108b051195810585c0740689050b9581058b050595810585c07505b8cdcccc3ec5f96ec0e9b6bc32fd" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR 45 % (PSSR kept)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f56e5" Value="e95643cd02909090909090" />
+      <Line Type="bytes" Address="0x092c9a40" Value="803d7a0941050074108b051195810585c0740689050b9581058b050595810585c07505b86666e63ec5f96ec0e9b6bc32fd" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR 52 % (PSSR kept)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f56e5" Value="e95643cd02909090909090" />
+      <Line Type="bytes" Address="0x092c9a40" Value="803d7a0941050074108b051195810585c0740689050b9581058b050595810585c07505b84544043fc5f96ec0e9b6bc32fd" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR 60 % (PSSR kept)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f56e5" Value="e95643cd02909090909090" />
+      <Line Type="bytes" Address="0x092c9a40" Value="803d7a0941050074108b051195810585c0740689050b9581058b050595810585c07505b89a99193fc5f96ec0e9b6bc32fd" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR jitter 128 phases" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f5538" Value="7f" />
+      <Line Type="bytes" Address="0x065f5e1d" Value="7f" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PSSR texture bias off" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065f4e79" Value="0f1f840000000000" />
+      <Line Type="bytes" Address="0x065f663e" Value="0f1f840000000000" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="PS5 preset with PSSR" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x0139b98a" Value="58cea608" />
+      <Line Type="bytes" Address="0x01e65733" Value="af30fa07" />
+      <Line Type="bytes" Address="0x0383d004" Value="ddb75c06" />
+      <Line Type="bytes" Address="0x040977bb" Value="2610d705" />
+      <Line Type="bytes" Address="0x0411ba9d" Value="45cdce05" />
+      <Line Type="bytes" Address="0x0411bd90" Value="52cace05" />
+      <Line Type="bytes" Address="0x044706a2" Value="40819905" />
+      <Line Type="bytes" Address="0x047596fd" Value="e5f06a05" />
+      <Line Type="bytes" Address="0x0485195d" Value="856e5b05" />
+      <Line Type="bytes" Address="0x048530a0" Value="42575b05" />
+      <Line Type="bytes" Address="0x0673d30c" Value="d5b46c03" />
+      <Line Type="bytes" Address="0x07271037" Value="aa77b902" />
+      <Line Type="bytes" Address="0x087a09b3" Value="2e7e6601" />
+      <Line Type="bytes" Address="0x087a09d0" Value="117e6601" />
+      <Line Type="bytes" Address="0x087a0a90" Value="517d6601" />
+      <Line Type="bytes" Address="0x087a0aad" Value="347d6601" />
+      <Line Type="bytes" Address="0x087a2435" Value="ac636601" />
+      <Line Type="bytes" Address="0x087a2452" Value="8f636601" />
+      <Line Type="bytes" Address="0x087a2516" Value="cb626601" />
+      <Line Type="bytes" Address="0x087a2533" Value="ae626601" />
+      <Line Type="bytes" Address="0x0889182b" Value="b66f5701" />
+      <Line Type="bytes" Address="0x08edb778" Value="6ad0f200" />
+    </PatchList>
+  </Metadata>
+  <Metadata Title="the game" Name="Heat haze switch (VR menu)" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">
+    <PatchList>
+      <Line Type="bytes" Address="0x065b6eb0" Value="e9cb2bd102" />
+      <Line Type="bytes" Address="0x092c9a80" Value="803dd594810500750ac5fa104f64e922d42efd31c0c3" />
+    </PatchList>
+  </Metadata>
+</Patch>

@@ -1130,7 +1130,7 @@ static void roof_note_log(void)
 /* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
  * slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
-#define RADIO_SLOWTIME_VA 0xadb71acull
+#define RADIO_SLOWTIME_VA 0x0ad0e3dcull /* EU PPSA01547 verified (bit 2 = slow-time / menu wheel flag) */
 #define RADIO_LOG_FLAG VIVR_DIR "ps5-fg-radio-log"
 #define RADIO_LOG VIVR_DIR "ps5-radio.txt"
 static void radio_probe(void)
