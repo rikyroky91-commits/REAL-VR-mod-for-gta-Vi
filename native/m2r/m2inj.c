@@ -27,14 +27,14 @@
 #include "fw_profiles.h"
 #include "proc_write.h"
 
-#define TITLE_ID "PPSA38500"
+#define TITLE_ID "PPSA01547"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_STUB 0x8f678e0u
-#define VA_REG_GOT 0xa3eaa28u
-#define VA_CAVE 0x8f6a000u
-#define VA_CAVE_END 0x8f6c000u
-#define VA_DATA 0xe7c6000u
-#define VA_EBOOT_END 0xe7c8000u
+#define VA_REG_STUB 0x8ec78d0u
+#define VA_REG_GOT 0xa346b20u
+#define VA_CAVE 0x8eca000u
+#define VA_CAVE_END 0x8ecc000u
+#define VA_DATA 0x0e6e2000u
+#define VA_EBOOT_END 0x0e6e4000u
 #define BUF_BYTES 33423360ULL
 /* NBUF = how many of OUR buffers we append to the game's 2 (total registered = 2 + NBUF). 4 is the
  * frame loop's need (2 gen/real pairs) and the proven 11.40 value. On 13.00 that total (6) blanks
@@ -438,7 +438,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
      * backport profiles keep TILEHEAP_ORIG, which hook2 matches the game's call against as before. */
     s.tileheap_bytes = TILEHEAP_ORIG;
     if (s.want_mod_region) {
-        (void)rd(pid, base + 0x85443a4u, &s.tileheap_bytes, 8);
+        (void)rd(pid, base + 0x806e3bu, &s.tileheap_bytes, 8);
         out("TileHeap: %ld MiB\n", (long)(s.tileheap_bytes >> 20));
     }
     /* module-region memory: DIRECT of this type (the driver needs GPU-window memory, handoff fix #1);
@@ -456,7 +456,7 @@ static int try_install(pid_t pid, uintptr_t *data_out) {
 #ifdef NO_LATE_ALLOC
     s.late_done = 1; /* control build: hook2 only logs the game's requests, it allocates nothing of ours */
 #endif
-    if (wr(pid, data, &s, sizeof(s)) != 0 || wr(pid, cave, blob, reghook_blob_len) != 0) {
+    if (wr(pid, data, &s, REG_SHARED_PAGE) != 0 || wr(pid, cave, blob, reghook_blob_len) != 0) {
         g_why = "writing the hook into the game failed";
         return 0;
     }

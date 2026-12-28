@@ -36,7 +36,7 @@
 #include "menu_draw.h"
 #define G6_HAS_MENU 1 /* lsfg_test.cpp: give the menu its memory at bring-up */
 
-#define MENU_PAD_GOT (GAME_BASE + 0xa3ea780ull) /* scePadReadState */
+#define MENU_PAD_GOT (GAME_BASE + 0xa346878ull) /* scePadReadState (EU PPSA01547 live-verified) */
 #define MB_OPTIONS 0x8u
 #define MB_UP 0x10u
 #define MB_RIGHT 0x20u
@@ -3063,11 +3063,12 @@ static void menu_install(void)
     /* the script tick (Fly like Superman): fly_tick into the stub's slot. Not checked here: the game's code pages are
      * execute-only (c110's first try read the stub's bytes and crashed the game); the tick's first call
      * (g_fly_tick_seen) says the stub is in. Without the stub nothing calls the slot (our free .bss) */
-    *(volatile uint64_t *)(uintptr_t)(GAME_BASE + FLY_VA_TICK_SLOT) = (uint64_t)(uintptr_t)&fly_tick;
+    /* FLY_VA_TICK_SLOT disabled on EU PPSA01547 flat port (unmapped NA address) */
+    (void)&fly_tick;
     md_init_tiling();
     g_menu_install_t = tsc();
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)MENU_PAD_GOT;
-    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull))
+    if (!cur || (cur >= GAME_BASE && cur < GAME_BASE + 0x0e6e4000ull))
     {
         g_menu_hook_rc = 1; /* not a library address: leave it */
     }

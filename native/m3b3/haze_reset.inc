@@ -62,6 +62,7 @@ static uint64_t hz_bytes(uint32_t w, uint32_t h, uint32_t bpp, uint32_t sw)
 /* render thread, after the apply forwards: zero the heat-haze input once per reset */
 static void hz_after_reset(void)
 {
+    return; /* disabled on PPSA01547 EU flat port until HZ_HAZE_IN / HZ_IN_RESET are mapped */
     if (g_hz_off)
         return;
     if (*(const volatile uint8_t *)(uintptr_t)HZ_IN_RESET != 0)

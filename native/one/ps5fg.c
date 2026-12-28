@@ -45,24 +45,22 @@ int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
 int m3b3c_main(void);
 
-#define TITLE_ID "PPSA38500"
+#define TITLE_ID "PPSA01547"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_REG_DATA 0xe7c6000u            /* m2inj's reg_shared */
-#define VA_APPLY_SLOT (0xa34c4e0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (mvview.inc) */
-#define VA_APPLY_ORIG 0x62eae60u
-#define VA_APPLY_SLOT_PSSR (0xa34c440u + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (mvview.inc) */
-#define VA_APPLY_ORIG_PSSR 0x62e6c60u
-#define VA_STUB 0x8f6af80u                         /* fallback counting stub in the cave's gap after the reghook blob (0x8f6a000 + 3877 bytes; m2r/build.sh checks it ends before here) */
-#define VA_STUB_PSSR 0x8f6afa0u                    /* PSSR counting stub in the cave's gap */
-#define VA_STUB_END 0x8f6b000u                     /* m3b3c's threadblob starts here */
-#define VA_ALLOC_DATA 0xe7c7000u          /* m3b3c's alloc_shared */
-#define VA_EBOOT_END 0xe7c8000u
-/* the stubs' call counter: in our own .bss between the published upscaler inputs and the VR camera slot. Not the
- * image's last 8 bytes: the PS Patch System's patches keep their data there (Weather cycle + menu, Prone, First person
- * FOV use 0xe7c7fe8..0xe7c7ffc), and their writes there kept the world wait from ever seeing the calls climb. */
-#define VA_COUNT 0xe7c5fe8u
-_Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VR_VA_AIM_OK + 8u <= VA_COUNT && VA_COUNT + 8u <= VR_VA_CAM_SLOT,
-               "the world-wait counter is not between the aim hook's marker and the VR camera slot");
+#define VA_REG_DATA 0x0e6e2000u            /* m2inj's reg_shared */
+#define VA_APPLY_SLOT (0xa2a85d0u + 13u * 8u)      /* the fallback upscaler's vtable, slot 13 = apply (EU PPSA01547) */
+#define VA_APPLY_ORIG 0x61f9980u
+#define VA_APPLY_SLOT_PSSR (0xa2a8530u + 13u * 8u) /* PSSR upscaler's vtable, slot 13 = apply (EU PPSA01547) */
+#define VA_APPLY_ORIG_PSSR 0x61f5780u
+#define VA_STUB 0x8ecaf80u                         /* fallback counting stub in the cave's gap after the reghook blob */
+#define VA_STUB_PSSR 0x8ecafa0u                    /* PSSR counting stub in the cave's gap */
+#define VA_STUB_END 0x8ecb000u                     /* m3b3c's threadblob starts here */
+#define VA_ALLOC_DATA 0x0e6e3000u          /* m3b3c's alloc_shared */
+#define VA_EBOOT_END 0x0e6e4000u
+/* the stubs' call counter: inside the free tail of reg_shared's page (after MV_PUB_ADDR 0x0e6e2e00..0x0e6e2ed8). */
+#define VA_COUNT 0x0e6e2fe8u
+_Static_assert(0x0e6e2e00u + 0xd8u <= VA_COUNT && VA_COUNT + 8u <= 0x0e6e3000u,
+               "the world-wait counter is not between MV_PUB_ADDR and alloc_shared");
 #define LOG_PATH VIVR_DIR "ps5-fg-loader.txt"
 #define LOG_PREV VIVR_DIR "ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
                                                    * loaded leaves its code-area lines there) */
@@ -105,7 +103,7 @@ _Static_assert(0xe7c5500u + 0xd8u <= VA_COUNT && VR_VA_AIM_OK + 8u <= VA_COUNT &
 #define WORLD_SAMPLES 10    /* in a row: 5 s of world */
 #define WORLD_MAX_S (30 * 60)
 
-_Static_assert(VA_COUNT + 8u <= VA_REG_DATA, "the stub counter overlaps reg_shared");
+_Static_assert(VA_COUNT + 8u <= VA_ALLOC_DATA, "the stub counter overlaps alloc_shared");
 #define STUB_LEN 21u /* lock inc [counter] (8) + movabs r11, orig (10) + jmp r11 (3) */
 _Static_assert(VA_STUB + STUB_LEN <= VA_STUB_PSSR && VA_STUB_PSSR + STUB_LEN <= VA_STUB_END,
                "stubs do not fit the cave gap");
@@ -1263,7 +1261,8 @@ int main(void) {
                "launch it again.");
         return 1;
     }
-    install_cam_hook(pid, base); /* VR step 3: inert until the module arms it */
+    /* install_cam_hook disabled on PPSA01547 EU flat port (Stage 2 VR) */
+    (void)&install_cam_hook;
     vr_hmd_note();               /* before the module: its VR thread reads it */
     const int r = m3b3c_main();
     watch_registrations(pid, base, "during the module load");

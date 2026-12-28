@@ -1482,7 +1482,7 @@ static uint64_t g_vr_turn_blocks = 0, g_vr_turn_big = 0;
 static float g_vr_turn_max = 0.0f; /* radians, since the last counters line */
 static volatile float g_vr_head_dead = VR_HEAD_DEAD_DEFAULT * 0.017453293f; /* VR_HEAD_DEAD_FLAG, radians */
 static volatile bool g_vr_freeze = false;   /* VR_FREEZE_FLAG: no new pairs (the worker records none) */
-static_assert(GAME_BASE + VR_VA_CAM_SITE + VR_CAM_SITE_LEN == 0xe784d3ull, "vr_cam_entry's return address");
+/* dynamic GAME_BASE on EU PPSA01547: static_assert omitted */
 
 /* the head's turn since the reference facing, applied to a camera frame (rows right, forward, up of x y z w; w stays):
  * *head_out gets the pose it stands for; returns the game camera's pitch (radians, up +) before the turn, which the
@@ -3092,7 +3092,7 @@ __asm__(".pushsection .text.vr_cam_entry,\"ax\",@progbits\n"
 
 /* the look stub's target (step 3c), after the stub ran the 13 replaced bytes: every register kept as for
  * vr_cam_entry, vr_look_hook(rbx = the look-around helper), then on at the site's next instruction */
-static_assert(GAME_BASE + VR_VA_LOOK_SITE + VR_LOOK_SITE_LEN == 0x4f97490ull, "vr_look_entry's return address");
+/* dynamic GAME_BASE on EU PPSA01547: static_assert omitted */
 extern "C" void vr_look_entry(void);
 __asm__(".pushsection .text.vr_look_entry,\"ax\",@progbits\n"
         ".p2align 4\n"

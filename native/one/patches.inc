@@ -466,6 +466,12 @@ static int gp_vr_pro_owns(const char *id, int vp, struct gp_vr_pro p) {
 /* 0: the game's code is not readable yet (call again); 1: done (applied, skipped or nothing switched on) */
 int one_patch_game(int pid);
 int one_patch_game(int pid) {
+    (void)pid;
+    /* PPSA01547 EU flat port: skip all PPSA38500 game patches (unverified addresses on EU).
+     * PSSR off + TileHeap shrink are applied cleanly inside checks.inc using verified EU sites. */
+    out("game patches: skipped for PPSA01547 EU flat build\n");
+    memset(g_gp_in, 0, sizeof(g_gp_in));
+    return 1;
     const uintptr_t base = (uintptr_t)kernel_dynlib_mapbase_addr(pid, 0);
     if (!base)
         return 0;

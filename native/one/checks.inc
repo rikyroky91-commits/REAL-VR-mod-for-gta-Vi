@@ -41,7 +41,7 @@ static int g_gp_vr = 0;
 /* VIVR's one supported game version (PPSA38500). A fingerprint mismatch alone is not "unsupported": a backport of this
  * same version patches bytes in place and still works (the continue path below). So when the fingerprint differs we read
  * the running game's version and only an actual other version, or none readable, is told it is unsupported. */
-#define SUPPORTED_GAME_VER "01.002.001"
+#define SUPPORTED_GAME_VER "01.003.001"
 /* The running game's version, from its param.json "contentVersion" (PS5 apps store the app version there as a string
  * like "01.002.001" - confirmed against ps-pkg-title-renamer's PS5 reader, github.com/bsgonzalezq/ps-pkg-title-renamer).
  * Tried on the running app's and patch's sandbox mounts first (the patch overlays the app at runtime), then the installed
@@ -264,7 +264,7 @@ int one_verify_game(int pid, uintptr_t base, int native) {
     uint8_t pro_now[3] = {0};
     const int pro = !kept && pssr == FP_PSSR_ORIG_HEAD && stat(VIVR_DIR "ps5-fg-patch-pro-mode", &ks) == 0 &&
                     !g_gp_keep_pssr &&
-                    rd((pid_t)pid, base + 0x62e5f1au, pro_now, sizeof(pro_now)) == 0 &&
+                    rd((pid_t)pid, base + 0x61f4a3au, pro_now, sizeof(pro_now)) == 0 &&
                     memcmp(pro_now, PRO_NOP, sizeof(PRO_NOP)) == 0;
     /* pro mode takes ~1.1 GiB more direct memory than base (console 2026-12-09: 128 MiB free at VR start against
      * 1210, and the headset's 96 MiB reprojection buffer failed), so the TileHeap gives more back: the number in the

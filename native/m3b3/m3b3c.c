@@ -54,15 +54,15 @@ extern const unsigned char _binary_lossless_bin_start[];
 extern const unsigned char _binary_lossless_bin_end[];
 #endif
 
-#define TITLE_ID "PPSA38500"
+#define TITLE_ID "PPSA01547"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define VA_SF_STUB 0x8f69210u
-#define VA_SF_GOT 0xa3eb6c0u
-#define VA_CAVE 0x8f6b000u
-#define VA_CAVE_END 0x8f6c000u
-#define VA_DATA 0xe7c7000u
-#define VA_REG_DATA 0xe7c6000u /* the reghook's reg_shared (m2r), for the pre-allocated module region */
-#define VA_EBOOT_END 0xe7c8000u
+#define VA_SF_STUB 0x8ec9200u
+#define VA_SF_GOT 0xa3477b8u
+#define VA_CAVE 0x8ecb000u
+#define VA_CAVE_END 0x8ecc000u
+#define VA_DATA 0x0e6e3000u
+#define VA_REG_DATA 0x0e6e2000u /* the reghook's reg_shared (m2r), for the pre-allocated module region */
+#define VA_EBOOT_END 0x0e6e4000u
 #define THREAD_ENTRY_OFF 0x400u
 #define MARKER_PATH VIVR_DIR "ps5-lsfg-ok.txt"
 #define RUN_ENTRY 1 /* 0 = dry run: load + relocate + resolve imports, but do NOT call module_start */

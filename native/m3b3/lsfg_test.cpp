@@ -189,9 +189,10 @@ static void *test_worker(void *arg)
  * game's own flip thread - the proven M3a/M2c pattern. */
 #include <cstring>
 
-#define GAME_BASE          0x400000ull          /* eboot image base (M0a; stable across launches) */
-#define REG_STRUCT_ADDR    (GAME_BASE + 0xe7c6000) /* m2r reghook's reg_shared (VA_DATA) */
-#define SETFLIP_GOT_ADDR   (GAME_BASE + 0xa3eb6c0) /* sceAgcDcbSetFlip GOT (VADDR 0xa3eb6c0; runtime 0xa7eb6c0 per the payload logs) */
+static uint64_t g_game_base = 0x400000ull; /* updated dynamically in module_start from alloc_shared address (ASLR on FW 14.42) */
+#define GAME_BASE          g_game_base
+#define REG_STRUCT_ADDR    (GAME_BASE + 0x0e6e2000ull) /* m2r reghook's reg_shared (VA_DATA) */
+#define SETFLIP_GOT_ADDR   (GAME_BASE + 0xa3477b8ull) /* sceAgcDcbSetFlip GOT (EU PPSA01547 live-verified) */
 #define BUF_BYTES_EXPECTED 33423360ull          /* 3840 * 2176 * 4 (M2a pitch/aligned height) */
 
 extern "C" int32_t sceVideoOutSubmitFlip(int32_t handle, int32_t bufferIndex, int32_t flipMode, int64_t flipArg);
@@ -311,7 +312,7 @@ static inline uint64_t tsc(void)
 /* sceAgcDriverSubmitDcb's GOT slot (NID UglJIZjGssM), on the same page as SetFlip's: dcbprobe.inc's hook goes in with
  * the flip hook, in the one RELRO lift (a second lift at runtime faulted, PR #138 run 191246). It only forwards unless
  * the probe is capturing. (Upstream PR #138, idarius / VibePorter: the probe that found the game's UI layer.) */
-#define SUBMITDCB_GOT_ADDR (GAME_BASE + 0xa3eb480)
+#define SUBMITDCB_GOT_ADDR (GAME_BASE + 0xa347578ull) /* sceAgcDriverSubmitDcb GOT (EU PPSA01547 live-verified) */
 /* the build switches: the header is included again before loop_label.inc (identical defines); without it the
  * #if G6_MVVIEW blocks here compile out silently and the hook never goes in */
 #include "g6_build_config.h"
@@ -1570,6 +1571,8 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
     /* The threadblob calls the entry as `entry(s)` (one arg), so the shared struct
      * arrives in rdi = argc, not in rsi = argp. Read it from argc. */
     const struct alloc_shared *sh = (const struct alloc_shared *)(uintptr_t)argc;
+    if (sh)
+        g_game_base = (uint64_t)(uintptr_t)sh - 0x0e6e3000ull; /* VA_ALLOC_DATA */
 #ifdef G6_HAS_MENU
     g_menu_ash = sh; /* the stats overlay's sensor functions (menu.inc) */
 #endif
@@ -2362,7 +2365,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
          * GPU packets + descriptor tables land in /data for offline analysis */
         (void)setenv("PS5VK_HANG_DUMP", "/data/ps5-hang", 1);
         const uint64_t orig = sh ? sh->orig_setflip : 0;
-        if (!orig || (orig >= GAME_BASE && orig < GAME_BASE + 0xe7c8000))
+        if (!orig || (orig >= GAME_BASE && orig < GAME_BASE + 0x0e6e4000ull))
             return 16; /* the original must be a libSceAgc function */
         g_orig_setflip = orig;
         if (!write_setflip_got((uint64_t)(uintptr_t)&flip_hook))

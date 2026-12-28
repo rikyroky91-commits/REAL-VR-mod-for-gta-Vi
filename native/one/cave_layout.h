@@ -17,8 +17,8 @@
 #include <stdint.h>
 #include <string.h>
 
-#define CL_LO 0x8f69300u   /* the padding: the last code byte is at 0x8f692db (eboot text segment memsz 0x8f692dc) */
-#define CL_HI 0x8f6c000u   /* .rodata starts here (not executable) */
+#define CL_LO 0x8ec9300u   /* EU PPSA01547 text padding start (past text memsz 0x8ec92cc) */
+#define CL_HI 0x8ecc000u   /* EU .rodata starts here */
 #define CL_MARGIN 32u      /* kept clear around anything taken */
 #define CL_ALIGN 0x40u     /* where a moved piece may start */
 #define CL_MAX_EXTRA 96
@@ -37,13 +37,9 @@ static const struct {
     uint32_t va, len;
     const char *who;
 } CL_KNOWN[] = {
-    {0x8f6a220u, 76u, "VI-Patch Ultrawide 21:9 / 32:9"},
-    {0x8f6a270u, 302u, "VI-Patch FOV"},
-    {0x8f6a400u, 506u, "VI-Patch Weather fix"},
-    {0x8f6b880u, 79u, "VI-Patch Unlock hidden settings"},
-    {0x8f6bfa8u, 80u, "VI-Patch FOV"},
+    {0, 0, ""}, /* no known VI-Patch pieces for EU PPSA01547 */
 };
-#define CL_NKNOWN (sizeof(CL_KNOWN) / sizeof(CL_KNOWN[0]))
+#define CL_NKNOWN 0u
 
 static uint8_t cl_taken[CL_HI - CL_LO];
 

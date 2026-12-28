@@ -75,6 +75,10 @@ static const struct fw_profile FW_PROFILES[] = {
      * the game's 1440p: 29.96 + 29.8; MOTION (v0.9, GAME TAA 1080p): 30 + 30. Needs SF_POOL_BYTES=0 and the GPU memory
      * -1 GiB game patch (automatic since v0.5). Stays last: tests/hook_fw_test.c expects 13.00 first and 11.60 second. */
     {0x12020000u, "12.02", 1, 0, 4, 12, 0},
+    /* PS5 Pro, 14.42 (0x14420001), PPSA01547 EU 01.003.001: Stage 1A/1B live-verified (dms 13654 MiB, 0 MiB spare
+     * after startup without shrink; with TileHeap shrink 6236 -> 4700 MiB and want_mod_region=1: 6 buffers rc=0,
+     * 32 MiB mod_region, 1254 MiB pool, 122 MiB free headroom). */
+    {0x14420000u, "14.42", 0, 0, 4, 12, 1},
 };
 /* PS5 Pro, 13.60, the game's own eboot (no backport, 2026-11-29). Not in the table: the 13.60 row above is the
  * backport's, and m2inj switches to this one at the launch hook only when the game's process param says the eboot is

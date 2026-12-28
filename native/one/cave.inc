@@ -94,10 +94,10 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
             out("code area: TEST " VIVR_DIR "ps5-fg-test-cavemove - the launch hook's usual place counts as taken\n");
         }
     }
-    g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x8f6a000u, one_reghook_len(), 0};
-    g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x8f6b000u, one_threadblob_len(), 0};
+    g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x8eca000u, one_reghook_len(), 0};
+    g_cl[1] = (struct cl_piece){"the module loader (m3b3c)", 0x8ecb000u, one_threadblob_len(), 0};
     g_cl[2] = (struct cl_piece){"the world-wait counters", VA_STUB, CL_STUBS_LEN, 0};
-    g_cl[3] = (struct cl_piece){"the VR camera stub", VR_CAM_STUB_PREF, VR_CAM_STUB_LEN, 0};
+    g_cl[3] = (struct cl_piece){"the VR camera stub", 0x8ecbf70u, VR_CAM_STUB_LEN, 0};
     /* what already uses the padding: the used runs as fwprobe reports them, each with what wrote it */
     uint32_t used = 0;
     for (uint32_t i = 0; i < sizeof(area); i++)
