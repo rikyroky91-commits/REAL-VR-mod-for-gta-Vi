@@ -657,7 +657,11 @@ static bool data_flag(const char *path)
 }
 static void game_fps_read(void)
 {
-    g_game_step = *GT_STEP;
+    /* EU PPSA01547 flat port: NA GT_STEP (0x0afab4a0) is unmapped on ASLR FW 14.42; no fps patch applied -> stock 30 fps */
+    g_game_step = GT_STEP_STOCK;
+    g_game_fps = 30;
+    g_game_fps_why = "EU PPSA01547 flat build (no frame-rate patch applied: stock 30 fps)";
+    return;
     if (g_game_step == GT_STEP_STOCK)
         g_game_fps = 30, g_game_fps_why = "no frame-rate patch: the game steps its world per frame, timed for 30 fps";
     else if (g_game_step != GT_STEP_PATCHED)
