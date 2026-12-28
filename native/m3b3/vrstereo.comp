@@ -323,11 +323,16 @@ float depth_at(ivec2 r)
     return imageLoad(stabz, b).x;
 }
 
-// the disparity in eye pixels of depth texel r (0: none)
+// the disparity in eye pixels of depth texel r (0: none).
+// Smooth Reinhard soft-knee compression: preserves full 3D depth on mid/far world while smoothly compressing
+// very close objects/people/weapons (< 1.5 m) so stereo disocclusion holes stay narrow and ghost-free.
 float texel_disparity(ivec2 r)
 {
     const float z = depth_at(r);
-    return z > 0.0 ? min(pc.k * z / pc.near_z, pc.cap) : 0.0; // k / z, z = near / d
+    if (z <= 0.0 || pc.cap <= 0.0)
+        return 0.0;
+    const float raw = pc.k * z / pc.near_z;
+    return raw / (1.0 + raw / pc.cap);
 }
 // the depth texel under the frame's 4K position q
 ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
@@ -752,12 +757,26 @@ void main()
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
-        // a hole, mirrored: step 3.0 eye px past the anti-aliased foreground edge so zero foreground colour bleeds
-        // into the background fill; fall back to a clean background sample (q_safe) rather than the edge pixel q.
+        // Hybrid clean background fill: blend mirrored background texture with a 4-tap clean background average
+        // (all stepped 3+ eye px past the foreground silhouette), avoiding both sharp ghost reflections and
+        // foreground-edge colour bleed.
         const vec2 qm = q0 + (mm + hole * (hole_d + 3.0) - ex) * dv;
         const vec2 q_safe = q0 + (mm + hole * 3.0 - ex) * dv;
-        c = disparity(qm) <= hole_cut ? frame_at(qm)
-                                      : (disparity(q_safe) <= hole_cut ? frame_at(q_safe) : frame_at(q));
+        const vec4 cm = disparity(qm) <= hole_cut ? frame_at(qm)
+                                                  : (disparity(q_safe) <= hole_cut ? frame_at(q_safe) : frame_at(q));
+        const float cols[4] = float[4](3.0, 6.0, 10.0, 14.0);
+        vec4 sum = vec4(0.0);
+        float n = 0.0;
+        for (int i = 0; i < 4; ++i)
+        {
+            const vec2 qs = q0 + (mm + hole * cols[i] - ex) * dv;
+            if (disparity(qs) <= hole_cut)
+            {
+                sum += frame_at(qs);
+                n += 1.0;
+            }
+        }
+        c = n > 0.0 ? mix(cm, sum / n, 0.55) : cm;
     }
     else if (hole != 0.0)
     {

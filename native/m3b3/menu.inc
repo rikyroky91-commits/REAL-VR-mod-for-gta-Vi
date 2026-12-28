@@ -2542,11 +2542,13 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
                 const int32_t m = *(volatile int32_t *)(uintptr_t)(ctrl + 0x98u);
                 if (m == 0)
                 {
+                    g_vr_user_3p = false;
                     *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 2ull;
                     flog(VIVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> FIRST PERSON (mode 2)\n");
                 }
                 else if (m == 2)
                 {
+                    g_vr_user_3p = true;
                     *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
                     flog(VIVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> THIRD PERSON (mode 0)\n");
                 }

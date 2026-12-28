@@ -521,7 +521,8 @@ static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.com
 static volatile bool g_vr_fill_mirror = true;          /* !VR_FILL_BLUR_FLAG: vrstereo.comp flags bit 3 (default mirror) */
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
-static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick presses into first person */
+static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick keeps first person */
+static volatile bool g_vr_user_3p = false;              /* user manually pressed R3 + D-pad right to stay in 3rd person */
 static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
 static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (auto-ON in ADS; off globally for 45 fps GPU budget) */
 static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
@@ -5447,68 +5448,58 @@ static uint64_t vr_fp_ctrl(void)
 }
 static void vr_fp_tick(uint64_t now)
 {
-    static uint64_t done = 0, seen = 0, since = 0;
+    static uint64_t seen = 0, since = 0, giveup_at = 0;
     static int tries = 0;
-    static bool said_patch = false;
-    if (!g_vr_fp_start || !vr_active() || g_vr_paused)
+    static bool said_fp = false;
+    if (!g_vr_fp_start || g_vr_user_3p || !vr_active() || g_vr_paused || g_vr_aim_ok)
     {
         since = 0;
         return;
     }
     const uint64_t ctrl = vr_fp_ctrl();
-    if (!ctrl || ctrl == done)
+    if (!ctrl)
         return;
     if (ctrl != seen)
-        seen = ctrl, since = 0, tries = 0;
+        seen = ctrl, since = 0, tries = 0, giveup_at = 0, said_fp = false;
     const int mode = *(volatile int32_t *)(uintptr_t)(ctrl + 0x98u);
     if (mode == 2)
     {
-        done = ctrl;
-        flog(VR_LOG, "first person: %s\n", tries ? "on (our R3 + D-pad right)" : "already on");
+        if (!said_fp || tries > 0)
+        {
+            flog(VR_LOG, "first person: %s\n", tries ? "restored (EU PPSA01547 auto-FP)" : "already on");
+            said_fp = true;
+        }
+        since = 0;
+        tries = 0;
+        giveup_at = 0;
         return;
     }
-    /* on foot: not seated in a vehicle (vr_seated). Not +0x60 of the camera frame (the pad hook's): 0.2 on foot in
-     * first person but 1.5 in third */
+    /* on foot: not seated in a vehicle (vr_seated). Also auto-restores first person after shops, wardrobe
+     * try-ons, or cutscenes drop the camera back to mode 0, unless the user manually toggled 3rd person. */
     const bool on_foot = !vr_seated();
     if (mode != 0 || !on_foot)
     {
         since = 0;
         return;
     }
-    if (!g_vr_fp_patch)
-    {
-        /* EU PPSA01547: no external XML fp-toggle patch needed - write ctrl+0x98 directly via verified vr_fp_ctrl() */
-        if (!since)
-            since = now;
-        if (now - since < NS_TO_TSC(3000000000ull))
-            return;
-        if (tries >= 3)
-        {
-            done = ctrl;
-            flog(VR_LOG, "first person: still third person after 3 direct switches - left as it is\n");
-            return;
-        }
-        tries++;
-        since = now;
-        (void)said_patch;
-        *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 2ull;
-        flog(VR_LOG, "first person: direct switch to mode 2 (EU PPSA01547, try %d of 3)\n", tries);
+    if (giveup_at && now - giveup_at < NS_TO_TSC(10000000000ull))
         return;
-    }
+    if (giveup_at)
+        tries = 0, giveup_at = 0, since = 0;
     if (!since)
         since = now;
-    if (now - since < NS_TO_TSC(3000000000ull))
+    if (now - since < NS_TO_TSC(2500000000ull))
         return;
     if (tries >= 3)
     {
-        done = ctrl;
-        flog(VR_LOG, "first person: still third person after 3 presses - left as it is\n");
+        giveup_at = now;
+        flog(VR_LOG, "first person: still third person after 3 switches - retrying in 10 s\n");
         return;
     }
     tries++;
     since = now;
-    g_vr_fp_press_until = now + NS_TO_TSC(150000000ull);
-    flog(VR_LOG, "first person: third person on foot - pressing R3 + D-pad right (%d of 3)\n", tries);
+    *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 2ull;
+    flog(VR_LOG, "first person: direct switch to mode 2 (EU PPSA01547, try %d of 3)\n", tries);
 }
 
 /* the loader's view of USB (ps5fg.c vr_hmd_note): false only when it reads "0" (no PS VR2 connected); no file (an

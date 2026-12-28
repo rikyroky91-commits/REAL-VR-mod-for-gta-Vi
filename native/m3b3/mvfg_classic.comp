@@ -201,12 +201,16 @@ void main()
             imageStore(hist0, o, h);
         imageStore(stabz, o, vec4(z));
     }
+    /* Write exact undilated motion/depth (m0, z_own) into dil so PASS 2 does not double-dilate
+     * close people, objects, and weapons by +5 4K pixels in lvl0 and vrstereo.comp! */
+    const float z_own_out = (d0 > 0.0) ? d0 : 0.0;
+    vec2 m_out = unpackHalf2x16(w0.x);
     if (head_on())
     { /* B's motion less the head's turn: where A, seen with B's head orientation, has the point */
         const vec2 c = vec2(o) + 0.5;
-        bm = head_map(conj(pc.q_ab), c + bm, vec2(pc.rw, pc.rh)) - c;
+        m_out = head_map(conj(pc.q_ab), c + m_out, vec2(pc.rw, pc.rh)) - c;
     }
-    imageStore(dil, o, vec4(bm, bd, 1.0));
+    imageStore(dil, o, vec4(m_out, z_own_out, 1.0));
     const uint i = uint(o.y) * MAX_RW + uint(o.x);
     keys.k[i] = 0u;
     imageStore(lvl0a, o, vec4(0.0));
@@ -225,8 +229,12 @@ layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D lvl0b;
 #endif
 void splat(uint which, vec2 pos, uint key, vec4 v)
 {
-    const ivec2 f = ivec2(floor(pos));
-    for (int j = 0; j < 4; ++j)
+    /* Stationary or slowly moving close objects (< 1.5 render px/frame): 1x1 exact splat so their
+     * silhouette has ZERO bloat in lvl0 and vrstereo.comp. Fast-moving objects: 2x2 splat to avoid cracks. */
+    const bool fast = dot(v.xy, v.xy) >= 2.25;
+    const ivec2 f = fast ? ivec2(floor(pos)) : ivec2(round(pos));
+    const int n = fast ? 4 : 1;
+    for (int j = 0; j < n; ++j)
     {
         const ivec2 q = f + ivec2(j & 1, j >> 1);
         if (q.x < 0 || q.y < 0 || q.x >= int(pc.rw) || q.y >= int(pc.rh))
@@ -588,10 +596,18 @@ void main()
     bool both_vis = false;
     if (hole)
     {
-        /* Disocclusion hole (mvfg.comp 2026-12-02): nothing in frameB landed here at time t, so qB in frameB
-         * hits the foreground occluder. Always take frameA alone when inA so the occluder is never pasted
-         * as a ghost copy beside itself. */
-        wA = inA ? 1.0 : 0.0;
+        /* Disocclusion hole: prefer frameA (uncovered background), unless frameA at qA landed on a
+         * clearly nearer foreground occluder than frameB at qB (e.g. imprecise hole MV beside a close person). */
+        if (inA && inB && prev_ok)
+        {
+            const ivec2 ra = clamp(ivec2(qA / S2), ivec2(0), rlim);
+            const ivec2 rb = clamp(ivec2(qB / S2), ivec2(0), rlim);
+            const float zA = metres(uintBitsToFloat(snap.px[prev_slot * RN + uint(ra.y) * MAX_RW + uint(ra.x)].y));
+            const float zB = metres(uintBitsToFloat(snap.px[slot_of(pc.seq) * RN + uint(rb.y) * MAX_RW + uint(rb.x)].y));
+            wA = (zA >= zB * 0.85) ? 1.0 : 0.0;
+        }
+        else
+            wA = inA ? 1.0 : 0.0;
     }
     else
     {
