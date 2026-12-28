@@ -704,8 +704,8 @@ void main()
         (p.x >= 600 && p.x < 3240 && p.y >= 1700 && p.y < 2100);
     if (in_hud_zone && mlen > 2.0)
     {
-        const ivec2 ia = clamp(ivec2(round(qA)), ivec2(0), ivec2(int(pc.ow) - 1, int(pc.oh) - 1));
-        const ivec2 ib = clamp(ivec2(round(qB)), ivec2(0), ivec2(int(pc.ow) - 1, int(pc.oh) - 1));
+        const ivec2 ia = clamp(ivec2(round(qA)), ivec2(0), osz - ivec2(1));
+        const ivec2 ib = clamp(ivec2(round(qB)), ivec2(0), osz - ivec2(1));
         const vec3 da = abs(fetch(frameA, ia).rgb - fetch(frameB, ia).rgb);
         const vec3 db = abs(fetch(frameA, ib).rgb - fetch(frameB, ib).rgb);
         if (max(da.r, max(da.g, da.b)) * pq_scale < 9.0)
