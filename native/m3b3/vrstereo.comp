@@ -266,12 +266,12 @@ bool on_compass(vec2 q) { return q.x >= 1320.0 && q.x < 2520.0 && q.y >= 30.0 &&
 // premultiplied RGBA8, upstream PR #138), drawn over the picture as the game blends it. The originals stay where they
 // were, past the view or at its rim.
 layout(set = 0, binding = 9) uniform sampler2D ui;
-const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0; // 4K px from each side: the minimap and bars to x ~700, the phone from 2980
+const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0, HUD_STRIP_B = 420.0; // 4K px: minimap/bars left, phone right, subtitles bottom
 // the pulled-in HUD at window position f (4K px, no disparity): premultiplied colour and opacity, 0 where none. How far
 // in (pc.stab bits 8-15, hundredths; vr.inc VR_HUD_PULL_FLAG): the strips' outer edges at that share of the nose-side
 // tangent, the frame's height in 0.82 x that share of the vertical view - nearer the middle is smaller too (owner
-// 2026-12-10: "bring them all in closer"; 0.85 was the first placement)
-// how far in (above); 0 while the sides are in view anyway (nothing is moved)
+// 2026-12-10: "bring them all in closer"; 0.85 was the first placement). Also pulls the bottom subtitle strip up into
+// comfortable lower-center view directly from the crisp 4K UI layer so subtitles are readable and never tear in motion.
 float hud_pull()
 {
     const uint pull_c = (pc.stab >> 8u) & 0xffu;
@@ -289,10 +289,26 @@ vec4 hud_at(vec2 f, float th)
     const float ty = t.y / sc;
     const float tx = t.x < 0.0 ? -pc.tw + (t.x + v) / sc : pc.tw - (v - t.x) / sc;
     const float strip = (t.x < 0.0 ? HUD_STRIP_L : HUD_STRIP_R) / (0.5 * float(SRC_W)) * pc.tw;
-    if (abs(ty) >= th || abs(tx) >= pc.tw || abs(tx) < pc.tw - strip)
-        return vec4(0.0);
-    const vec2 g = (vec2(tx, ty) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
-    return textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
+    if (abs(ty) < th && abs(tx) < pc.tw && abs(tx) >= pc.tw - strip)
+    {
+        const vec2 g = (vec2(tx, ty) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
+        const vec4 hs = textureLod(ui, g / vec2(float(SRC_W), float(SRC_H)), 0.0);
+        if (hs.a > 0.004)
+            return hs;
+    }
+    // Bottom subtitle / prompt strip pulled cleanly up into lower-center view (~32 deg below horizon)
+    const float vb = min(th, 0.50 * min(pc.top, pc.bottom));
+    const float sc_b = min(1.0, 0.85 * pull * min(pc.in_l, pc.in_r) / pc.tw);
+    const float tx_b = t.x / sc_b;
+    const float ty_b = th - (vb - t.y) / sc_b;
+    const float strip_b = HUD_STRIP_B / (0.5 * float(SRC_H)) * th;
+    if (ty_b >= th - strip_b && ty_b < th && abs(tx_b) < pc.tw)
+    {
+        const vec2 gb = (vec2(tx_b, ty_b) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
+        if (gb.x >= HUD_STRIP_L && gb.x < float(SRC_W) - HUD_STRIP_R)
+            return textureLod(ui, gb / vec2(float(SRC_W), float(SRC_H)), 0.0);
+    }
+    return vec4(0.0);
 }
 // a pause menu, the map or a weapon wheel is up: the UI layer covered at 3 or more of 8 points around the middle (the
 // HUD itself never is there; the crosshair at the very middle is left out). Any coverage, not only opaque: the map
@@ -514,7 +530,8 @@ float ui_disparity(ivec2 r, float d)
     const vec2 s = vec2(pc.sx, pc.sy), f = (vec2(r) + 0.5) * s; // the texel's centre, 4K px
     if (all(lessThan(abs(f - 0.5 * vec2(float(SRC_W), float(SRC_H))), vec2(48.0))))
         return d;
-    if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 && (f.x < HUD_STRIP_L || f.x >= float(SRC_W) - HUD_STRIP_R))
+    if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 &&
+        (f.x < HUD_STRIP_L || f.x >= float(SRC_W) - HUD_STRIP_R || f.y >= float(SRC_H) - HUD_STRIP_B))
         return d;
     // covered: two bilinear reads a quarter of the texel either side of its centre (a glyph's stroke is ~3-6 4K px),
     // else any of 8 around it, 8 and 16 4K px out
@@ -848,7 +865,8 @@ void main()
     // the UI back out (display - ui.rgb) / (1 - ui.a) left "some aspect of them": in two frames of three the HUD's
     // pixels are the generator's, not the frame the layer belongs to, and their edges did not line up. Darkened under
     // the UI instead, grown by 6 px, so nothing of them is left at the lenses' rim but their dark shapes.
-    if (hud_on && (pc.flags & 1u) == 0u && (q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R))
+    if (hud_on && (pc.flags & 1u) == 0u &&
+        (q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R || q.y >= float(SRC_H) - HUD_STRIP_B))
     {
         const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
         float a = textureLod(ui, q * inv, 0.0).a;
@@ -869,14 +887,28 @@ void main()
     c.rgb *= edge;
     if (hud_on)
     {
-        // the pulled-in HUD over the picture and under the menu panel / banner: a pixel at a time, also in a foveated
-        // block (its text would be the block's one pixel four times otherwise)
+        // Use unturned window coordinates f0 so the pulled-in HUD and subtitles stay rock-solid during
+        // stick turns instead of jittering/splitting on generated frames, and also overlay crisp center
+        // UI text/prompts directly from the 4K UI layer so nothing tears in motion.
+        const vec2 f0 = (t0 / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
+        const vec2 inv_ui = 1.0 / vec2(float(SRC_W), float(SRC_H));
+        bool menu_checked = false, is_menu = false;
         for (uint j = 0u; j < (blk ? 4u : 1u); j++)
         {
-            const vec2 fj = f + vec2(float(j & 1u), float(j >> 1u)) * spp;
+            const vec2 fj = f0 + vec2(float(j & 1u), float(j >> 1u)) * spp;
             vec4 h = hud_at(fj, th);
-            if (h.a > 0.0 && ui_menu())
-                h = vec4(0.0);
+            if (h.a <= 0.004 && fj.x >= HUD_STRIP_L && fj.x < float(SRC_W) - HUD_STRIP_R &&
+                fj.y < float(SRC_H) - HUD_STRIP_B)
+            {
+                const vec4 hc = textureLod(ui, fj * inv_ui, 0.0);
+                if (hc.a > 0.05)
+                    h = hc;
+            }
+            if (h.a > 0.0)
+            {
+                if (!menu_checked) { is_menu = ui_menu(); menu_checked = true; }
+                if (is_menu) h = vec4(0.0);
+            }
             const vec3 cj = c.rgb * (1.0 - h.a) + h.rgb;
             put(o + uvec2(j & 1u, j >> 1u), false, eye_px(vec4(cj * (1.0 - ov.a) + ov.rgb, c.a)));
         }

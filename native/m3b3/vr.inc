@@ -66,7 +66,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
  * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
-#define VR_CAP_DEFAULT 28.0f /* tanh soft-knee cap: 96-99% real 3D on mid/far world, clean narrow halos up close */
+#define VR_CAP_DEFAULT 46.0f /* tanh soft-knee cap: rich near + full mid/far 3D depth with controlled close-up holes */
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
@@ -3477,7 +3477,7 @@ static bool vr_record_begin(uint64_t seq)
         const float step = s_cap_t ? (float)TSC_NS(s_cap_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
         s_cap_t = now;
         s_ads_mix = target > s_ads_mix ? fminf(target, s_ads_mix + step) : fmaxf(target, s_ads_mix - step);
-        const float ads_cap = fminf(g_vr_cap, 12.0f);
+        const float ads_cap = fminf(g_vr_cap, 16.0f);
         const float eff_cap = g_vr_cap + (ads_cap - g_vr_cap) * s_ads_mix;
         pc.cap = eff_cap * (float)g_vr_eye_w / 1920.0f;
     }
