@@ -22,8 +22,8 @@
 
 /* needs mv_ld / mv_plausible / mv_desc_size (mvview.inc, above) and sceKernelQueryMemoryProtection (dcbprobe.inc) */
 
-#define HZ_HAZE_IN (GAME_BASE + 0xbf0dc80ull)         /* the second HeatHaze target's object (pass 2's distortion input) */
-#define HZ_IN_RESET (GAME_BASE + 0xe3bdd41ull)        /* byte: 1 while 0x852fa50 runs a reset (vr.inc VR_IN_RESET) */
+#define HZ_HAZE_IN (GAME_BASE + 0x0be6ab00ull)  /* EU PPSA01547 verified: second HeatHaze target (pass 2 distortion) */
+#define HZ_IN_RESET (GAME_BASE + 0x0e2da3c1ull) /* EU PPSA01547 verified: byte 1 while device reset runs (VR_IN_RESET) */
 #define HZ_MAX (8ull << 20)                           /* a sanity cap: the target is ~480x270, far under this */
 
 static volatile bool g_hz_off = false;    /* worker (hz_poll): the ps5-fg-haze-reset-off switch - zeroing disabled */
@@ -62,7 +62,6 @@ static uint64_t hz_bytes(uint32_t w, uint32_t h, uint32_t bpp, uint32_t sw)
 /* render thread, after the apply forwards: zero the heat-haze input once per reset */
 static void hz_after_reset(void)
 {
-    return; /* disabled on PPSA01547 EU flat port until HZ_HAZE_IN / HZ_IN_RESET are mapped */
     if (g_hz_off)
         return;
     if (*(const volatile uint8_t *)(uintptr_t)HZ_IN_RESET != 0)

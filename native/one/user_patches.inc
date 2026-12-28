@@ -64,6 +64,7 @@ static const struct {
     {0x8ec7540u, 0x10u, "the PSSR check (frame generation sets it)"},
     {VA_APPLY_SLOT, 8u, "the upscaler hook (mvview)"},
     {VA_APPLY_SLOT_PSSR, 8u, "the upscaler hook (mvview)"},
+    {0xa347458u, 0x10u, "the early snapshot's hooks on the PSSR library (mvfg.inc)"},
     {0x61f9800u, 0x800u, "the upscaler the motion vectors come from"},
     {0x0e6e2000u, VA_EBOOT_END - 0x0e6e2000u, "frame generation's shared data"},
 };

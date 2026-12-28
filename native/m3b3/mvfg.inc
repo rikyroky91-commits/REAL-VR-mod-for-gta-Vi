@@ -1044,8 +1044,8 @@ static uint64_t g_fg_extra_rounds = 0;
  * While early snapshots arrive the chain's own pass 0 only sets the tag's flags (pc.stale bit 2); when they stop (a
  * menu, the other upscaler, upstream's generator) it copies again as before. Only the VR generator (mvfg_classic) has
  * the tag-only pass 0 here. */
-#define ES_GOT_SIZE (GAME_BASE + 0xa3eb360ull)
-#define ES_GOT_WRITE (GAME_BASE + 0xa3eb368ull)
+#define ES_GOT_SIZE (GAME_BASE + 0xa347458ull)  /* EU PPSA01547 verified: ZLL31lzzxr4 */
+#define ES_GOT_WRITE (GAME_BASE + 0xa347460ull) /* EU PPSA01547 verified: lrJwpLjKXRc */
 #define ES_RING 8
 #define ES_MAX_WORDS 4096u
 enum
