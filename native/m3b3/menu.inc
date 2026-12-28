@@ -868,7 +868,7 @@ static const char *const MVR_AIM3[5] = {"same", nullptr, "2", "6", "7"};
 /* Aiming eye: VR_AIM_EYE_FLAG absent = RIGHT, "left" = LEFT, "both" = BOTH (vr.inc: off) */
 static const char *const MVR_AIMEYE[3] = {nullptr, "left", "both"};
 /* Screen size: VR_FLAG's text while VR is on ("auto" and a scale of the game's field of view) */
-static const char *const MVR_SIZE[3] = {"auto0.9", "auto", "auto1.1"};
+static const char *const MVR_SIZE[3] = {nullptr, "auto1.2", "auto1.4"};
 static int g_mvr_last[IT_COUNT]; /* the values last read or written */
 static int mvr_index(float x, const float *v, int n)
 {
@@ -991,13 +991,13 @@ static void mvr_read(void)
     for (const auto &r : MVR_ON)
         g_ival[r.id] = sw_on(r.path) ? 1 : 0;
     const int vn = sw_text(VR_FLAG, t, sizeof(t)); /* no file = "auto" */
-    g_ival[IT_VRSIZE] = 1;
+    g_ival[IT_VRSIZE] = 0;
     if (vn >= 0 && strcmp(t, "auto") != 0)
     {
         g_ival[IT_VRSIZE] = 3; /* OTHER: a fixed size, or a scale no value stands for */
         if (!strncmp(t, "auto", 4))
         {
-            static const float SC[3] = {0.9f, 1.0f, 1.1f};
+            static const float SC[3] = {1.0f, 1.2f, 1.4f};
             g_ival[IT_VRSIZE] = mvr_index(strtof(t + 4, nullptr), SC, 3);
         }
     }
@@ -1089,7 +1089,7 @@ static void mvr_write(void)
         return;
     g_mvr_last[IT_VRSIZE] = size;
     if (size >= 0 && size < 3) /* OTHER: the file as it is */
-        mvr_put(VR_FLAG, size == 1 ? nullptr : MVR_SIZE[size]);
+        mvr_put(VR_FLAG, size == 0 ? nullptr : MVR_SIZE[size]);
 }
 #endif
 
@@ -2516,7 +2516,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         d[6] = 0x80;        /* the right stick's turn: fly_tick turns the body */
     }
 #if G6_VR
-    else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + 0xd8269d0ull) < 0.25f)
+    else if (g_vr_look_on && !g_vr_move_head && *(volatile float *)(uintptr_t)(GAME_BASE + 0xd742810ull) < 0.25f)
     { /* look mode: the camera's heading carries the head's yaw, and the game moves along the camera - the left stick
        * turned back by it, so running goes where the body faces (console 2026-12-09: "the movement direction also
        * follows my head"). On foot only: the camera frame's vehicle blend (+0x60 of 0xd826970, VI-Patch's First person

@@ -280,7 +280,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
     {"≈", "Gaps", 2, {"BLUR", "MIRROR"},
      "What fills the gaps beside near things: the background\nblurred, or mirrored. Applies at once."},
-    {"▣", "Screen size", 3, {"90%", "100%", "110%", "OTHER"},
+    {"▣", "Screen size", 3, {"100%", "120%", "140%", "OTHER"},
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
     {"▣", "Wide 3rd person", 4, {"OFF", "60°", "70°", "80°", "OTHER"},
      "Third person and cut scenes drawn at least this wide\n(degrees tall), to fill the headset. At once."},

@@ -2844,6 +2844,13 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         }
         else
         {
+            /* EU PPSA01547: without external "First person FOV (VR 70)" patch, stock first person is ~53.7 deg tall
+             * (leaving thick black borders around PS VR2's ~110 deg lenses). Lift to >= g_vr_min_fov (70 deg default)
+             * when not looking through a narrow scope (fv >= 20 deg). */
+            if (!g_vr_fp_patch && fv >= 20.0f && now >= __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED))
+            {
+                want = g_vr_min_fov > 1.0f ? g_vr_min_fov : VR_MIN_FOV_DEFAULT;
+            }
             const uint64_t vc = g_vr_fp_patch ? vr_fp_ctrl() : 0u;
             const bool rest = vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2 && !vr_seated() &&
                               now >= __atomic_load_n(&g_vr_ads_until, __ATOMIC_RELAXED);
