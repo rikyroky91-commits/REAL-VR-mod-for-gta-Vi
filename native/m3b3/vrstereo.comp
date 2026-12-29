@@ -256,7 +256,7 @@ vec4 hands_at(vec3 ray, int e, float world_dist)
             }
         }
     }
-    // Depth-tested 3D stereo laser sight from right Sense controller (header bit 2: on, bit 3: ignore world depth).
+    // Depth-tested 3D stereo laser sight from right Sense controller (header bit 2: on, bit 3: ignore world depth / menu).
     if ((on & 6u) == 6u)
     {
         const uint rq = s + 16u;
@@ -265,12 +265,14 @@ vec4 hands_at(vec3 ray, int e, float world_dist)
         const vec4 lrgba = unpackUnorm4x8(hands.w[s + 3u]);
         const bool ignore_depth = (on & 8u) != 0u;
         const vec3 ldir = normalize(tip_r - c_r);
-        const vec3 lend = tip_r + ldir * max(llen, 0.05);
+        const vec3 lend = c_r + ldir * max(llen, 0.20);
         const float lt = capsule_hit(o, d, tip_r, lend, 0.0024);
-        if (lt > 0.0 && lt < best && (ignore_depth || lt < world_dist + 0.05))
+        const float lz = lt * max(-d.z, 0.1);
+        if (lt > 0.0 && lt < best && (ignore_depth || lz < world_dist + 0.05))
         {
-            const bool hit_dot = (!ignore_depth && world_dist < 1e5 && abs(lt - world_dist) < 0.08) ||
-                                 (ignore_depth && abs(lt - llen) < 0.04);
+            const vec3 hp = o + lt * d;
+            const bool hit_dot = (!ignore_depth && world_dist < 1e5 && abs(lz - world_dist) < 0.08) ||
+                                 (ignore_depth && length(hp - lend) < 0.018);
             if (hit_dot)
                 res = vec4(mix(lrgba.rgb, vec3(1.0), 0.65), 1.0);
             else
@@ -818,7 +820,10 @@ void main()
     }
     { // SINGLE call site for depth-tested Sense controllers & 3D stereo laser sight (RADV heap safe).
         const vec4 hv = hands_at(ray, e, world_dist);
-        ov = ov + hv * (1.0 - ov.a);
+        if ((hands.w[pc.slot * 32u] & 8u) != 0u)
+            ov = hv + ov * (1.0 - hv.a);
+        else
+            ov = ov + hv * (1.0 - ov.a);
     }
     if (!in_win)
     {

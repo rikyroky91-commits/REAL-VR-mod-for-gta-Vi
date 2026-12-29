@@ -534,7 +534,7 @@ static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alt
 static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
 static volatile bool g_vr_ik_active = false;            /* Phase 3: true when IK drove >=1 arm last frame */
 static uint64_t g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0;
-static void ik_apply(const float *cam_frame);
+static void ik_apply(const float *cam_frame, const float *base_fwd);
 static uint32_t g_vr_aer_cam_ms = 0;
 static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
 static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
@@ -2400,16 +2400,6 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
         }
     }
     {
-        const uint8_t aer_eye = vr_aer_frame_eye();
-        if (aer_eye != 0u)
-        {
-            const float half_ipd = (aer_eye == 1u ? -0.5f : 0.5f) * g_vr_ipd_mm * 0.001f;
-            for (int c = 0; c < 3; c++)
-                w[c] += half_ipd * f[0 + c];
-            any = true;
-        }
-    }
-    {
         const float raise = vr_ride_raise(vr_vehicle());
         const uint64_t vc = raise != 0.0f ? vr_fp_ctrl() : 0;
         if (vc && *(volatile int32_t *)(uintptr_t)(vc + 0x98u) == 2)
@@ -2905,6 +2895,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     vr_cf_measure((const float *)frame);
     vr_pose head;
     float pitch;
+    float base_fwd[3] = {((const float *)frame)[4], ((const float *)frame)[5], ((const float *)frame)[6]};
     const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
     const bool late = g_vr_aim_on && (g_vr_aim_mode == VR_AIM_LATE || g_vr_aim_mode == VR_AIM_SENSE);
     if (g_vr_aim_on && an && !late)
@@ -2932,7 +2923,17 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
-    ik_apply((const float *)frame);
+    ik_apply((const float *)frame, base_fwd);
+    /* Phase 2 AER: apply ±IPD/2 lateral shift ONLY to the drawn camera stack copy, after IK (zero L/R arm jitter
+     * and zero contamination of VR_AIM_FRAME / camera copies). */
+    const uint8_t aer_eye = vr_aer_frame_eye();
+    if (aer_eye != 0u)
+    {
+        float *const af = (float *)frame;
+        const float half_ipd = (aer_eye == 1u ? -0.5f : 0.5f) * g_vr_ipd_mm * 0.001f;
+        for (int c = 0; c < 3; c++)
+            af[12 + c] += half_ipd * af[0 + c];
+    }
     /* THE FIELD OF VIEW the frame draws with: its +0x50 (degrees tall). The camera function stores the game's
      * (0xdc269c0, clamped 1..130) there and builds the projection from it after this point (tan of +0x50 * pi / 360).
      * - Outside first person: at least VR_MIN_FOV_FLAG's. Third person (about 49) and cut scenes (28-45) drew a narrow
@@ -3033,7 +3034,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     const float rows[9] = {fr[0], fr[1], fr[2], fr[4], fr[5], fr[6], fr[8], fr[9], fr[10]};
     memcpy(r.rows, rows, sizeof(rows));
     r.fp = fp;
-    r.aer_eye = vr_aer_frame_eye();
+    r.aer_eye = aer_eye;
     __atomic_store_n(&r.near_bits, nb, __ATOMIC_RELEASE);
 }
 
@@ -4374,6 +4375,8 @@ static bool vr_output_start(void)
     {
         const float hz = (float)g_vr_hz;
         const bool aer = sw_on(VR_AER_FLAG);
+        g_vr_aer_on = aer;
+        g_vr_aer_keep_hist = sw_on(VR_AER_KEEP_HIST_FLAG);
         const float dflt_fps = aer ? hz * 0.5f : (g_vr_hz == 90u ? 45.0f : 40.0f);
         const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, dflt_fps, 30.0f, hz)
                               : vr_read_number(VR_FPS_FLAG, dflt_fps, 20.0f, hz);

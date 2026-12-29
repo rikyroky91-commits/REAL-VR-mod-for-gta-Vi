@@ -388,7 +388,7 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     return true;
 }
 
-static void ik_apply(const float *cam_frame)
+static void ik_apply(const float *cam_frame, const float *base_fwd)
 {
     if (!g_vr_ik_on || !cam_frame || !g_vr_view_fp || vr_seated() || g_vr_paused || g_vr_cf_flying || !vr_active())
     {
@@ -455,10 +455,11 @@ static void ik_apply(const float *cam_frame)
     float mp[16];
     for (int i = 0; i < 16; i++)
         mp[i] = ((const volatile float *)(ped + 0x40u))[i];
-    /* Transform camera forward into ped object space. */
+    /* Transform unturned game-camera baseline forward into ped object space. */
+    const float *const bf = base_fwd ? base_fwd : (cam_frame + 4);
     float cam_fwd_obj[3];
     for (int r = 0; r < 3; r++)
-        cam_fwd_obj[r] = cam_frame[4] * mp[r * 4] + cam_frame[5] * mp[r * 4 + 1] + cam_frame[6] * mp[r * 4 + 2];
+        cam_fwd_obj[r] = bf[0] * mp[r * 4] + bf[1] * mp[r * 4 + 1] + bf[2] * mp[r * 4 + 2];
     if (ik_norm3(cam_fwd_obj) < 1e-4f)
         return;
 
