@@ -28,7 +28,7 @@
 #define SENSE_WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-sense-wheel-off"
 #define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
 #define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
-#define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres"
+#define SENSE_SPHERES_OFF_FLAG VIVR_DIR "ps5-fg-sense-spheres-off"
 #define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
@@ -1088,7 +1088,8 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         w[3] = lcol;
         w[0] |= 4u | (menu_open ? 8u : 0u);
     }
-    /* When real 3D arms Skeleton IK is actively driving the player's arms, hide placeholder spheres (keep laser!). */
-    if (g_vr_ik_active && !menu_open && !sw_on(SENSE_SPHERES_FLAG))
+    /* Keep Sense visual reference spheres visible by default so real 3D arms can be verified against Sense poses;
+     * opt-in hide via /data/vivr/ps5-fg-sense-spheres-off (laser always stays visible). */
+    if (g_vr_ik_active && !menu_open && sw_on(SENSE_SPHERES_OFF_FLAG))
         w[0] |= 16u;
 }

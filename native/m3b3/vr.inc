@@ -534,7 +534,9 @@ static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alt
 static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
 static volatile bool g_vr_ik_active = false;            /* Phase 3: true when IK drove >=1 arm last frame */
 static uint64_t g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0;
-static void ik_apply(const float *cam_frame, const float *base_fwd);
+static uint64_t g_vr_ik_dh_calls = 0, g_vr_ik_dh2_calls = 0, g_vr_ik_ped_hits = 0;
+static void ik_cam_publish(const float *cam_frame, const float *base_fwd);
+static void ik_hook_install(void);
 static uint32_t g_vr_aer_cam_ms = 0;
 static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
 static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
@@ -2943,7 +2945,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     }
     vr_cam_move(frame, &head);
     const float center_pos[3] = {((const float *)frame)[12], ((const float *)frame)[13], ((const float *)frame)[14]};
-    ik_apply((const float *)frame, base_fwd);
+    ik_cam_publish((const float *)frame, base_fwd);
     /* Phase 2 AER: apply ±IPD/2 lateral shift ONLY to the drawn camera stack copy, after IK (zero L/R arm jitter
      * and zero contamination of VR_AIM_FRAME / camera copies). */
     const uint8_t aer_eye = vr_aer_frame_eye();
@@ -3377,6 +3379,7 @@ static void vr_head_arm(bool vr_on)
             g_vr_head_recenter = true;
             g_vr_head_on = true;
             *slot = (uint64_t)(uintptr_t)&vr_cam_entry;
+            ik_hook_install();
         }
         else
         {
@@ -6252,9 +6255,15 @@ static void vr_counters(const char *why)
          (double)g_vr_snap_deg, (unsigned long long)g_vr_snaps, (unsigned long long)g_vr_snap_dropped,
          (unsigned long long)g_vr_snap_cuts, g_vr_snap_cut ? "" : " (marking off: ps5-fg-vr-snap-nocut)",
          (unsigned long long)g_mv_cuts);
-    flog(VR_LOG, "aer: on=%d active=%d pairs=%llu fallbacks=%llu | ik: on=%d active=%d applied=%llu skel_miss=%llu slot_miss=%llu\n",
+    flog(VR_LOG,
+         "aer: on=%d active=%d pairs=%llu fallbacks=%llu | ik: on=%d active=%d dh=%llu/%llu ped=%llu applied=%llu "
+         "skel_miss=%llu slot_miss=%llu\n",
          (int)g_vr_aer_on, (int)g_vr_aer_active, (unsigned long long)g_vr_aer_pairs, (unsigned long long)g_vr_aer_fallbacks,
-         (int)g_vr_ik_on, (int)g_vr_ik_active, (unsigned long long)g_vr_ik_applied,
+         (int)g_vr_ik_on, (int)g_vr_ik_active,
+         (unsigned long long)__atomic_load_n(&g_vr_ik_dh_calls, __ATOMIC_RELAXED),
+         (unsigned long long)__atomic_load_n(&g_vr_ik_dh2_calls, __ATOMIC_RELAXED),
+         (unsigned long long)__atomic_load_n(&g_vr_ik_ped_hits, __ATOMIC_RELAXED),
+         (unsigned long long)g_vr_ik_applied,
          (unsigned long long)g_vr_ik_skel_miss, (unsigned long long)g_vr_ik_slot_miss);
     g_vr_turn_max = 0.0f;
 }

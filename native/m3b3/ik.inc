@@ -1,20 +1,30 @@
 /* ik.inc: Phase 3 - Real 3D Game Arms & Weapon Skeleton IK for EU PPSA01547 (RAGE 9 crSkeleton).
  *
  * Drives GTA VI's animated 3D player arms, hands, fingers, and weapon attachment bones (PH_R_Hand / PH_L_Hand)
- * directly from PS VR2 Sense 6DoF poses using an analytical 2-bone IK solver on the flat crSkeleton pose buffer
- * (disassembly-verified from EU PPSA01547 eboot.bin: 0x10610, 0x15eeaa1, 0x15ed4b0, 0x7c06c0, 0x7c08ac).
+ * directly from PS VR2 Sense 6DoF poses using an analytical 2-bone IK solver on the flat crSkeleton pose buffer.
+ *
+ * Hooked cleanly via .data.rel.ro vtable slot of CPedDrawHandler::UpdateDrawData (entity_type == 3, EU PPSA01547):
+ *   - Primary CPedDrawHandler vtable 0x0a2a92e0 slot +2 (0x0a2a92f0 -> 0x06282b80)
+ *   - Variant CPedDrawHandler vtable 0x0a2a94c0 slot +2 (0x0a2a94d0 -> 0x010b2230)
+ * Applying IK immediately before CPedDrawHandler copies crSkeleton->object[] to the GPU skinning palette
+ * (0x062859a0 / 0x010b4020) guarantees the animated pose cannot be overwritten before draw submission.
  *
  * Enabled by default on foot in first person whenever Sense controllers are tracked.
  * Optional flags:
- *   /data/vivr/ps5-fg-vr-ik-off       disable Skeleton IK (live, or menu: More head & ride -> Sense 3D arms)
- *   /data/vivr/ps5-fg-sense-spheres   keep placeholder blue/orange spheres visible even when IK is active
+ *   /data/vivr/ps5-fg-vr-ik-off          disable Skeleton IK (live, or menu: More head & ride -> Sense 3D arms)
+ *   /data/vivr/ps5-fg-sense-spheres-off  hide placeholder blue/orange Sense spheres while IK is active
  */
 #define VR_IK_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-off"
 
-/* Disassembly-verified EU PPSA01547 ECS table (0x00010610) & crSkeleton bone hashes (JOAAT-32) */
-#define IK_VA_ECS_TABLE (GAME_BASE + 0x0e68be20ull)
-#define IK_VA_FIND_BONE (GAME_BASE + 0x015ed4b0ull) /* crSkeleton::ConvertBoneIdToIndex (leaf, read-only, EU PPSA01547) */
+/* Disassembly-verified EU PPSA01547 ECS table (0x00010610), CPedDrawHandler vtables & crSkeleton bone hashes */
+#define IK_VA_ECS_TABLE     (GAME_BASE + 0x0e68be20ull)
+#define IK_VA_FIND_BONE     (GAME_BASE + 0x015ed4b0ull) /* crSkeleton::ConvertBoneIdToIndex (leaf, read-only) */
+#define IK_VA_PED_DH_SLOT   (GAME_BASE + 0x0a2a92f0ull) /* CPedDrawHandler vtable 0x0a2a92e0 slot +2 */
+#define IK_VA_PED_DH_ORIG   (GAME_BASE + 0x06282b80ull) /* CPedDrawHandler::UpdateDrawData */
+#define IK_VA_PED_DH2_SLOT  (GAME_BASE + 0x0a2a94d0ull) /* Variant CPedDrawHandler vtable 0x0a2a94c0 slot +2 */
+#define IK_VA_PED_DH2_ORIG  (GAME_BASE + 0x010b2230ull) /* Variant CPedDrawHandler::UpdateDrawData */
 typedef uint8_t (*ik_find_bone_fn)(uintptr_t skel, uint32_t hash, int32_t *out_idx);
+typedef uint64_t (*ik_ped_dh_fn)(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6);
 #define IK_BONE_R_UPPERARM 0x0295d8f8u /* SKEL_R_UpperArm */
 #define IK_BONE_R_FOREARM  0xb409b89du /* SKEL_R_Forearm  */
 #define IK_BONE_R_HAND     0xb35aba83u /* SKEL_R_Hand     */
@@ -221,10 +231,21 @@ static bool ik_bind(uintptr_t ped, uintptr_t skel, uint32_t m_bones, uint32_t n_
         }
     }
     const int32_t nsubs = *(const volatile int32_t *)(skel + 0x14u);
-    flog(VR_LOG, "ik: bound ped=%#llx skel=%#llx nsubs=%d M=%u N=%u L(%d,%d,%d,ph=%d,d=%d) R(%d,%d,%d,ph=%d,d=%d)\n",
+    const uint8_t *const buf = (const uint8_t *)(uintptr_t)*(const volatile uint64_t *)(skel + 0x00u);
+    const uint32_t *const hbits = (const uint32_t *)(buf + 0x30u + 96u * (size_t)n_slots + 4u * (size_t)m_bones);
+    auto hbit = [&](int32_t b) -> int {
+        if (b < 0 || (uint32_t)b >= m_bones)
+            return -1;
+        return (int)((hbits[(uint32_t)b >> 5] >> ((uint32_t)b & 31u)) & 1u);
+    };
+    flog(VR_LOG,
+         "ik: bound ped=%#llx skel=%#llx nsubs=%d M=%u N=%u L(%d,%d,%d,ph=%d,d=%d,hid=%d%d%d%d) "
+         "R(%d,%d,%d,ph=%d,d=%d,hid=%d%d%d%d)\n",
          (unsigned long long)ped, (unsigned long long)skel, (int)nsubs, m_bones, n_slots,
          g_ik_c.ua[0], g_ik_c.fa[0], g_ik_c.h[0], g_ik_c.ph[0], g_ik_c.n_desc[0],
-         g_ik_c.ua[1], g_ik_c.fa[1], g_ik_c.h[1], g_ik_c.ph[1], g_ik_c.n_desc[1]);
+         hbit(g_ik_c.ua[0]), hbit(g_ik_c.fa[0]), hbit(g_ik_c.h[0]), hbit(g_ik_c.ph[0]),
+         g_ik_c.ua[1], g_ik_c.fa[1], g_ik_c.h[1], g_ik_c.ph[1], g_ik_c.n_desc[1],
+         hbit(g_ik_c.ua[1]), hbit(g_ik_c.fa[1]), hbit(g_ik_c.h[1]), hbit(g_ik_c.ph[1]));
     return true;
 }
 
@@ -374,9 +395,84 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     return true;
 }
 
-static void ik_apply(const float *cam_frame, const float *base_fwd)
+struct ik_cam_snap
 {
-    if (!g_vr_ik_on || !cam_frame || !g_vr_view_fp || vr_seated() || g_vr_paused || g_vr_cf_flying || !vr_active())
+    float frame[16];
+    float base_fwd[3];
+    uint64_t ts;
+};
+
+static ik_cam_snap g_ik_cam_ring[2] = {};
+static uint32_t g_ik_cam_seq = 0;
+
+static bool ik_read_ped_mtx(uintptr_t ped, uintptr_t skel, const float *cam_frame, float mp[16], bool *used_smtx)
+{
+    const uintptr_t smtx = skel ? (uintptr_t)*(const volatile uint64_t *)(skel + 0x08u) : 0;
+    const uintptr_t cands[2] = {ik_heap(smtx) ? smtx : 0, ik_heap(ped) ? (ped + 0x40u) : 0};
+    for (int c = 0; c < 2; c++)
+    {
+        if (!cands[c])
+            continue;
+        float tmp[16];
+        for (int i = 0; i < 16; i++)
+            tmp[i] = ((const volatile float *)cands[c])[i];
+        const float dx = cam_frame[12] - tmp[12], dy = cam_frame[13] - tmp[13], dz = cam_frame[14] - tmp[14];
+        if (isfinite(dx) && isfinite(dy) && isfinite(dz) && dx * dx + dy * dy + dz * dz <= 9.0f)
+        {
+            memcpy(mp, tmp, sizeof(tmp));
+            if (used_smtx)
+                *used_smtx = (c == 0);
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Published by vr_cam_hook (before AER eye shift) so CPedDrawHandler::UpdateDrawData always has the latest head frame.
+ * Filters out reflection/secondary cameras (> 3 m from player ped) so they never clobber the player camera snapshot. */
+static void ik_cam_publish(const float *cam_frame, const float *base_fwd)
+{
+    if (!cam_frame || !g_vr_ik_on || !g_vr_view_fp)
+        return;
+    const uintptr_t ped = (uintptr_t)*(const volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    if (!ik_heap(ped))
+        return;
+    const uintptr_t skel = ik_ped_skeleton(ped);
+    float mp_chk[16];
+    if (!ik_read_ped_mtx(ped, skel, cam_frame, mp_chk, nullptr))
+        return;
+    const uint32_t n = __atomic_load_n(&g_ik_cam_seq, __ATOMIC_RELAXED) + 1u;
+    ik_cam_snap &dst = g_ik_cam_ring[n & 1u];
+    memcpy(dst.frame, cam_frame, sizeof(dst.frame));
+    if (base_fwd)
+        memcpy(dst.base_fwd, base_fwd, sizeof(dst.base_fwd));
+    else
+        memcpy(dst.base_fwd, cam_frame + 4, sizeof(dst.base_fwd));
+    dst.ts = tsc();
+    __atomic_store_n(&g_ik_cam_seq, n, __ATOMIC_RELEASE);
+}
+
+static bool ik_cam_read(ik_cam_snap *out)
+{
+    const uint32_t n = __atomic_load_n(&g_ik_cam_seq, __ATOMIC_ACQUIRE);
+    if (!n)
+        return false;
+    const ik_cam_snap s = g_ik_cam_ring[n & 1u];
+    if (!s.ts || TSC_NS(s.ts, tsc()) > 250000000ull)
+        return false;
+    *out = s;
+    return true;
+}
+
+static void ik_apply_ped(uintptr_t ped)
+{
+    if (!g_vr_ik_on || !g_vr_view_fp || vr_seated() || g_vr_paused || g_vr_cf_flying || !vr_active())
+    {
+        g_vr_ik_active = false;
+        return;
+    }
+    ik_cam_snap cam;
+    if (!ik_cam_read(&cam))
     {
         g_vr_ik_active = false;
         return;
@@ -387,7 +483,6 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
         g_vr_ik_active = false;
         return;
     }
-    const uintptr_t ped = (uintptr_t)*(const volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
     const uintptr_t skel = ik_ped_skeleton(ped);
     if (!skel)
     {
@@ -410,15 +505,16 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
     const int16_t *const par = b2s + m_bones;
     ik_bind(ped, skel, m_bones, n_slots, par);
 
+    /* Prefer unpacked crSkeleton parent Mat34V ([skel + 0x08], read directly by CPedDrawHandler at 0x06282c68),
+     * falling back to ped + 0x40 if needed; requires <= 3 m from the published player head camera. */
     float mp[16];
-    for (int i = 0; i < 16; i++)
-        mp[i] = ((const volatile float *)(ped + 0x40u))[i];
-    /* Guard against secondary/reflection/scripted cameras far from the player ped (can be 30 m off). */
-    const float cdx = cam_frame[12] - mp[12], cdy = cam_frame[13] - mp[13], cdz = cam_frame[14] - mp[14];
-    if (cdx * cdx + cdy * cdy + cdz * cdz > 9.0f)
+    bool used_smtx = false;
+    const float *const cam_frame = cam.frame;
+    if (!ik_read_ped_mtx(ped, skel, cam_frame, mp, &used_smtx))
         return;
+    const float cdx = cam_frame[12] - mp[12], cdy = cam_frame[13] - mp[13], cdz = cam_frame[14] - mp[14];
 
-    /* Anti-double-apply guard within the same game frame. */
+    /* Anti-double-apply guard within the same game frame (e.g. shadow + main pass before animation resets skel). */
     static uint32_t s_last_ms = 0;
     static float s_last_w[2][3] = {};
     static bool s_last_ok[2] = {};
@@ -446,7 +542,7 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
         }
     }
     /* Transform unturned game-camera baseline forward into ped object space. */
-    const float *const bf = base_fwd ? base_fwd : (cam_frame + 4);
+    const float *const bf = cam.base_fwd;
     float cam_fwd_obj[3];
     for (int r = 0; r < 3; r++)
         cam_fwd_obj[r] = bf[0] * mp[r * 4] + bf[1] * mp[r * 4 + 1] + bf[2] * mp[r * 4 + 2];
@@ -454,6 +550,7 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
         return;
 
     bool any = false;
+    float dbg_tgt[2][3] = {}, dbg_w[2][3] = {};
     for (int k = 0; k < 2; k++)
     {
         s_last_ok[k] = false;
@@ -477,10 +574,12 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
         }
         if (ik_norm3(aim_obj) < 1e-4f)
             continue;
+        dbg_tgt[k][0] = w_obj[0], dbg_tgt[k][1] = w_obj[1], dbg_tgt[k][2] = w_obj[2];
         if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, aim_obj, cam_fwd_obj))
         {
             const int16_t sh = b2s[g_ik_c.h[k]];
             s_last_w[k][0] = obj[sh].pos[0], s_last_w[k][1] = obj[sh].pos[1], s_last_w[k][2] = obj[sh].pos[2];
+            dbg_w[k][0] = obj[sh].pos[0], dbg_w[k][1] = obj[sh].pos[1], dbg_w[k][2] = obj[sh].pos[2];
             s_last_ok[k] = true;
             any = true;
         }
@@ -491,11 +590,94 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
         if (!s_logged_first)
         {
             s_logged_first = true;
-            flog(VR_LOG, "ik: first frame applied (L=%d R=%d, two_handed=%d)\n",
-                 (int)s_last_ok[0], (int)s_last_ok[1], (int)sa.two_handed);
+            flog(VR_LOG,
+                 "ik: first CPedDrawHandler frame applied (L=%d R=%d, two_handed=%d, smtx=%d, "
+                 "cam_rel=(%.2f,%.2f,%.2f), R_tgt=(%.2f,%.2f,%.2f) -> R_w=(%.2f,%.2f,%.2f))\n",
+                 (int)s_last_ok[0], (int)s_last_ok[1], (int)sa.two_handed, (int)used_smtx,
+                 (double)cdx, (double)cdy, (double)cdz,
+                 (double)dbg_tgt[1][0], (double)dbg_tgt[1][1], (double)dbg_tgt[1][2],
+                 (double)dbg_w[1][0], (double)dbg_w[1][1], (double)dbg_w[1][2]);
         }
         s_last_ms = now_ms;
         g_vr_ik_applied++;
     }
     g_vr_ik_active = any;
+}
+
+static uint64_t g_ik_dh_orig = 0;
+static uint64_t g_ik_dh2_orig = 0;
+static volatile uint32_t g_ik_busy = 0;
+
+static inline void ik_maybe_apply_entity(void *entity)
+{
+    if (!g_vr_ik_on || !entity)
+        return;
+    const uintptr_t ped = (uintptr_t)*(const volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+    if ((uintptr_t)entity != ped || !ik_heap(ped))
+        return;
+    __atomic_fetch_add(&g_vr_ik_ped_hits, 1u, __ATOMIC_RELAXED);
+    if (__atomic_exchange_n(&g_ik_busy, 1u, __ATOMIC_ACQUIRE) == 0u)
+    {
+        ik_apply_ped(ped);
+        __atomic_store_n(&g_ik_busy, 0u, __ATOMIC_RELEASE);
+    }
+}
+
+static uint64_t ik_ped_dh_hook(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6)
+{
+    __atomic_fetch_add(&g_vr_ik_dh_calls, 1u, __ATOMIC_RELAXED);
+    ik_maybe_apply_entity(entity);
+    return ((ik_ped_dh_fn)(uintptr_t)g_ik_dh_orig)(self, entity, frame_id, ctx, a5, a6);
+}
+
+static uint64_t ik_ped_dh2_hook(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6)
+{
+    __atomic_fetch_add(&g_vr_ik_dh2_calls, 1u, __ATOMIC_RELAXED);
+    ik_maybe_apply_entity(entity);
+    return ((ik_ped_dh_fn)(uintptr_t)g_ik_dh2_orig)(self, entity, frame_id, ctx, a5, a6);
+}
+
+/* Installs the CPedDrawHandler::UpdateDrawData .data.rel.ro vtable hooks once per session (zero code patching). */
+static void ik_hook_install(void)
+{
+    static bool s_tried = false;
+    if (s_tried)
+        return;
+    s_tried = true;
+    const uint64_t cur1 = *(const volatile uint64_t *)(uintptr_t)IK_VA_PED_DH_SLOT;
+    const uint64_t cur2 = *(const volatile uint64_t *)(uintptr_t)IK_VA_PED_DH2_SLOT;
+    const bool ok1 = (cur1 == IK_VA_PED_DH_ORIG);
+    const bool ok2 = (cur2 == IK_VA_PED_DH2_ORIG);
+    if (!ok1 && !ok2)
+    {
+        flog(VR_LOG, "ik: CPedDrawHandler vtable mismatch (slot1=%#llx exp=%#llx, slot2=%#llx exp=%#llx) - hook skipped\n",
+             (unsigned long long)cur1, (unsigned long long)IK_VA_PED_DH_ORIG,
+             (unsigned long long)cur2, (unsigned long long)IK_VA_PED_DH2_ORIG);
+        return;
+    }
+    const uint64_t page1 = IK_VA_PED_DH_SLOT & ~0x3fffull;
+    const uint64_t page2 = IK_VA_PED_DH2_SLOT & ~0x3fffull;
+    if (mprotect((void *)(uintptr_t)page1, 0x4000, 0x3 /* PROT_READ|PROT_WRITE */) != 0)
+    {
+        flog(VR_LOG, "ik: mprotect RW refused for CPedDrawHandler vtable page %#llx\n", (unsigned long long)page1);
+        return;
+    }
+    if (page2 != page1 && ok2)
+        (void)mprotect((void *)(uintptr_t)page2, 0x4000, 0x3);
+    if (ok1)
+    {
+        g_ik_dh_orig = cur1;
+        __atomic_store_n((volatile uint64_t *)(uintptr_t)IK_VA_PED_DH_SLOT, (uint64_t)(uintptr_t)&ik_ped_dh_hook,
+                         __ATOMIC_RELEASE);
+    }
+    if (ok2)
+    {
+        g_ik_dh2_orig = cur2;
+        __atomic_store_n((volatile uint64_t *)(uintptr_t)IK_VA_PED_DH2_SLOT, (uint64_t)(uintptr_t)&ik_ped_dh2_hook,
+                         __ATOMIC_RELEASE);
+    }
+    const int rc1 = mprotect((void *)(uintptr_t)page1, 0x4000, 0x1 /* PROT_READ: RELRO back */);
+    if (page2 != page1 && ok2)
+        (void)mprotect((void *)(uintptr_t)page2, 0x4000, 0x1);
+    flog(VR_LOG, "ik: CPedDrawHandler hooked (primary=%d variant=%d relro_rc=%d)\n", (int)ok1, (int)ok2, rc1);
 }
