@@ -13,6 +13,8 @@
 
 /* Disassembly-verified EU PPSA01547 ECS table (0x00010610) & crSkeleton bone hashes (JOAAT-32) */
 #define IK_VA_ECS_TABLE (GAME_BASE + 0x0e68be20ull)
+#define IK_VA_FIND_BONE (GAME_BASE + 0x015ed4b0ull) /* crSkeleton::ConvertBoneIdToIndex (leaf, read-only, EU PPSA01547) */
+typedef uint8_t (*ik_find_bone_fn)(uintptr_t skel, uint32_t hash, int32_t *out_idx);
 #define IK_BONE_R_UPPERARM 0x0295d8f8u /* SKEL_R_UpperArm */
 #define IK_BONE_R_FOREARM  0xb409b89du /* SKEL_R_Forearm  */
 #define IK_BONE_R_HAND     0xb35aba83u /* SKEL_R_Hand     */
@@ -159,47 +161,14 @@ static uintptr_t ik_ped_skeleton(uintptr_t ped)
     return ik_heap(skel) ? skel : 0;
 }
 
-/* crSkeleton bone hash -> logical bone index (disassembly of 0x015ed4b0). */
+/* crSkeleton bone hash -> logical bone index via GTA VI's native leaf lookup (0x015ed4b0). */
 static int32_t ik_find_bone(uintptr_t skel, uint32_t hash)
 {
-    int32_t nsubs = *(const volatile int32_t *)(skel + 0x14u);
-    if (nsubs <= 0 || nsubs > 8)
+    if (!ik_heap(skel))
         return -1;
-    int32_t base_off = 0;
-    for (int32_t i = 0; i < nsubs; i++)
-    {
-        const uintptr_t sub = (uintptr_t)*(const volatile uint64_t *)(skel + 0x18u + (uintptr_t)i * 8u);
-        if (!ik_heap(sub))
-            return -1;
-        const uint16_t nb = *(const volatile uint16_t *)(sub + 0x6cu);
-        if (*(const volatile uint32_t *)(sub + 0x1cu) != 0u)
-        {
-            const uint32_t cap = *(const volatile uint32_t *)(sub + 0x18u);
-            const uintptr_t pairs = (uintptr_t)*(const volatile uint64_t *)(sub + 0x20u);
-            if (cap && (cap & (cap - 1u)) == 0u && cap <= 4096u && ik_heap(pairs))
-            {
-                const uint32_t mask = cap - 1u;
-                uint32_t idx = hash & mask;
-                for (uint32_t step = 0; step < cap; step++)
-                {
-                    const uint32_t k = *(const volatile uint32_t *)(pairs + (uintptr_t)idx * 8u);
-                    if (k == 0xffffffffu)
-                        break;
-                    if (k == hash)
-                        return base_off + (int32_t)*(const volatile uint32_t *)(pairs + (uintptr_t)idx * 8u + 4u);
-                    idx = (idx + 1u) & mask;
-                }
-            }
-        }
-        else if (nb == 1u)
-        {
-            const uintptr_t bd = (uintptr_t)*(const volatile uint64_t *)(sub + 0x28u);
-            if (ik_heap(bd) && *(const volatile uint32_t *)(bd + 0x1cu) == hash)
-                return base_off;
-        }
-        base_off += (int32_t)nb;
-    }
-    return -1;
+    int32_t idx = -1;
+    const uint8_t ok = ((ik_find_bone_fn)(uintptr_t)IK_VA_FIND_BONE)(skel, hash, &idx);
+    return (ok && idx >= 0) ? idx : -1;
 }
 
 static bool ik_is_descendant(const int16_t *parent_idx, uint32_t m_bones, int32_t bone, int32_t anc)
@@ -251,8 +220,9 @@ static bool ik_bind(uintptr_t ped, uintptr_t skel, uint32_t m_bones, uint32_t n_
                 g_ik_c.desc[k][g_ik_c.n_desc[k]++] = g_ik_c.ph[k];
         }
     }
-    flog(VR_LOG, "ik: bound ped=%#llx skel=%#llx M=%u N=%u L(%d,%d,%d,ph=%d,d=%d) R(%d,%d,%d,ph=%d,d=%d)\n",
-         (unsigned long long)ped, (unsigned long long)skel, m_bones, n_slots,
+    const int32_t nsubs = *(const volatile int32_t *)(skel + 0x14u);
+    flog(VR_LOG, "ik: bound ped=%#llx skel=%#llx nsubs=%d M=%u N=%u L(%d,%d,%d,ph=%d,d=%d) R(%d,%d,%d,ph=%d,d=%d)\n",
+         (unsigned long long)ped, (unsigned long long)skel, (int)nsubs, m_bones, n_slots,
          g_ik_c.ua[0], g_ik_c.fa[0], g_ik_c.h[0], g_ik_c.ph[0], g_ik_c.n_desc[0],
          g_ik_c.ua[1], g_ik_c.fa[1], g_ik_c.h[1], g_ik_c.ph[1], g_ik_c.n_desc[1]);
     return true;
@@ -394,6 +364,13 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     ik_sync_local(local, obj, b2s, par, m_bones, n_slots, bh);
     for (int i = 0; i < g_ik_c.n_desc[side]; i++)
         ik_sync_local(local, obj, b2s, par, m_bones, n_slots, g_ik_c.desc[side][i]);
+    static bool s_logged_len[2] = {false, false};
+    if (!s_logged_len[side])
+    {
+        s_logged_len[side] = true;
+        flog(VR_LOG, "ik: arm %c L1=%.3f L2=%.3f d=%.3f desc=%d\n",
+             side ? 'R' : 'L', (double)L1, (double)L2, (double)d, g_ik_c.n_desc[side]);
+    }
     return true;
 }
 
