@@ -207,6 +207,7 @@ static bool g_fgc_ok = false;
 static_assert(FGC_PASSES <= FG_PASSES, "the VR generator has more passes than upstream's layouts");
 static volatile bool g_fg_vr_gen92 = false;
 static bool g_fg_block_classic = false;
+static volatile bool g_fg_aer_skip_gen = false; /* Phase 2 AER: keep pass 0/1 depth, skip framegen passes */
 #endif
 static VkDescriptorPool g_fg_pool = VK_NULL_HANDLE;
 static VkDescriptorSet g_fg_set_snap, g_fg_set_prep, g_fg_set_scatter, g_fg_set_scatter2;
@@ -1345,6 +1346,19 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     }
     fg_run(cmd, classic, 1, g_fg_set_prep, pc, rw, rh, rw, rh);
     blk_stage(BLK_PREP);
+#if G6_VR
+    if (g_fg_aer_skip_gen)
+    { /* AER true stereo: depth is dilated in g_fg_dil (for 3D laser); skip scatter/pyramids/resolves (~5 ms saved). */
+        g_fg_round.seq = seq;
+        g_fg_round.count = count;
+        g_fg_round.pc = pc;
+        g_fg_round.classic = classic;
+        g_fg_round.rw = rw;
+        g_fg_round.rh = rh;
+        g_fg_gen_blocks++;
+        return true;
+    }
+#endif
     fg_run(cmd, classic, 2, g_fg_set_scatter, pc, rw, rh, rw, rh);
     fg_run(cmd, classic, 3, g_fg_set_scatter2, pc, rw, rh, rw, rh);
     blk_stage(BLK_SCATTER);

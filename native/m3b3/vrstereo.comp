@@ -680,9 +680,16 @@ void main()
     const bool blk = phase == 3u, fov = (say.h[7] >> 24u) != 0u;
     if (blk && !fov)
         return;
-    const uvec2 o = blk ? g * 2u : g;
-    if (o.x >= 2u * ew() || o.y >= eh())
+    const uint aer_mode = (pc.phase >> 8u) & 3u; // 0 = Z3D both eyes, 1 = AER left (e=0), 2 = AER right (e=1)
+    const uvec2 o_local = blk ? g * 2u : g;
+    if (aer_mode != 0u)
+    {
+        if (o_local.x >= ew() || o_local.y >= eh())
+            return;
+    }
+    else if (o_local.x >= 2u * ew() || o_local.y >= eh())
         return;
+    const uvec2 o = aer_mode == 2u ? uvec2(o_local.x + ew(), o_local.y) : o_local;
     if (fov && block_full(o & ~uvec2(1u)) == blk)
         return; // the other phase's block
     const int e = o.x < ew() ? 0 : 1;
@@ -726,72 +733,77 @@ void main()
         const vec2 f = (t / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
         ex = f.x * s2e;
         const float y = f.y;
-        // the mark phase 0 left in this window cell for this pair (none = 0)
-        const uint mark = land.v[land_index(e, min(int(ex), int(ew()) - 1), min(int(y * sy2e), int(eh()) - 1))];
-        const float landed = (mark & 0xffff0000u) == (pc.phase & 0xffff0000u) ? float(mark & 0xffffu) * (1.0 / 128.0) : 0.0;
-        const uint hud = tags.tag[3];
-        // the generator's HUD answer: seq << 2 from the VR generator (mvfg_classic.comp), seq << 5 from upstream's (bit 5)
-        const uint hud_shift = (pc.flags & 32u) != 0u ? 5u : 2u;
-        const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
         q0 = vec2(ex * e2s, y);
-        const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
-        // the steps below move along the baseline: a position m (eye px, ex = none) is the frame point q0 + (m - ex) dv
-        dv = baseline() * e2s;
-        mm = ex;           // where the eye pixel looks into the frame (eye px along the baseline)
-        float shown = 0.0; // the disparity of the surface shown there
-        float hole_d = 0.0;
-        if (!hud_box)
+        mm = ex;
+        if (aer_mode == 0u)
         {
-            const float pd = disparity(q0);
-            if (pd > 0.0)
+            // the mark phase 0 left in this window cell for this pair (none = 0)
+            const uint mark = land.v[land_index(e, min(int(ex), int(ew()) - 1), min(int(y * sy2e), int(eh()) - 1))];
+            const float landed = (mark & 0xffff0000u) == (pc.phase & 0xffff0000u) ? float(mark & 0xffffu) * (1.0 / 128.0) : 0.0;
+            const uint hud = tags.tag[3];
+            // the generator's HUD answer: seq << 2 from the VR generator (mvfg_classic.comp), seq << 5 from upstream's (bit 5)
+            const uint hud_shift = (pc.flags & 32u) != 0u ? 5u : 2u;
+            const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
+            const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
+            // the steps below move along the baseline: a position m (eye px, ex = none) is the frame point q0 + (m - ex) dv
+            dv = baseline() * e2s;
+            float shown = 0.0; // the disparity of the surface shown there
+            float hole_d = 0.0;
+            if (!hud_box)
             {
-                float pm = ex, pdm = pd, dm = pd;
-                for (int i = 0; i < 2 || (i < 4 && abs(dm - pdm) > 0.5); ++i)
+                const float pd = disparity(q0);
+                if (pd > 0.0)
                 {
-                    pm = mm;
-                    pdm = dm;
-                    mm = ex + fe * dm;
-                    dm = disparity(q0 + (mm - ex) * dv);
-                }
-                if (abs(dm - pdm) <= 0.5)
-                    shown = dm;
-                else
-                {
-                    const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
-                    const float pf = ex + fe * far_d;
-                    shown = far_d;
-                    if (abs(disparity(q0 + (pf - ex) * dv) - far_d) <= 0.5)
-                        mm = pf;
+                    float pm = ex, pdm = pd, dm = pd;
+                    for (int i = 0; i < 2 || (i < 4 && abs(dm - pdm) > 0.5); ++i)
+                    {
+                        pm = mm;
+                        pdm = dm;
+                        mm = ex + fe * dm;
+                        dm = disparity(q0 + (mm - ex) * dv);
+                    }
+                    if (abs(dm - pdm) <= 0.5)
+                        shown = dm;
                     else
                     {
-                        float a = dm < pdm ? mm : pm, b = dm < pdm ? pm : mm;
-                        for (int i = 0; i < 6; ++i)
+                        const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
+                        const float pf = ex + fe * far_d;
+                        shown = far_d;
+                        if (abs(disparity(q0 + (pf - ex) * dv) - far_d) <= 0.5)
+                            mm = pf;
+                        else
                         {
-                            const float c = 0.5 * (a + b);
-                            if (disparity(q0 + (c - ex) * dv) > cut)
-                                b = c;
-                            else
-                                a = c;
+                            float a = dm < pdm ? mm : pm, b = dm < pdm ? pm : mm;
+                            for (int i = 0; i < 6; ++i)
+                            {
+                                const float c = 0.5 * (a + b);
+                                if (disparity(q0 + (c - ex) * dv) > cut)
+                                    b = c;
+                                else
+                                    a = c;
+                            }
+                            mm = a;
+                            hole = a > b ? 1.0 : -1.0;
+                            hole_cut = cut;
+                            hole_d = abs(pf - a);
                         }
-                        mm = a;
-                        hole = a > b ? 1.0 : -1.0;
-                        hole_cut = cut;
-                        hole_d = abs(pf - a);
+                    }
+                }
+                if (landed > shown)
+                {
+                    const float pl = ex + fe * landed;
+                    const float tol = (pc.phase & 32u) != 0u ? 1.0 : 2.0;
+                    if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= tol)
+                    {
+                        mm = pl;
+                        hole = 0.0;
                     }
                 }
             }
-            if (landed > shown)
-            {
-                const float pl = ex + fe * landed;
-                const float tol = (pc.phase & 32u) != 0u ? 1.0 : 2.0;
-                if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= tol)
-                {
-                    mm = pl;
-                    hole = 0.0;
-                }
-            }
+            q = q0 + (mm - ex) * dv;
         }
-        q = q0 + (mm - ex) * dv;
+        else
+            q = q0; // AER true stereo: camera already rendered at ±IPD/2 (zero Z3D warp/holes)
         if (q.x < 0.0 || q.x >= float(SRC_W) || q.y < 0.0 || q.y >= float(SRC_H))
             in_win = false;
         else

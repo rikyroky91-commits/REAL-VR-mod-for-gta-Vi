@@ -48,6 +48,9 @@ static uint64_t g_mv_in[22];
  * (+0x48) moved more than the upscaler's threshold (+0xa4) from the last frame's (+0xa0) - 0x62eae60+0x65..0xa9.
  * The same test here, before the call (the apply then overwrites +0xa0), counts the real frames that start a cut. */
 static volatile uint64_t g_mv_cuts = 0, g_mv_cuts_flag = 0, g_mv_cuts_fov = 0;
+/* Phase 2 AER (vr.inc): reset PSSR/TAA temporal history between alternating L/R eye frames. */
+static volatile bool g_vr_aer_active = false;
+static volatile bool g_vr_aer_keep_hist = false;
 
 /* the inputs, published for the loader (ps5fg.c reads them from outside the game, where chasing an unknown pointer
  * cannot fault): the free .bss after m4b's probe data (item 44: 0xe7c5500..0xe7c6000, unused since) */
@@ -162,6 +165,9 @@ static uint64_t mv_apply_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d, ui
         __atomic_thread_fence(__ATOMIC_RELEASE);
         pub->seq = (ps | 1u) + 1u;
     }
+    /* Phase 2 AER: force temporal upscaler history reset on each eye switch (after g_mv_cuts sampled real cuts). */
+    if (g_vr_aer_active && !g_vr_aer_keep_hist && mv_plausible(c))
+        *(volatile uint8_t *)(uintptr_t)(c + 0x3du) = 1u;
     /* dcbprobe (armed only): where the render thread's command buffer stands before / after the upscaler records */
     dcbp_apply_before();
     const uint64_t r = ((mv_fn6_t)g_mv_orig)(a, b, c, d, e, f);

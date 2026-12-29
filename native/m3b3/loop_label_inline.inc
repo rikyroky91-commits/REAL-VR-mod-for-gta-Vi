@@ -1739,6 +1739,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * generator's round, a third from a second round, or the real frame. Not in copy mode: nothing is generated,
          * so the generator's depth is not this block's */
         const bool vr = g_fg_on && !g_fg_copy && vr_active();
+        const bool aer_want = vr && g_vr_aer_on && !g_vr_paused && g_vr_head_on && g_vr_ipd_mm > 0.0f;
         const vr_plan plan = vr ? vr_plan_block(tsc()) : vr_plan{};
         float tg[3] = {0.0f, 0.0f, 0.0f};
         uint32_t ngen = 0;
@@ -1801,12 +1802,14 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
                 post_slot = post_rcas_once(cmd, seq, ring_idx, fsr3_now && !hybrid,
                                            !fsr3_now && g_fg_on && g_fg_ready && !g_fg_copy, prev_ran);
         }
+        g_fg_aer_skip_gen = aer_want;
         const bool has_gens = fsr3_now
                                   ? (fsr3_record(cmd, seq, gens, target) && (g_fg_copy || lh_ok))
                                   : (g_fg_ready && g_fg_copy
                                          ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
                                          : (g_fg_on ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
                                                     : (g_backend->Record(cmd, gens, target) && lh_ok)));
+        g_fg_aer_skip_gen = false;
         if (hybrid && hy_lsfg && g_hybrid_noadv && has_gens)
             hybrid_pass(cmd, seq, (uint32_t)((g_backend->Count() - 1) % 3), gens, target, true);
         g_hybrid_noadv = false;
@@ -1822,10 +1825,12 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
 #endif
                 post_slot = post_rcas_once(cmd, seq, ring_idx, false, g_fg_on && g_fg_ready && !g_fg_copy, prev_ran);
         }
+        g_fg_aer_skip_gen = aer_want;
         const bool has_gens = g_fg_ready && g_fg_copy
                                   ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
                                   : (g_fg_on ? mvfg_record(cmd, seq, round_gens, target, t0, t1)
                                              : (g_backend->Record(cmd, gens, target) && lh_ok));
+        g_fg_aer_skip_gen = false;
         if (!(g_fg_ready && g_fg_copy) && !g_fg_on)
             lsfg_guard_record(cmd, seq, gens, target, has_gens);
 #endif
@@ -1843,38 +1848,59 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
         /* step 2: the eye pairs of the planned frames, from the generator's depth, in their order: the generated ones
          * before the second round overwrites output 0 */
         bool stereo = false;
+        bool aer_pair = false;
         if (vr && has_gens && vr_record_begin(seq))
         {
             stereo = true;
-            uint32_t gi = 0;
-            /* frozen (vr.inc VR_FREEZE_FLAG): a headset block without pairs - none queued, no slot written - so the VR
-             * thread keeps showing the last pair with its own pose */
-            for (uint32_t i = 0; i < plan.n && !g_vr_freeze; i++)
+            if (vr_aer_pair_ready() && !g_vr_freeze)
             {
-                uint64_t fr;
-                if (plan.t[i] >= 1.0f)
+                vr_first = vr_record_pair_aer(cmd);
+                vr_n = 1;
+                vr_real_last = true;
+                aer_pair = true;
+            }
+            else if (aer_want && !g_vr_freeze)
+            {
+                vr_first = vr_record_pair(cmd, target, -1, 1.0f);
+                vr_n = 1;
+                vr_real_last = true;
+                aer_pair = true;
+                g_vr_aer_fallbacks++;
+            }
+            else
+            {
+                uint32_t gi = 0;
+                /* frozen (vr.inc VR_FREEZE_FLAG): a headset block without pairs - none queued, no slot written - so the VR
+                 * thread keeps showing the last pair with its own pose */
+                for (uint32_t i = 0; i < plan.n && !g_vr_freeze; i++)
                 {
-                    fr = vr_record_pair(cmd, target, -1, 1.0f);
-                    vr_real_last = true;
+                    uint64_t fr;
+                    if (plan.t[i] >= 1.0f)
+                    {
+                        fr = vr_record_pair(cmd, target, -1, 1.0f);
+                        vr_real_last = true;
+                    }
+                    else if (g_hide_gens)
+                        continue; /* the A/B shows the real frame only (present thread): its pair is all there is to draw */
+                    else if (gi < 2u)
+                        fr = vr_record_pair(cmd, target, (int)gi++, plan.t[i]);
+                    else if (mvfg_record_extra(cmd, seq, target, plan.t[i]))
+                        fr = vr_record_pair(cmd, target, 0, plan.t[i]);
+                    else
+                        continue;
+                    if (vr_n++ == 0)
+                        vr_first = fr;
                 }
-                else if (g_hide_gens)
-                    continue; /* the A/B shows the real frame only (present thread): its pair is all there is to draw */
-                else if (gi < 2u)
-                    fr = vr_record_pair(cmd, target, (int)gi++, plan.t[i]);
-                else if (mvfg_record_extra(cmd, seq, target, plan.t[i]))
-                    fr = vr_record_pair(cmd, target, 0, plan.t[i]);
-                else
-                    continue;
-                if (vr_n++ == 0)
-                    vr_first = fr;
             }
         }
 #else
         const bool stereo = false;
+        const bool aer_pair = false;
 #endif
 #else
         const bool has_gens = g_backend->Record(cmd, gens, target);
         const bool stereo = false;
+        const bool aer_pair = false;
 #endif
 #if G6_MVVIEW
         mvview_record(cmd, seq, g_inline_misses); /* a capture's one dispatch, after the chain, in the same block */
@@ -1890,7 +1916,7 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             {
                 s.seq = seq;
                 s.words = n;
-                s.gens = has_gens ? round_gens : 0;
+                s.gens = aer_pair ? 0 : (has_gens ? round_gens : 0);
                 s.stereo = stereo;
                 s.vr_n = vr_n;
                 s.vr_first = vr_first;

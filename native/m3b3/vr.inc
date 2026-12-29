@@ -82,6 +82,9 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_MODE_120HZ UINT64_C(0x2000f)
 #define VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz" /* the headset's refresh: 120, else 90; read when the output starts */
 #define VR_FPS_FLAG VIVR_DIR "ps5-fg-vr-fps" /* the game's frame rate in VR mode (default refresh / 3); read then too */
+#define VR_AER_FLAG VIVR_DIR "ps5-fg-vr-aer" /* Phase 2: true geometric alternate-eye rendering (live toggle) */
+#define VR_AER_KEEP_HIST_FLAG VIVR_DIR "ps5-fg-vr-aer-keep-hist" /* A/B: skip PSSR/TAA temporal reset in AER */
+#define VR_AER_FPS_FLAG VIVR_DIR "ps5-fg-vr-aer-fps" /* AER game FPS cap override (default hz/2) */
 #define VR_HEAD_OFF_FLAG VIVR_DIR "ps5-fg-vr-head-off" /* step 3: the game camera follows the head (vr_cam_hook) unless it exists (on by default since v0.2.0), live */
 #define VR_HEAD_LAG_FLAG VIVR_DIR "ps5-fg-vr-head-lag" /* step 3: submit the pose this many camera calls before the tag's (negative: after), live */
 #define VR_HEAD_RAW_FLAG VIVR_DIR "ps5-fg-vr-head-raw" /* step 3: generated frames interpolate the head's turn too, live */
@@ -527,6 +530,13 @@ static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: 
 static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (auto-ON in ADS; off globally for 45 fps GPU budget) */
 static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
 static volatile bool g_vr_ui_show = false;              /* VR_UI_DEPTH_SHOW_FLAG: vrstereo.comp pc.phase bit 7 */
+static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alternate-eye true stereo toggle */
+static uint32_t g_vr_aer_cam_ms = 0;
+static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
+static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
+static float g_vr_aer_rot_prev[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+static bool g_vr_aer_rot_ok = false;
+static uint64_t g_vr_aer_pairs = 0, g_vr_aer_fallbacks = 0;
 static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
 static volatile uint64_t g_vr_fp_press_until = 0;       /* tsc: until then the pad hook adds R3 + D-pad right */
 static uint64_t g_vr_frames = 0, g_vr_ok = 0, g_vr_begin_fails = 0, g_vr_queue_full = 0, g_vr_submit_fails = 0;
@@ -1464,6 +1474,7 @@ struct vr_cam_rec
     float pitch;        /* the game camera's pitch (radians, up +) the head's turn was conjugated by (vr_cam_hook) */
     float rows[9];      /* the drawn camera's rows right, forward, up (world, Z up): what the frame was drawn with */
     bool fp;            /* the view mode was first person */
+    uint8_t aer_eye;    /* 0 = Z3D mono, 1 = AER left (-IPD/2), 2 = AER right (+IPD/2) */
 };
 static vr_cam_rec g_vr_cam_ring[VR_CAM_TAGS];
 static uint32_t g_vr_cam_seq = 0;
@@ -2349,6 +2360,19 @@ static uint64_t vr_fp_ctrl(void);
  * (VR_6DOF_FLAG, held) plus the eyes' raise in first person on two wheels (VR_BIKE_RAISE_FLAG, straight up). Moved
  * the same way as the head's - the published frame and the copies: the drawn frame alone lifted the view and left
  * NPCs' hair floating that high above their heads (console 2026-12-11). false: none (the copies we moved go back) */
+/* Returns 0 (Z3D mono), 1 (Left -IPD/2), or 2 (Right +IPD/2). Flips once per game frame (VR_CAM_TIME_MS). */
+static uint8_t vr_aer_frame_eye(void)
+{
+    if (!g_vr_aer_on || g_vr_paused || !vr_active() || g_vr_ipd_mm <= 0.0f)
+        return 0u;
+    const uint32_t now = *(volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (now != g_vr_aer_cam_ms)
+    {
+        g_vr_aer_cam_ms = now;
+        g_vr_aer_cam_eye ^= 1u;
+    }
+    return (uint8_t)(g_vr_aer_cam_eye + 1u);
+}
 static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
 {
     bool any = false;
@@ -2361,12 +2385,23 @@ static bool vr_cam_offset(const float *f, vr_pose *head, float w[3])
             w[c] = l[0] * f[0 + c] - l[2] * f[4 + c] + l[1] * f[8 + c];
         any = true;
     }
+    if (!g_vr_aer_on)
     {
         float iw[3];
         if (vr_idle_offset(f, iw))
         {
             for (int c = 0; c < 3; c++)
                 w[c] += iw[c];
+            any = true;
+        }
+    }
+    {
+        const uint8_t aer_eye = vr_aer_frame_eye();
+        if (aer_eye != 0u)
+        {
+            const float half_ipd = (aer_eye == 1u ? -0.5f : 0.5f) * g_vr_ipd_mm * 0.001f;
+            for (int c = 0; c < 3; c++)
+                w[c] += half_ipd * f[0 + c];
             any = true;
         }
     }
@@ -2993,6 +3028,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     const float rows[9] = {fr[0], fr[1], fr[2], fr[4], fr[5], fr[6], fr[8], fr[9], fr[10]};
     memcpy(r.rows, rows, sizeof(rows));
     r.fp = fp;
+    r.aer_eye = vr_aer_frame_eye();
     __atomic_store_n(&r.near_bits, nb, __ATOMIC_RELEASE);
 }
 
@@ -3002,7 +3038,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
  * camera's pitch the tagged frame's head turn was conjugated by; rows / *fp: the tagged frame's own (never the
  * offset call's) */
 static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_t *cam_seq, float *pitch, float *rows,
-                          bool *fp)
+                          bool *fp, uint8_t *aer_eye)
 {
     const vr_cam_rec &r = g_vr_cam_ring[near_bits & (VR_CAM_TAGS - 1u)];
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
@@ -3013,6 +3049,7 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     float rw[9];
     memcpy(rw, r.rows, sizeof(rw));
     const bool f = r.fp;
+    const uint8_t ae = r.aer_eye;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
         return false;
@@ -3020,6 +3057,8 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     *pitch = pt;
     memcpy(rows, rw, sizeof(rw));
     *fp = f;
+    if (aer_eye)
+        *aer_eye = ae;
     if (off != 0)
     {
         const uint32_t want = s - (uint32_t)off;
@@ -3040,17 +3079,21 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
 /* the turn between two drawn camera frames (rows right, forward, up; world): b's view rays into a's, in the view's
  * axes x right, y up, -z ahead (mvfg head_map's), as M_a^T M_b with M's columns right, up, -forward. False when it
  * is a half turn or more (no rotation to take out: a cut) */
-static bool vr_cam_turn_quat(const float *a, const float *b, float q[4])
+static bool vr_cam_rel_matrix(const float *a, const float *b, float m[9])
 {
     const float ca[3][3] = {{a[0], a[1], a[2]}, {a[6], a[7], a[8]}, {-a[3], -a[4], -a[5]}};
     const float cb[3][3] = {{b[0], b[1], b[2]}, {b[6], b[7], b[8]}, {-b[3], -b[4], -b[5]}};
-    float m[9];
     for (int i = 0; i < 3; i++)
         for (int j = 0; j < 3; j++)
             m[i * 3 + j] = ca[i][0] * cb[j][0] + ca[i][1] * cb[j][1] + ca[i][2] * cb[j][2];
-    const float tr = m[0] + m[4] + m[8];
-    if (!(tr > 0.0f))
+    return (m[0] + m[4] + m[8]) > 0.0f;
+}
+static bool vr_cam_turn_quat(const float *a, const float *b, float q[4])
+{
+    float m[9];
+    if (!vr_cam_rel_matrix(a, b, m))
         return false;
+    const float tr = m[0] + m[4] + m[8];
     const float s = sqrtf(tr + 1.0f) * 2.0f; /* 4 w */
     q[0] = (m[7] - m[5]) / s, q[1] = (m[2] - m[6]) / s, q[2] = (m[3] - m[1]) / s, q[3] = 0.25f * s;
     const float n = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
@@ -3082,7 +3125,8 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     static uint32_t s_rows_run = 0; /* blocks in a row (each the frame after the last) whose frame's rows were found */
     float pitch = s_pitch, rows[9];
     bool fp = false, found = false;
-    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch, rows, &fp))
+    uint8_t aer_eye = 0u;
+    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch, rows, &fp, &aer_eye))
     {
         g_vr_cam_found++;
         found = true;
@@ -3107,6 +3151,12 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     memcpy(s_rows_prev, ra, sizeof(ra));
     memcpy(s_rows_cur, rows, sizeof(rows));
     s_rows_run = !found ? 0u : s_run ? s_rows_run + 1u : 1u;
+    g_vr_aer_prev_eye = s_run ? g_vr_aer_cur_eye : 0u;
+    g_vr_aer_cur_eye = aer_eye;
+    if (s_rows_run >= 2u && g_vr_aer_cur_eye != 0u && g_vr_aer_prev_eye != 0u && g_vr_aer_cur_eye != g_vr_aer_prev_eye)
+        g_vr_aer_rot_ok = vr_cam_rel_matrix(ra, rows, g_vr_aer_rot_prev);
+    else
+        g_vr_aer_rot_ok = false;
     s_run++;
     if (s_run < 2u || g_vr_head_raw)
         return;
@@ -3753,6 +3803,55 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     return frame;
 }
 
+static bool vr_aer_pair_ready(void)
+{
+    return g_vr_aer_on && !g_vr_paused && g_vr_head_on && g_vr_aer_rot_ok &&
+           ((g_vr_aer_cur_eye == 1u && g_vr_aer_prev_eye == 2u) ||
+            (g_vr_aer_cur_eye == 2u && g_vr_aer_prev_eye == 1u));
+}
+
+/* Phase 2 AER: build one true geometric stereo eye pair from Frame A (previous opposite eye, rotationally
+ * reprojected to Frame B's pose) and Frame B (current eye, identity rotation). Skips splat/clear/Z3D warp. */
+static uint64_t vr_record_pair_aer(VkCommandBuffer cmd)
+{
+    const uint64_t frame = g_vr_next_frame++;
+    g_vr_frame_pose[frame & 7u] = g_vr_pose_cur;
+    const uint32_t slot = (uint32_t)(frame % VR_EYES);
+    if (g_vr_hands)
+    {
+        uint32_t *const hw = g_vr_hands + slot * VR_HANDS_SLOT_WORDS;
+        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u], sceKernelGetProcessTime() + VR_RENDER_AHEAD_US);
+        ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+    }
+    const uint32_t cur_r = (uint32_t)(g_fg_block_count % 3u);
+    const uint32_t prev_r = (uint32_t)((g_fg_block_count + 2u) % 3u);
+    const uint32_t show = g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u;
+    const uint32_t half_gx = (g_vr_eye_w + 7u) / 8u, eye_gy = (g_vr_eye_h + 7u) / 8u;
+    const uint32_t blk_gx = ((g_vr_eye_w + 1u) / 2u + 7u) / 8u, blk_gy = ((g_vr_eye_h + 1u) / 2u + 7u) / 8u;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
+    /* Eye 1: previous frame (opposite eye), rotated to current head pose (turned edges bit 16 keeps HUD aligned). */
+    vr_stereo_push pc_prev = g_vr_block_pc;
+    pc_prev.slot = slot;
+    pc_prev.k = 0.0f;
+    pc_prev.tg = 1.0f;
+    memcpy(pc_prev.rot, g_vr_aer_rot_prev, sizeof(pc_prev.rot));
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &g_vr_st_real[prev_r], 0, nullptr);
+    const uint32_t prev_flag = ((uint32_t)g_vr_aer_prev_eye << 8u) | 16u | show;
+    vr_pair_phase(cmd, pc_prev, 1u | prev_flag, half_gx, eye_gy, BLK_PAIR);
+    vr_pair_phase(cmd, pc_prev, 3u | prev_flag, blk_gx, blk_gy, BLK_PAIR);
+    /* Eye 2: current frame (current eye), identity rotation. */
+    vr_stereo_push pc_cur = g_vr_block_pc;
+    pc_cur.slot = slot;
+    pc_cur.k = 0.0f;
+    pc_cur.tg = 1.0f;
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &g_vr_st_real[cur_r], 0, nullptr);
+    const uint32_t cur_flag = ((uint32_t)g_vr_aer_cur_eye << 8u) | show;
+    vr_pair_phase(cmd, pc_cur, 1u | cur_flag, half_gx, eye_gy, BLK_PAIR);
+    vr_pair_phase(cmd, pc_cur, 3u | cur_flag, blk_gx, blk_gy, BLK_PAIR);
+    g_vr_aer_pairs++;
+    return frame;
+}
+
 /* the lowest segment of sysmodule `id`, if it is `file` and the anchor text sits in one of its readable segments */
 static uintptr_t vr_module_base(uint32_t id, const char *file, uint32_t anchor, const char *text)
 {
@@ -4268,10 +4367,14 @@ static bool vr_output_start(void)
     const int32_t rrc = sceVideoOutRegisterBuffers2(vh, 0, 0, g_vr_bufs, nbuf, g_vr_attr, 0x10, nullptr);
     const int32_t crc = rrc == 0 ? sceVideoOutConfigureOutput(vh, vr_mode, nullptr, nullptr, nullptr) : -1;
     {
-        const float hz = (float)g_vr_hz, dflt_fps = g_vr_hz == 90u ? 45.0f : 40.0f;
-        const float fps = vr_read_number(VR_FPS_FLAG, dflt_fps, 20.0f, hz);
+        const float hz = (float)g_vr_hz;
+        const bool aer = sw_on(VR_AER_FLAG);
+        const float dflt_fps = aer ? hz * 0.5f : (g_vr_hz == 90u ? 45.0f : 40.0f);
+        const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, dflt_fps, 30.0f, hz)
+                              : vr_read_number(VR_FPS_FLAG, dflt_fps, 20.0f, hz);
         g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
-        flog(VR_LOG, "output: %u Hz, the game held to %.1f fps\n", (unsigned)g_vr_hz, (double)fps);
+        flog(VR_LOG, "output: %u Hz, the game held to %.1f fps (%s)\n", (unsigned)g_vr_hz, (double)fps,
+             aer ? "AER true stereo" : "Z3D");
     }
     flog(VR_LOG,
          "output: EnableVrMode 0x%08x, bus 32 handle %d, register %d buffers 0x%08x configure 0x%08x, TV buffers %p %p %p "
@@ -5775,6 +5878,26 @@ static bool vr_poll_flag(void)
     {
         g_vr_ipd_mm = ipd;
         flog(VR_LOG, "stereo: baseline %.1f mm%s\n", (double)ipd, ipd > 0.0f ? "" : " (flat: the TV's frame in both eyes)");
+    }
+    {
+        const bool aer = sw_on(VR_AER_FLAG);
+        const bool keep_hist = sw_on(VR_AER_KEEP_HIST_FLAG);
+        g_vr_aer_keep_hist = keep_hist;
+        if (aer != g_vr_aer_on)
+        {
+            g_vr_aer_on = aer;
+            if (g_vr_output)
+            {
+                const float hz = (float)g_vr_hz;
+                const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, hz * 0.5f, 30.0f, hz)
+                                      : vr_read_number(VR_FPS_FLAG, g_vr_hz == 90u ? 45.0f : 40.0f, 20.0f, hz);
+                g_vr_game_period = NS_TO_TSC((uint64_t)(1e9f / fps));
+                flog(VR_LOG, "aer: %s (%.1f fps, pssr hist %s)\n",
+                     aer ? "ON (true alternate-eye 3D)" : "OFF (Z3D + framegen)",
+                     (double)fps, keep_hist ? "kept" : "reset");
+            }
+        }
+        g_vr_aer_active = aer && vr_active() && !g_vr_paused && g_vr_ipd_mm > 0.0f;
     }
     const float cp = vr_read_number(VR_CAP_FLAG, VR_CAP_DEFAULT, 4.0f, 192.0f);
     if (cp != g_vr_cap)
