@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - "feature/ppsa01547-vr"
+    paths-ignore:
+      - "README.md"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:
