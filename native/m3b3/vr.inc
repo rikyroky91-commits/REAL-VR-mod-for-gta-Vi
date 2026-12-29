@@ -3554,6 +3554,7 @@ static bool vr_record_begin(uint64_t seq)
         {
             g_vr_paused = paused;
             g_vr_win_place = paused;
+            g_vr_aer_active = g_vr_aer_on && vr_active() && !paused && g_vr_ipd_mm > 0.0f;
             dlog(VR_LOG, "window: %s\n",
                  paused ? (wheel           ? "a wheel or menu (the game's menu flag): flat, smaller, fixed where you looked"
                            : clock_stopped ? "paused (the game's clock stopped): flat, smaller, fixed where you looked"
@@ -5894,6 +5895,7 @@ static bool vr_poll_flag(void)
         if (aer != g_vr_aer_on)
         {
             g_vr_aer_on = aer;
+            g_vr_aer_rot_ok = false;
             if (g_vr_output)
             {
                 const float hz = (float)g_vr_hz;

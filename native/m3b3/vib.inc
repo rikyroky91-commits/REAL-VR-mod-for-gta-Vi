@@ -31,12 +31,12 @@
  * ---- */
 #include <sys/socket.h>
 #include <netinet/in.h>
-#define VIB_GOT (GAME_BASE + 0xa3ea7a8ull)  /* scePadSetVibration */
-#define TRIG_GOT (GAME_BASE + 0xa3ea7a0ull) /* scePadSetTriggerEffect */
+#define VIB_GOT (GAME_BASE + 0x0a3468a0ull)         /* scePadSetVibration (EU PPSA01547 NID yFVnOdGxvZY) */
+#define TRIG_GOT (GAME_BASE + 0x0a346898ull)        /* scePadSetTriggerEffect (EU PPSA01547 NID 2JgFB2n9oUM) */
 #define VIB_LOG_FLAG VIVR_DIR "ps5-fg-vib-log"
 #define VIB_LOG VIVR_DIR "ps5-vib.txt"
 #define VIB_RING 1024
-#define AO2_GOT_SETATTR (GAME_BASE + 0xa3ea540ull) /* sceAudioOut2PortSetAttributes */
+#define AO2_GOT_SETATTR (GAME_BASE + 0x0a346630ull) /* sceAudioOut2PortSetAttributes (EU PPSA01547 NID 8XTArSPyWHk) */
 #define AO_SLOTS 4
 #define VIB_HAP_PORT 47291 /* the launcher's (native/auto/wheel_usb.inc WUSB_HAP_PORT) */
 typedef int32_t (*vib_fn)(int32_t handle, const void *param);
@@ -203,6 +203,11 @@ static int32_t ao2_setattr_hook(uint32_t port, const void *attrs, uint32_t num)
                    !__atomic_compare_exchange_n(&g_hap_peak_milli, &cur, m, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
             {
             }
+            uint32_t scur = __atomic_load_n(&g_hap_sense_milli, __ATOMIC_RELAXED);
+            while (m > scur &&
+                   !__atomic_compare_exchange_n(&g_hap_sense_milli, &scur, m, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            {
+            }
             __atomic_fetch_add(&g_hap_grains, 1u, __ATOMIC_RELAXED);
         }
         if (g_ao_probe)
@@ -260,19 +265,14 @@ static void vib_hap_send(void)
  * alone */
 static void vib_install(void)
 {
-#if 1 /* EU PPSA01547 flat port: VIB_GOT / TRIG_GOT / AO2_GOT_SETATTR are unported NA offsets (0xa3ea540 matched a non-eboot pointer and hooked the wrong slot!) */
-    g_vib_hook_rc = 1;
-    flog(VIVR_DIR "ps5-worker.txt", "vibration: disabled on EU PPSA01547 flat port (NA GOT offsets not yet ported)\n");
-    return;
-#endif
     const bool logging = sw_on(VIB_LOG_FLAG);
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)VIB_GOT, t = *(volatile uint64_t *)(uintptr_t)TRIG_GOT;
     const uint64_t page = VIB_GOT & ~0x3fffull; /* TRIG_GOT and AO2_GOT_SETATTR share it */
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)AO2_GOT_SETATTR;
-    const bool v_ok = logging && v && !(v >= GAME_BASE && v < GAME_BASE + 0xe7c8000ull);
-    const bool t_ok = logging && t && !(t >= GAME_BASE && t < GAME_BASE + 0xe7c8000ull);
+    const bool v_ok = logging && v && !(v >= GAME_BASE && v < GAME_BASE + 0x10000000ull);
+    const bool t_ok = logging && t && !(t >= GAME_BASE && t < GAME_BASE + 0x10000000ull);
     const bool a_ok =
-        (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + 0xe7c8000ull);
+        (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + 0x10000000ull);
     if (!v_ok && !t_ok && !a_ok)
     {
         g_vib_hook_rc = 1;
@@ -299,6 +299,7 @@ static void vib_install(void)
     {
         g_ao2_setattr_orig = cur;
         *(volatile uint64_t *)(uintptr_t)AO2_GOT_SETATTR = (uint64_t)(uintptr_t)&ao2_setattr_hook;
+        g_hap_audio_hooked = true;
     }
     mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
     g_vib_hook_rc = (v_ok ? 0 : 4) | (t_ok ? 0 : 8);

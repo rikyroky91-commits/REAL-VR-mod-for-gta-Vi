@@ -470,6 +470,9 @@ static inline void blk_stage(blk_kind) {}
 #endif
 #include "hotas.inc" /* the flight stick (libScePad's special port): before vr.inc, which asks it for aircraft */
 #include "wheel.inc" /* a steering wheel on the same port (hotas.inc's reader hands it each read) */
+/* Live GTA VI DualSense audio-haptics peak (0..1000) shared from vib.inc to sense.inc (PS VR2 Sense haptics). */
+static volatile uint32_t g_hap_sense_milli = 0;
+static volatile bool g_hap_audio_hooked = false;
 #if G6_VR
 #include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/vivr/ps5-fg-vr */
 #include "sense.inc" /* PS VR2 Sense controllers: M0 diagnostics, off unless /data/vivr/ps5-fg-sense */

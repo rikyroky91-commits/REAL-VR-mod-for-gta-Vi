@@ -298,6 +298,9 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     const float S[3]  = {obj[sua].pos[0], obj[sua].pos[1], obj[sua].pos[2]};
     const float E0[3] = {obj[sfa].pos[0], obj[sfa].pos[1], obj[sfa].pos[2]};
     const float W0[3] = {obj[sh].pos[0],  obj[sh].pos[1],  obj[sh].pos[2]};
+    if (!isfinite(w_tgt[0]) || !isfinite(w_tgt[1]) || !isfinite(w_tgt[2]) ||
+        !isfinite(S[0]) || !isfinite(E0[0]) || !isfinite(W0[0]))
+        return false;
     float d1_old[3] = {E0[0] - S[0], E0[1] - S[1], E0[2] - S[2]};
     float d2_old[3] = {W0[0] - E0[0], W0[1] - E0[1], W0[2] - E0[2]};
     const float L1 = ik_norm3(d1_old);
@@ -337,15 +340,7 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
 
     float q_ua_d[4], q_fa_d[4], tmp[4];
     ik_qswing(d1_old, u1_new, q_ua_d);
-    ik_qmul(q_ua_d, obj[sua].quat, tmp);
-    ik_qnorm(tmp);
-    memcpy(obj[sua].quat, tmp, 16);
-
     ik_qswing(d2_old, u2_new, q_fa_d);
-    ik_qmul(q_fa_d, obj[sfa].quat, tmp);
-    ik_qnorm(tmp);
-    memcpy(obj[sfa].quat, tmp, 16);
-    obj[sfa].pos[0] = E_new[0], obj[sfa].pos[1] = E_new[1], obj[sfa].pos[2] = E_new[2];
 
     float q_hand_old[4], q_hand_old_inv[4], q_aim[4], q_hand_new[4], dq[4];
     memcpy(q_hand_old, obj[sh].quat, 16);
@@ -353,6 +348,20 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     ik_qswing(cam_fwd_obj, aim_obj, q_aim);
     ik_qmul(q_aim, q_hand_old, q_hand_new);
     ik_qnorm(q_hand_new);
+    if (!isfinite(E_new[0]) || !isfinite(E_new[1]) || !isfinite(E_new[2]) ||
+        !isfinite(W_new[0]) || !isfinite(W_new[1]) || !isfinite(W_new[2]) ||
+        !isfinite(q_hand_new[0]) || !isfinite(q_hand_new[3]))
+        return false;
+
+    ik_qmul(q_ua_d, obj[sua].quat, tmp);
+    ik_qnorm(tmp);
+    memcpy(obj[sua].quat, tmp, 16);
+
+    ik_qmul(q_fa_d, obj[sfa].quat, tmp);
+    ik_qnorm(tmp);
+    memcpy(obj[sfa].quat, tmp, 16);
+    obj[sfa].pos[0] = E_new[0], obj[sfa].pos[1] = E_new[1], obj[sfa].pos[2] = E_new[2];
+
     memcpy(obj[sh].quat, q_hand_new, 16);
     obj[sh].pos[0] = W_new[0], obj[sh].pos[1] = W_new[1], obj[sh].pos[2] = W_new[2];
 
@@ -424,6 +433,14 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
     const int16_t *const par = b2s + m_bones;
     ik_bind(ped, skel, m_bones, n_slots, par);
 
+    float mp[16];
+    for (int i = 0; i < 16; i++)
+        mp[i] = ((const volatile float *)(ped + 0x40u))[i];
+    /* Guard against secondary/reflection/scripted cameras far from the player ped (can be 30 m off). */
+    const float cdx = cam_frame[12] - mp[12], cdy = cam_frame[13] - mp[13], cdz = cam_frame[14] - mp[14];
+    if (cdx * cdx + cdy * cdy + cdz * cdz > 9.0f)
+        return;
+
     /* Anti-double-apply guard within the same game frame. */
     static uint32_t s_last_ms = 0;
     static float s_last_w[2][3] = {};
@@ -451,10 +468,6 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
             }
         }
     }
-
-    float mp[16];
-    for (int i = 0; i < 16; i++)
-        mp[i] = ((const volatile float *)(ped + 0x40u))[i];
     /* Transform unturned game-camera baseline forward into ped object space. */
     const float *const bf = base_fwd ? base_fwd : (cam_frame + 4);
     float cam_fwd_obj[3];
@@ -497,6 +510,13 @@ static void ik_apply(const float *cam_frame, const float *base_fwd)
     }
     if (any)
     {
+        static bool s_logged_first = false;
+        if (!s_logged_first)
+        {
+            s_logged_first = true;
+            flog(VR_LOG, "ik: first frame applied (L=%d R=%d, two_handed=%d)\n",
+                 (int)s_last_ok[0], (int)s_last_ok[1], (int)sa.two_handed);
+        }
         s_last_ms = now_ms;
         g_vr_ik_applied++;
     }

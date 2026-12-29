@@ -276,14 +276,25 @@ static void sense_tick(void)
     g_sense_s[q & 1u] = sn;
     __atomic_store_n(&g_sense_seq, q, __ATOMIC_RELEASE);
 
-    /* Sense controller haptics (VR thread only): recoil feedback + queued pulses. */
+    /* Sense controller haptics (VR thread only): native GTA VI audio haptics + queued pulses (+ trigger fallback). */
     {
         static uint32_t s_hap_seen[2] = {0u, 0u};
         static uint64_t s_hap_until[2] = {0u, 0u};
         static uint8_t s_hap_l[2] = {0u, 0u}, s_hap_s[2] = {0u, 0u};
         static uint8_t s_vib_last_l[2] = {0u, 0u}, s_vib_last_s[2] = {0u, 0u};
+        static float s_game_hap = 0.0f;
         const bool hap_on = !sw_on(SENSE_HAPTICS_OFF_FLAG);
-        const bool firing_foot = !g_sense_menu_open && !vr_seated() && sn.ok[1] && sn.trig[1] > SENSE_TRIG_ON;
+        const uint32_t game_hap = __atomic_exchange_n(&g_hap_sense_milli, 0u, __ATOMIC_RELAXED);
+        s_game_hap = fmaxf((float)game_hap, s_game_hap * 0.72f);
+        uint8_t gl = 0, gs = 0;
+        if (!g_sense_menu_open && hap_on && s_game_hap > 30.0f)
+        {
+            const float norm = fminf(1.0f, (s_game_hap - 30.0f) / 620.0f);
+            gl = (uint8_t)lroundf(norm * 255.0f * 0.75f);
+            gs = (uint8_t)lroundf(norm * 255.0f);
+        }
+        const bool firing_foot = !g_hap_audio_hooked && !g_sense_menu_open && !vr_seated() && sn.ok[1] &&
+                                 sn.trig[1] > SENSE_TRIG_ON;
         for (int k = 0; k < 2; k++)
         {
             const uint32_t seq = __atomic_load_n(&g_sense_hap_seq[k], __ATOMIC_ACQUIRE);
@@ -301,6 +312,10 @@ static void sense_tick(void)
             {
                 if (now < s_hap_until[k])
                     wl = s_hap_l[k], ws = s_hap_s[k];
+                if (gl > wl)
+                    wl = gl;
+                if (gs > ws)
+                    ws = gs;
                 if (k == 1 && firing_foot)
                 {
                     if (180u > wl)
@@ -446,7 +461,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     sense_aim_snap aim = {};
     const uint32_t an = __atomic_load_n(&g_sense_aim_seq, __ATOMIC_ACQUIRE);
     const bool have_aim = an && ((aim = g_sense_aim[an & 1u]).t != 0) && TSC_NS(aim.t, now_tsc) <= 200000000ull;
-    static bool s_prev_trig1 = false, s_prev_l1 = false, s_prev_r1 = false;
+    static bool s_prev_trig0 = false, s_prev_trig1 = false, s_prev_l1 = false, s_prev_r1 = false;
+    static bool s_prev_two_handed = false;
     static bool s_wheel_grab = false;
     static float s_wheel_ref = 0.0f;
     static uint64_t s_pulse_up = 0, s_pulse_circle = 0;
@@ -455,11 +471,13 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
     const bool l1_edge = l1_held && !s_prev_l1;
     const bool r1_edge = r1_held && !s_prev_r1;
+    const bool trig0_edge = s_trig[0] && !s_prev_trig0;
     const bool trig1_edge = s_trig[1] && !s_prev_trig1;
     s_prev_l1 = l1_held;
     s_prev_r1 = r1_held;
+    s_prev_trig0 = s_trig[0];
     s_prev_trig1 = s_trig[1];
-    /* Menu laser trigger click */
+    /* Menu laser trigger click (R2 = select, L2 = back) */
     if (menu_open && have_aim && aim.ok[1] && aim.menu_hit)
     {
         if (s_trig[1])
@@ -470,9 +488,28 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         if (trig1_edge)
             sense_haptic_pulse(1, 40, 140, 45);
     }
-    /* Two-handed stabilization grip suppresses L1 weapon wheel while aiming */
-    if (!menu_open && !vr_seated() && have_aim && aim.two_handed && s_trig[0])
+    if (menu_open && have_aim && aim.ok[0])
+    {
+        if (s_trig[0])
+        {
+            sb |= SB_CIRCLE;
+            sb &= ~SB_L2;
+        }
+        if (trig0_edge)
+            sense_haptic_pulse(0, 35, 120, 40);
+    }
+    /* Two-handed stabilization grip suppresses L1 weapon wheel (including hipfire) + subtle grab haptic */
+    const bool two_h_now = !menu_open && !vr_seated() && have_aim && aim.two_handed;
+    if (two_h_now)
+    {
         sb &= ~SB_L1;
+        if (!s_prev_two_handed)
+        {
+            sense_haptic_pulse(0, 25, 95, 35);
+            sense_haptic_pulse(1, 25, 95, 35);
+        }
+    }
+    s_prev_two_handed = two_h_now;
     /* Virtual VR steering wheel (seated, non-aircraft, both hands forward + both grips held) */
     bool wheel_steer = false;
     uint8_t wheel_x = 128;
