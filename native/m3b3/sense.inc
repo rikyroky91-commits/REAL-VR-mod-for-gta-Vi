@@ -28,6 +28,7 @@
 #define SENSE_WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-sense-wheel-off"
 #define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
 #define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
+#define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
 #define SB_L2 0x100u

@@ -10,7 +10,6 @@
  *   /data/vivr/ps5-fg-sense-spheres   keep placeholder blue/orange spheres visible even when IK is active
  */
 #define VR_IK_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-off"
-#define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres"
 
 /* Disassembly-verified EU PPSA01547 ECS table (0x00010610) & crSkeleton bone hashes (JOAAT-32) */
 #define IK_VA_ECS_TABLE (GAME_BASE + 0x0e68be20ull)
