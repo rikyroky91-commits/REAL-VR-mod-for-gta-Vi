@@ -73,6 +73,17 @@ static void sense_haptic_pulse(int hand, uint8_t large, uint8_t small, uint32_t 
     __atomic_add_fetch(&g_sense_hap_seq[hand], 1u, __ATOMIC_RELEASE);
 }
 
+struct sense_snap
+{
+    uint64_t t;           /* tsc of the read; 0: none */
+    bool ok[2];           /* connected and not held by the system */
+    uint32_t buttons[2];  /* DualSense bit values, the top bit dropped */
+    uint8_t stick[2][2];  /* x, y: 0 .. 255, 128 centred */
+    uint8_t trig[2];      /* the controller's trigger, 0 .. 255 */
+};
+static sense_snap g_sense_s[2];
+static uint32_t g_sense_seq = 0; /* the even / odd pair hotas.inc publishes with: g_sense_s[seq & 1] is stable */
+static volatile bool g_sense_on = false, g_sense_log = false;
 static sense_aim_snap g_sense_aim[2];
 static uint32_t g_sense_aim_seq = 0;
 static bool sense_aim_get(sense_aim_snap *out)
@@ -102,18 +113,6 @@ static bool sense_menu_hover(float *v_out)
         *v_out = a.menu_v;
     return true;
 }
-
-struct sense_snap
-{
-    uint64_t t;           /* tsc of the read; 0: none */
-    bool ok[2];           /* connected and not held by the system */
-    uint32_t buttons[2];  /* DualSense bit values, the top bit dropped */
-    uint8_t stick[2][2];  /* x, y: 0 .. 255, 128 centred */
-    uint8_t trig[2];      /* the controller's trigger, 0 .. 255 */
-};
-static sense_snap g_sense_s[2];
-static uint32_t g_sense_seq = 0; /* the even / odd pair hotas.inc publishes with: g_sense_s[seq & 1] is stable */
-static volatile bool g_sense_on = false, g_sense_log = false;
 static volatile bool g_sense_tp_cancel = false; /* this read: the layer's touchpad hold is not a tap (menu_pad_hook) */
 static volatile int32_t g_sense_ds_rc = 0;      /* the game's last scePadReadState answer */
 static volatile uint8_t g_sense_ds_conn = 0;    /* ... its ScePadData connected byte (+0x4c) */
