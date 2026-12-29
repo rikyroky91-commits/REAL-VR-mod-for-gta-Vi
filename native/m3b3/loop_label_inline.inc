@@ -473,6 +473,7 @@ static inline void blk_stage(blk_kind) {}
 #if G6_VR
 #include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/vivr/ps5-fg-vr */
 #include "sense.inc" /* PS VR2 Sense controllers: M0 diagnostics, off unless /data/vivr/ps5-fg-sense */
+#include "ik.inc"    /* Phase 3: real 3D game arms & weapon Skeleton IK from Sense 6DoF poses */
 #endif
 #include "padhook.inc" /* remote camera control for unattended testing (/data/vivr/ps5-fg-pad.txt) */
 #include "vib.inc" /* the game's controller rumble and trigger effects, read (/data/vivr/ps5-fg-vib-log) */

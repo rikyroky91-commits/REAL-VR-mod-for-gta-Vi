@@ -531,6 +531,10 @@ static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (a
 static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
 static volatile bool g_vr_ui_show = false;              /* VR_UI_DEPTH_SHOW_FLAG: vrstereo.comp pc.phase bit 7 */
 static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alternate-eye true stereo toggle */
+static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
+static volatile bool g_vr_ik_active = false;            /* Phase 3: true when IK drove >=1 arm last frame */
+static uint64_t g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0;
+static void ik_apply(const float *cam_frame);
 static uint32_t g_vr_aer_cam_ms = 0;
 static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
 static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
@@ -2928,6 +2932,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
+    ik_apply((const float *)frame);
     /* THE FIELD OF VIEW the frame draws with: its +0x50 (degrees tall). The camera function stores the game's
      * (0xdc269c0, clamped 1..130) there and builds the projection from it after this point (tan of +0x50 * pi / 360).
      * - Outside first person: at least VR_MIN_FOV_FLAG's. Third person (about 49) and cut scenes (28-45) drew a narrow
@@ -5899,6 +5904,14 @@ static bool vr_poll_flag(void)
         }
         g_vr_aer_active = aer && vr_active() && !g_vr_paused && g_vr_ipd_mm > 0.0f;
     }
+    {
+        const bool ik = !sw_on(VIVR_DIR "ps5-fg-vr-ik-off");
+        if (ik != g_vr_ik_on)
+        {
+            g_vr_ik_on = ik;
+            flog(VR_LOG, "ik: %s (real 3D arms & weapon Skeleton IK)\n", ik ? "ON" : "OFF");
+        }
+    }
     const float cp = vr_read_number(VR_CAP_FLAG, VR_CAP_DEFAULT, 4.0f, 192.0f);
     if (cp != g_vr_cap)
     {
@@ -6191,6 +6204,10 @@ static void vr_counters(const char *why)
          (double)g_vr_snap_deg, (unsigned long long)g_vr_snaps, (unsigned long long)g_vr_snap_dropped,
          (unsigned long long)g_vr_snap_cuts, g_vr_snap_cut ? "" : " (marking off: ps5-fg-vr-snap-nocut)",
          (unsigned long long)g_mv_cuts);
+    flog(VR_LOG, "aer: on=%d active=%d pairs=%llu fallbacks=%llu | ik: on=%d active=%d applied=%llu skel_miss=%llu slot_miss=%llu\n",
+         (int)g_vr_aer_on, (int)g_vr_aer_active, (unsigned long long)g_vr_aer_pairs, (unsigned long long)g_vr_aer_fallbacks,
+         (int)g_vr_ik_on, (int)g_vr_ik_active, (unsigned long long)g_vr_ik_applied,
+         (unsigned long long)g_vr_ik_skel_miss, (unsigned long long)g_vr_ik_slot_miss);
     g_vr_turn_max = 0.0f;
 }
 

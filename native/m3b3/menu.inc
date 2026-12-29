@@ -856,7 +856,7 @@ static const struct
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
-              {IT_WHWIN, WHEEL_WINDOWS_FLAG}, {IT_VRAER, VR_AER_FLAG}};
+              {IT_WHWIN, WHEEL_WINDOWS_FLAG}, {IT_VRAER, VR_AER_FLAG}, {IT_VRIK, VR_IK_OFF_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
 /* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook),

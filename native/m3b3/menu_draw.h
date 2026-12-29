@@ -149,6 +149,7 @@ enum
     IT_WHPUSH,    /* force push to start ON / OFF: /data/vivr/ps5-fg-wheel-push-start-off (wheel.inc g_eng_push) */
     IT_WHWIN,     /* windows on L3 OFF / ON, unstable: /data/vivr/ps5-fg-wheel-windows (wheel.inc g_win_on) */
     IT_VRAER,     /* Phase 2: Z3D / AER 3D (/data/vivr/ps5-fg-vr-aer) */
+    IT_VRIK,      /* Phase 3: Sense 3D arms Skeleton IK (/data/vivr/ps5-fg-vr-ik-off) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -403,6 +404,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "L3 rolls the windows down / up. Unstable: the game\ncrashed after it twice, cause unknown. At once."},
     {"◈", "3D mode", 2, {"Z3D", "AER 3D"},
      "Z3D: depth-buffer 3D + frame gen.\nAER 3D: true alternate-eye 3D (zero ghosting). At once."},
+    {"◎", "Sense 3D arms", 2, {"ON", "OFF"},
+     "Drives real 3D player arms & weapon with PS VR2 Sense\ncontrollers (2-bone IK). Applies at once."},
 };
 /* the help of the rows whose values differ most: one a value */
 static const char *const MD_MODE_HELP[6] = {
@@ -615,7 +618,7 @@ static void md_build_pages(const md_state &s)
     /* eight rows at most (MD_MAX_ITEMS): the rest of the head's on page 9 */
     static const int VR3D[] = {IT_VRAER, IT_VRIPD, IT_VRCAP, IT_VRSIZE, IT_VRWIDE, IT_VRTURN, IT_VRHEAD, IT_VRMORE};
     /* Head dead zone stays OFF, on no page (its /data switch still works); Bike eye height is on VR settings */
-    static const int RIDE[] = {IT_VRGAPS, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
+    static const int RIDE[] = {IT_VRIK, IT_VRGAPS, IT_VRRAW, IT_VRFP, IT_VRMOVE, IT_VRTILT};
     static const int PERIPH[] = {IT_WHRUMBLE, IT_WHSPRING, IT_WHDEAD, IT_WHPUSH, IT_WHWIN};
     /* STATIONARY foveation: no eye tracking, so no gaze rows */
     int eyes[4], neyes = 0;

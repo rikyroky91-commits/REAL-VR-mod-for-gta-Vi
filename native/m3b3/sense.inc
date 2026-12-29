@@ -99,6 +99,19 @@ static bool sense_aim_get(sense_aim_snap *out)
     *out = a;
     return true;
 }
+static bool sense_aim_get_any(sense_aim_snap *out)
+{
+    if (!g_sense_on || !out)
+        return false;
+    const uint32_t n = __atomic_load_n(&g_sense_aim_seq, __ATOMIC_ACQUIRE);
+    if (!n)
+        return false;
+    const sense_aim_snap a = g_sense_aim[n & 1u];
+    if (!a.t || TSC_NS(a.t, tsc()) > 200000000ull || (!a.ok[0] && !a.ok[1]))
+        return false;
+    *out = a;
+    return true;
+}
 static bool sense_right_aim_ok(void)
 {
     sense_aim_snap a;
@@ -790,4 +803,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         w[3] = lcol;
         w[0] |= 4u | (menu_open ? 8u : 0u);
     }
+    /* When real 3D arms Skeleton IK is actively driving the player's arms, hide placeholder spheres (keep laser!). */
+    if (g_vr_ik_active && !menu_open && !sw_on(SENSE_SPHERES_FLAG))
+        w[0] |= 16u;
 }

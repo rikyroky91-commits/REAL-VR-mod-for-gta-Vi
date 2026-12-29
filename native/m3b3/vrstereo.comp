@@ -226,30 +226,34 @@ vec4 hands_at(vec3 ray, int e, float world_dist)
     const vec3 d = normalize(ray);
     float best = 1e9;
     vec4 res = vec4(0.0);
-    for (uint h = 0u; h < 2u; h++)
+    // Header bit 4 (16u): hide placeholder spheres/capsules while real 3D arms Skeleton IK is active (laser stays on).
+    if ((on & 16u) == 0u)
     {
-        if ((on & (1u << h)) == 0u)
-            continue;
-        const uint q = s + 4u + h * 12u;
-        const vec3 c = hands_vec(q), tip = hands_vec(q + 4u);
-        const float rs = uintBitsToFloat(hands.w[q + 3u]), rc = uintBitsToFloat(hands.w[q + 7u]);
-        const vec3 base = unpackUnorm4x8(hands.w[q + 8u]).rgb;
-        // the sphere: a capsule of no length
-        float t = capsule_hit(o, d, c, c, rs);
-        vec3 n = vec3(0.0), col = vec3(0.0);
-        if (t > 0.0 && t < best)
-            n = normalize(o + t * d - c), best = t, col = base;
-        t = capsule_hit(o, d, c, tip, rc);
-        if (t > 0.0 && t < best)
+        for (uint h = 0u; h < 2u; h++)
         {
-            const vec3 p = o + t * d, ab = tip - c;
-            n = normalize(p - (c + ab * clamp(dot(p - c, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)));
-            best = t, col = base * 0.6 + 0.4;
-        }
-        if (n != vec3(0.0))
-        {
-            col *= 0.35 + 0.65 * max(dot(n, normalize(vec3(0.3, 0.8, 0.5))), 0.0);
-            res = vec4(col, 1.0);
+            if ((on & (1u << h)) == 0u)
+                continue;
+            const uint q = s + 4u + h * 12u;
+            const vec3 c = hands_vec(q), tip = hands_vec(q + 4u);
+            const float rs = uintBitsToFloat(hands.w[q + 3u]), rc = uintBitsToFloat(hands.w[q + 7u]);
+            const vec3 base = unpackUnorm4x8(hands.w[q + 8u]).rgb;
+            // the sphere: a capsule of no length
+            float t = capsule_hit(o, d, c, c, rs);
+            vec3 n = vec3(0.0), col = vec3(0.0);
+            if (t > 0.0 && t < best)
+                n = normalize(o + t * d - c), best = t, col = base;
+            t = capsule_hit(o, d, c, tip, rc);
+            if (t > 0.0 && t < best)
+            {
+                const vec3 p = o + t * d, ab = tip - c;
+                n = normalize(p - (c + ab * clamp(dot(p - c, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0)));
+                best = t, col = base * 0.6 + 0.4;
+            }
+            if (n != vec3(0.0))
+            {
+                col *= 0.35 + 0.65 * max(dot(n, normalize(vec3(0.3, 0.8, 0.5))), 0.0);
+                res = vec4(col, 1.0);
+            }
         }
     }
     // Depth-tested 3D stereo laser sight from right Sense controller (header bit 2: on, bit 3: ignore world depth).
