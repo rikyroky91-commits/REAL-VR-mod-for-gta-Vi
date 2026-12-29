@@ -402,8 +402,8 @@ static const md_item MD_IT[IT_COUNT] = {
      "An engine turned off with the wheel's R2 button stays\noff until R2: the gas can't restart it. At once."},
     {"▤", "Windows (unstable)", 2, {"OFF", "ON"},
      "L3 rolls the windows down / up. Unstable: the game\ncrashed after it twice, cause unknown. At once."},
-    {"◈", "3D mode", 2, {"Z3D", "AER 3D"},
-     "Z3D: depth-buffer 3D + frame gen.\nAER 3D: true alternate-eye 3D (zero ghosting). At once."},
+    {"◈", "3D mode", 2, {"AER 3D", "Z3D"},
+     "AER 3D: true geometric alternate-eye 3D + 6DoF\nreprojection (default). Z3D: depth-buffer 3D. At once."},
     {"◎", "Sense 3D arms", 2, {"ON", "OFF"},
      "Drives real 3D player arms & weapon with PS VR2 Sense\ncontrollers (2-bone IK). Applies at once."},
 };

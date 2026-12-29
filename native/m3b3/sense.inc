@@ -479,6 +479,9 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     static uint64_t s_cd_jump = 0, s_cd_interact = 0, s_cd_grenade = 0, s_cd_holster = 0, s_cd_radio = 0, s_cd_horn = 0;
     const bool l1_held = s.ok[0] && (s.buttons[0] & SB_L1);
     const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
+    /* Refresh VR_AIM_SENSE firing window immediately on Sense L2/R2 pull (zero 1-frame trigger lag). */
+    if (!menu_open && ((s.ok[0] && s.trig[0] > 0.12f) || (s.ok[1] && s.trig[1] > 0.12f)))
+        __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
     const bool l1_edge = l1_held && !s_prev_l1;
     const bool r1_edge = r1_held && !s_prev_r1;
     const bool trig0_edge = s_trig[0] && !s_prev_trig0;

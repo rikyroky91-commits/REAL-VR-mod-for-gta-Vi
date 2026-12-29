@@ -813,7 +813,26 @@ void main()
             q = q0 + (mm - ex) * dv;
         }
         else
-            q = q0; // AER true stereo: camera already rendered at ±IPD/2 (zero Z3D warp/holes)
+        {
+            // AER true geometric stereo: camera already rendered at ±IPD/2 (zero Z3D warp/holes).
+            // For the 1-frame-older eye (turned == true), apply 6DoF depth-aware positional reprojection
+            // using dp = (pos_B - pos_A) in Frame A coordinates (packed into pc.k, pc.cap, pc.tg).
+            q = q0;
+            if (turned)
+            {
+                const vec3 dp = vec3(pc.k, pc.cap, pc.tg);
+                if (dot(dp, dp) > 1e-8)
+                {
+                    // dep holds Frame B's dilated depth at unrotated coordinate fb -> exact z_B along ray!
+                    const vec2 fb = clamp((t0 / vec2(pc.tw, th) + 1.0) * 0.5, 0.0, 0.999) * vec2(float(SRC_W), float(SRC_H));
+                    const float wz_b = depth_at(texel_at(fb));
+                    const float z_b = clamp(wz_b > 1e-6 ? pc.near_z / wz_b : 60.0, 0.25, 60.0);
+                    const vec3 pa = (wr / max(-wr.z, 1e-4)) * z_b + dp;
+                    const vec2 ta = clamp(vec2(pa.x, -pa.y) / max(-pa.z, 0.1), -0.999 * vec2(pc.tw, th), 0.999 * vec2(pc.tw, th));
+                    q = (ta / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
+                }
+            }
+        }
         if (q.x < 0.0 || q.x >= float(SRC_W) || q.y < 0.0 || q.y >= float(SRC_H))
             in_win = false;
         else
