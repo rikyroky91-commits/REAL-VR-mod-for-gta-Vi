@@ -1609,7 +1609,24 @@ static volatile bool g_vr_aim_want = false; /* aim follows the head in the view 
  * there the active camera's world matrix (mode 2's copy: the shots, and maybe the sound) turns with it
  * (vr_late_turn); the publisher only moves the position (VR_6DOF_FLAG, the eyes' raise on two wheels) */
 #define VR_AIM_LATE 7
-#define VR_AIM_MODE_MAX 7
+#define VR_AIM_SENSE 8 /* 8 = decoupled head look + right Sense 6DoF aim (auto-falls back to GUN if untracked) */
+#define VR_AIM_MODE_MAX 8
+
+struct sense_aim_snap
+{
+    uint64_t t;
+    bool ok[2];
+    bool two_handed;
+    float c[2][3];
+    float hf[2][3];
+    float aim_dir[3];
+    float vel[2][3];
+    bool menu_hit;
+    float menu_v;
+    float menu_dist;
+};
+static bool sense_aim_get(sense_aim_snap *out);
+static bool sense_right_aim_ok(void);
 /* SMOOTH: the world turn of the last camera call that turned the active matrix (new rows = W old rows), for the
  * publisher's position move in the head's axes */
 static float g_vr_late_w[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
@@ -1713,13 +1730,80 @@ static void vr_late_turn(const float old_rows[12], const float *frame)
         if (t.mode <= 2)
             vr_aim_turn_copy(t, old_rows, frame);
 }
+/* SENSE (VR_AIM_SENSE): head orientation always drives VR_AIM_FRAME (3D audio) and g_vr_late_w, while active shot
+ * matrix (mode 2) aims along right Sense controller's parallax-compensated 6DoF ray (falling back to head aim if
+ * Sense tracking drops momentarily). */
+static void vr_late_turn_sense(const float old_rows[12], const float *frame)
+{
+    static float s_orig[12], s_writ[12];
+    float *const pf = (float *)(uintptr_t)VR_AIM_FRAME;
+    float base[12];
+    memcpy(base, pf, sizeof(base));
+    if (memcmp(base, s_writ, sizeof(base)) == 0)
+        memcpy(base, s_orig, sizeof(base));
+    const float dot = base[4] * old_rows[4] + base[5] * old_rows[5] + base[6] * old_rows[6];
+    const float dx = pf[12] - frame[12], dy = pf[13] - frame[13], dz = pf[14] - frame[14];
+    if (dot < 0.999f || dx * dx + dy * dy + dz * dz > 1.0f)
+        return;
+    float w[9];
+    for (int c = 0; c < 3; c++)
+        for (int e = 0; e < 3; e++)
+            w[c * 3 + e] = frame[0 + c] * old_rows[0 + e] + frame[4 + c] * old_rows[4 + e] + frame[8 + c] * old_rows[8 + e];
+    memcpy(g_vr_late_w, w, sizeof(w));
+    float out[12];
+    memcpy(out, base, sizeof(out));
+    for (int k = 0; k < 3; k++)
+        for (int c = 0; c < 3; c++)
+            out[k * 4 + c] = w[c * 3 + 0] * base[k * 4 + 0] + w[c * 3 + 1] * base[k * 4 + 1] + w[c * 3 + 2] * base[k * 4 + 2];
+    memcpy(pf, out, sizeof(out));
+    memcpy(s_orig, base, sizeof(s_orig));
+    memcpy(s_writ, out, sizeof(s_writ));
+    if (tsc() >= __atomic_load_n(&g_vr_aim_until, __ATOMIC_RELAXED))
+        return;
+    sense_aim_snap sa;
+    if (!sense_aim_get(&sa))
+    {
+        for (vr_aim_target &t : g_vr_aim_tg)
+            if (t.mode <= 2)
+                vr_aim_turn_copy(t, old_rows, frame);
+        return;
+    }
+    /* Parallax-compensated ray from head origin to target point 15 m along right hand's aim ray. */
+    const float tx = sa.c[1][0] + 15.0f * sa.aim_dir[0];
+    const float ty = sa.c[1][1] + 15.0f * sa.aim_dir[1];
+    const float tz = sa.c[1][2] + 15.0f * sa.aim_dir[2];
+    const float tl = sqrtf(tx * tx + ty * ty + tz * tz);
+    if (tl < 1e-4f)
+        return;
+    const float de[3] = {tx / tl, ty / tl, tz / tl};
+    /* Head-local (+x right, +y up, -z fwd) -> GTA world forward using head-rotated camera frame. */
+    float fw[3];
+    for (int c = 0; c < 3; c++)
+        fw[c] = de[0] * frame[0 + c] + (-de[2]) * frame[4 + c] + de[1] * frame[8 + c];
+    const float fl = sqrtf(fw[0] * fw[0] + fw[1] * fw[1] + fw[2] * fw[2]);
+    if (fl < 1e-4f)
+        return;
+    fw[0] /= fl, fw[1] /= fl, fw[2] /= fl;
+    /* Roll-free orthonormal basis with GTA world Z up. */
+    float rt[3] = {fw[1], -fw[0], 0.0f};
+    const float rl = sqrtf(rt[0] * rt[0] + rt[1] * rt[1]);
+    if (rl > 1e-4f)
+        rt[0] /= rl, rt[1] /= rl;
+    else
+        rt[0] = frame[0], rt[1] = frame[1], rt[2] = frame[2];
+    const float up[3] = {rt[1] * fw[2] - rt[2] * fw[1], rt[2] * fw[0] - rt[0] * fw[2], rt[0] * fw[1] - rt[1] * fw[0]};
+    const float hand_rows[12] = {rt[0], rt[1], rt[2], 0.0f, fw[0], fw[1], fw[2], 0.0f, up[0], up[1], up[2], 0.0f};
+    for (vr_aim_target &t : g_vr_aim_tg)
+        if (t.mode <= 2)
+            vr_aim_turn_copy(t, old_rows, hand_rows);
+}
 static void vr_6dof_publish(float *frame, vr_pose head); /* below, with VR_6DOF_FLAG */
 static void vr_6dof_publish_rows(float *frame, const float *rows, vr_pose head);
 extern "C" __attribute__((used)) void vr_aim_hook(void)
 {
     if (!g_vr_head_on || !g_vr_aim_on || !vr_active())
         return;
-    if (g_vr_aim_mode == VR_AIM_LATE)
+    if (g_vr_aim_mode == VR_AIM_LATE || g_vr_aim_mode == VR_AIM_SENSE)
     { /* SMOOTH: nothing turned here; the position moves in the head's axes - the frame's rows turned by the last late
        * turn (vr_late_turn), a game frame old */
         vr_pose h;
@@ -1848,7 +1932,7 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
         s_seeded = false;
         g_vr_look_yaw = 0.0f;
         helper[0] += vr_fly_turn_step(now) + vr_snap_step(now);
-        if ((g_vr_aim_on && g_vr_aim_mode != VR_AIM_LATE) || now == s_ptime)
+        if ((g_vr_aim_on && g_vr_aim_mode != VR_AIM_LATE && g_vr_aim_mode != VR_AIM_SENSE) || now == s_ptime)
             return;
         s_ptime = now;
         if (g_vr_pitch_hold > 0.0f)
@@ -2783,7 +2867,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     vr_pose head;
     float pitch;
     const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
-    const bool late = g_vr_aim_on && g_vr_aim_mode == VR_AIM_LATE;
+    const bool late = g_vr_aim_on && (g_vr_aim_mode == VR_AIM_LATE || g_vr_aim_mode == VR_AIM_SENSE);
     if (g_vr_aim_on && an && !late)
     {
         const vr_aim_rec a = g_vr_aim_ring[an & 1u];
@@ -2803,7 +2887,9 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         memcpy(old_rows, frame, sizeof(old_rows));
         vr_ph_measure(((const float *)frame)[6]);
         pitch = vr_cam_turn((float *)frame, &head);
-        if (late)
+        if (g_vr_aim_on && g_vr_aim_mode == VR_AIM_SENSE)
+            vr_late_turn_sense(old_rows, (const float *)frame);
+        else if (late)
             vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
@@ -5894,10 +5980,10 @@ static bool vr_poll_flag(void)
             mode = want ? m : 2;
         }
         else
-        { /* absent: GUN (mode 6: head turns camera, weapon, and walking direction on foot; auto-drops to AIM in vehicles);
-           * "0" = OFF; empty = AIM (2); "7" = SMOOTH */
+        { /* absent: SENSE (mode 8: decoupled 6DoF Sense aiming + laser; auto-drops to GUN when Sense untracked);
+           * "0" = OFF; empty = AIM (2); "6" = GUN; "7" = SMOOTH */
             const int na = sw_text(VR_HEAD_AIM_FLAG, t3, sizeof(t3));
-            const int m = na < 0 ? VR_AIM_LOOK : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
+            const int m = na < 0 ? VR_AIM_SENSE : na == 0 ? 2 : (int)(strtof(t3, nullptr) + 0.5f);
             want = m >= 1 && m <= VR_AIM_MODE_MAX;
             mode = want ? m : 2;
         }
@@ -5908,16 +5994,20 @@ static bool vr_poll_flag(void)
             flog(VR_LOG, "head tracking: %s view - aim mode %d%s\n", third ? "third-person" : "first-person", s_said,
                  own ? " (its own, VR_HEAD_AIM_3P_FLAG)" : "");
         }
-        /* GUN (mode 6: the head drives the game's own look input) not in a vehicle: slow there (owner 2026-12-10 "bad
-         * performance especially when I get in a vehicle"). AIM instead while seated, GUN again on foot */
-        const bool seat_drop = want && mode == VR_AIM_LOOK && vr_seated();
+        /* GUN / SENSE not in a vehicle: slow / hands on wheel there -> AIM while seated, restored on foot.
+         * SENSE without a tracked right Sense controller seamlessly falls back to GUN (mode 6). */
+        const bool seated_now = vr_seated();
+        const bool sense_drop = want && mode == VR_AIM_SENSE && !seated_now && !sense_right_aim_ok();
+        if (sense_drop)
+            mode = VR_AIM_LOOK;
+        const bool seat_drop = want && (mode == VR_AIM_LOOK || mode == VR_AIM_SENSE) && seated_now;
         if (seat_drop)
             mode = 2;
         static bool s_seat_drop = false;
         if (seat_drop != s_seat_drop)
         {
             s_seat_drop = seat_drop;
-            flog(VR_LOG, "head tracking: %s\n", seat_drop ? "in a vehicle - GUN aim off, AIM until on foot" : "GUN aim again");
+            flog(VR_LOG, "head tracking: %s\n", seat_drop ? "in a vehicle - GUN/SENSE aim off, AIM until on foot" : "GUN/SENSE aim again");
         }
         g_vr_aim_mode = mode;
         g_vr_aim_want = want;

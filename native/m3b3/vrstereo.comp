@@ -216,7 +216,7 @@ float capsule_hit(vec3 o, vec3 d, vec3 a, vec3 b, float r)
     }
     return best;
 }
-vec4 hands_at(vec3 ray, int e)
+vec4 hands_at(vec3 ray, int e, float world_dist)
 {
     const uint s = pc.slot * 32u;
     const uint on = hands.w[s];
@@ -225,7 +225,7 @@ vec4 hands_at(vec3 ray, int e)
     const vec3 o = vec3((e == 0 ? -0.5 : 0.5) * uintBitsToFloat(hands.w[s + 1u]), 0.0, 0.0);
     const vec3 d = normalize(ray);
     float best = 1e9;
-    vec3 col = vec3(0.0);
+    vec4 res = vec4(0.0);
     for (uint h = 0u; h < 2u; h++)
     {
         if ((on & (1u << h)) == 0u)
@@ -236,7 +236,7 @@ vec4 hands_at(vec3 ray, int e)
         const vec3 base = unpackUnorm4x8(hands.w[q + 8u]).rgb;
         // the sphere: a capsule of no length
         float t = capsule_hit(o, d, c, c, rs);
-        vec3 n = vec3(0.0);
+        vec3 n = vec3(0.0), col = vec3(0.0);
         if (t > 0.0 && t < best)
             n = normalize(o + t * d - c), best = t, col = base;
         t = capsule_hit(o, d, c, tip, rc);
@@ -247,9 +247,37 @@ vec4 hands_at(vec3 ray, int e)
             best = t, col = base * 0.6 + 0.4;
         }
         if (n != vec3(0.0))
+        {
             col *= 0.35 + 0.65 * max(dot(n, normalize(vec3(0.3, 0.8, 0.5))), 0.0);
+            res = vec4(col, 1.0);
+        }
     }
-    return best < 1e9 ? vec4(col, 1.0) : vec4(0.0);
+    // Depth-tested 3D stereo laser sight from right Sense controller (header bit 2: on, bit 3: ignore world depth).
+    if ((on & 6u) == 6u)
+    {
+        const uint rq = s + 16u;
+        const vec3 c_r = hands_vec(rq), tip_r = hands_vec(rq + 4u);
+        const float llen = uintBitsToFloat(hands.w[s + 2u]);
+        const vec4 lrgba = unpackUnorm4x8(hands.w[s + 3u]);
+        const bool ignore_depth = (on & 8u) != 0u;
+        const vec3 ldir = normalize(tip_r - c_r);
+        const vec3 lend = tip_r + ldir * max(llen, 0.05);
+        const float lt = capsule_hit(o, d, tip_r, lend, 0.0024);
+        if (lt > 0.0 && lt < best && (ignore_depth || lt < world_dist + 0.05))
+        {
+            const bool hit_dot = (!ignore_depth && world_dist < 1e5 && abs(lt - world_dist) < 0.08) ||
+                                 (ignore_depth && abs(lt - llen) < 0.04);
+            if (hit_dot)
+                res = vec4(mix(lrgba.rgb, vec3(1.0), 0.65), 1.0);
+            else
+            {
+                const float fade = clamp(1.0 - lt / 28.0, 0.30, 1.0);
+                const float a = lrgba.a * fade * 0.85;
+                res = vec4(lrgba.rgb * a, a);
+            }
+        }
+    }
+    return res;
 }
 
 const uint HUD_MAP = 1u, HUD_COMPASS = 2u;
@@ -676,10 +704,6 @@ void main()
     const vec3 wr = vec3(dot(vec3(pc.rot[0], pc.rot[1], pc.rot[2]), ray), dot(vec3(pc.rot[3], pc.rot[4], pc.rot[5]), ray),
                          dot(vec3(pc.rot[6], pc.rot[7], pc.rot[8]), ray));
     vec4 ov = (pc.flags & 64u) != 0u ? overlay_at(ray, e) : vec4(0.0); // 64: the banner or the menu panel shows
-    { // the controllers under it (hands_at: nothing read past one word while none is drawn)
-        const vec4 hv = hands_at(ray, e);
-        ov = ov + hv * (1.0 - ov.a);
-    }
     const float th = pc.tw * 0.5625;
     vec2 t = vec2(wr.x, -wr.y) / max(-wr.z, 1e-6); // the window's tangents, y down
     // a generated frame turned back by the camera's turn (pc.phase bit 4, vr.inc vr_record_pair: the stick's turn taken
@@ -690,103 +714,106 @@ void main()
     const vec2 t0 = turned ? vec2(ray.x, -ray.y) / max(-ray.z, 1e-6) : t;
     if (turned && wr.z <= -1e-4 && abs(t0.x) < pc.tw && abs(t0.y) < th)
         t = clamp(t, -0.999 * vec2(pc.tw, th), 0.999 * vec2(pc.tw, th));
-    if (wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th)
+    bool in_win = !(wr.z > -1e-4 || abs(t.x) >= pc.tw || abs(t.y) >= th);
+    vec2 q = vec2(0.0);
+    vec2 q0 = vec2(0.0);
+    vec2 dv = vec2(0.0);
+    float mm = 0.0, ex = 0.0, hole = 0.0, hole_cut = 0.0;
+    float world_dist = 1e6;
+    if (in_win)
     {
-        put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // beside, behind
+        // where this eye pixel looks into the window with no disparity: eye px (half 4K px) and 4K rows
+        const vec2 f = (t / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
+        ex = f.x * s2e;
+        const float y = f.y;
+        // the mark phase 0 left in this window cell for this pair (none = 0)
+        const uint mark = land.v[land_index(e, min(int(ex), int(ew()) - 1), min(int(y * sy2e), int(eh()) - 1))];
+        const float landed = (mark & 0xffff0000u) == (pc.phase & 0xffff0000u) ? float(mark & 0xffffu) * (1.0 / 128.0) : 0.0;
+        const uint hud = tags.tag[3];
+        // the generator's HUD answer: seq << 2 from the VR generator (mvfg_classic.comp), seq << 5 from upstream's (bit 5)
+        const uint hud_shift = (pc.flags & 32u) != 0u ? 5u : 2u;
+        const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
+        q0 = vec2(ex * e2s, y);
+        const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
+        // the steps below move along the baseline: a position m (eye px, ex = none) is the frame point q0 + (m - ex) dv
+        dv = baseline() * e2s;
+        mm = ex;           // where the eye pixel looks into the frame (eye px along the baseline)
+        float shown = 0.0; // the disparity of the surface shown there
+        float hole_d = 0.0;
+        if (!hud_box)
+        {
+            const float pd = disparity(q0);
+            if (pd > 0.0)
+            {
+                float pm = ex, pdm = pd, dm = pd;
+                for (int i = 0; i < 2 || (i < 4 && abs(dm - pdm) > 0.5); ++i)
+                {
+                    pm = mm;
+                    pdm = dm;
+                    mm = ex + fe * dm;
+                    dm = disparity(q0 + (mm - ex) * dv);
+                }
+                if (abs(dm - pdm) <= 0.5)
+                    shown = dm;
+                else
+                {
+                    const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
+                    const float pf = ex + fe * far_d;
+                    shown = far_d;
+                    if (abs(disparity(q0 + (pf - ex) * dv) - far_d) <= 0.5)
+                        mm = pf;
+                    else
+                    {
+                        float a = dm < pdm ? mm : pm, b = dm < pdm ? pm : mm;
+                        for (int i = 0; i < 6; ++i)
+                        {
+                            const float c = 0.5 * (a + b);
+                            if (disparity(q0 + (c - ex) * dv) > cut)
+                                b = c;
+                            else
+                                a = c;
+                        }
+                        mm = a;
+                        hole = a > b ? 1.0 : -1.0;
+                        hole_cut = cut;
+                        hole_d = abs(pf - a);
+                    }
+                }
+            }
+            if (landed > shown)
+            {
+                const float pl = ex + fe * landed;
+                const float tol = (pc.phase & 32u) != 0u ? 1.0 : 2.0;
+                if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= tol)
+                {
+                    mm = pl;
+                    hole = 0.0;
+                }
+            }
+        }
+        q = q0 + (mm - ex) * dv;
+        if (q.x < 0.0 || q.x >= float(SRC_W) || q.y < 0.0 || q.y >= float(SRC_H))
+            in_win = false;
+        else
+        {
+            const float wz = depth_at(texel_at(q));
+            world_dist = wz > 1e-6 ? pc.near_z / wz : 1e6;
+        }
+    }
+    { // SINGLE call site for depth-tested Sense controllers & 3D stereo laser sight (RADV heap safe).
+        const vec4 hv = hands_at(ray, e, world_dist);
+        ov = ov + hv * (1.0 - ov.a);
+    }
+    if (!in_win)
+    {
+        put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // beside, behind, or frame edge
         return;
     }
-    // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree: an edge is where GTA's
-    // camera looked some frames ago, and a hard one swimming against the head's motion catches the eye
+    // the window's edges fade to black over the last (flags bits 24-31) tenths of a degree
     const float fade = radians(float(pc.flags >> 24u) * 0.1);
     const float edge = fade > 0.0 ? smoothstep(0.0, fade, atan(pc.tw) - atan(abs(t0.x))) *
                                         smoothstep(0.0, fade, atan(th) - atan(abs(t0.y)))
                                   : 1.0;
-    // where this eye pixel looks into the window with no disparity: eye px (half 4K px) and 4K rows
-    const vec2 f = (t / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
-    const float ex = f.x * s2e;
-    const float y = f.y;
-    // the mark phase 0 left in this window cell for this pair (none = 0)
-    const uint mark = land.v[land_index(e, min(int(ex), int(ew()) - 1), min(int(y * sy2e), int(eh()) - 1))];
-    const float landed = (mark & 0xffff0000u) == (pc.phase & 0xffff0000u) ? float(mark & 0xffffu) * (1.0 / 128.0) : 0.0;
-    const uint hud = tags.tag[3];
-    // the generator's HUD answer: seq << 2 from the VR generator (mvfg_classic.comp), seq << 5 from upstream's (bit 5)
-    const uint hud_shift = (pc.flags & 32u) != 0u ? 5u : 2u;
-    const bool fresh = (pc.flags & 2u) != 0u && (hud >> hud_shift) == (pc.seq & (0xffffffffu >> hud_shift));
-    const vec2 q0 = vec2(ex * e2s, y);
-    const bool hud_box = fresh && (((hud & HUD_MAP) != 0u && on_minimap(q0)) || ((hud & HUD_COMPASS) != 0u && on_compass(q0)));
-    // the steps below move along the baseline: a position m (eye px, ex = none) is the frame point q0 + (m - ex) dv
-    const vec2 dv = baseline() * e2s;
-    float mm = ex;     // where the eye pixel looks into the frame (eye px along the baseline)
-    float shown = 0.0; // the disparity of the surface shown there
-    float hole = 0.0, hole_cut = 0.0; // a hole: the direction into the farther surface (eye px), the edge's disparity
-    float hole_d = 0.0;               // how far behind the edge the farther surface's own (hidden) pixel is, eye px
-    if (!hud_box)
-    {
-        // 1. fixed-point steps: m = e + fe * d(m) until two steps in a row agree (none where there is no depth:
-        //    the sky stays put)
-        const float pd = disparity(q0);
-        if (pd > 0.0)
-        {
-            // two fixed-point steps settle within a surface; two more only where they did not (an edge)
-            float pm = ex, pdm = pd, dm = pd;
-            for (int i = 0; i < 2 || (i < 4 && abs(dm - pdm) > 0.5); ++i)
-            {
-                pm = mm;
-                pdm = dm;
-                mm = ex + fe * dm;
-                dm = disparity(q0 + (mm - ex) * dv);
-            }
-            if (abs(dm - pdm) <= 0.5)
-                shown = dm;
-            else
-            {
-                // 2. an edge between two surfaces: the farther one's own pixel if it lands here; else a hole the nearer
-                //    surface uncovered (no pixel of the frame belongs here), and the farther surface's pixel nearest
-                //    the edge stretches over it - found by halving the span between the two last steps, which sit
-                //    either side of the edge. The farther step itself (console 2026-12-02 capture: a strip of background
-                //    copied from the nearer surface's disparity away) showed as a "transparent clone" beside every
-                //    near object, left of it in the left eye and right of it in the right.
-                const float far_d = min(dm, pdm), cut = 0.5 * (far_d + max(dm, pdm));
-                const float pf = ex + fe * far_d;
-                shown = far_d;
-                if (abs(disparity(q0 + (pf - ex) * dv) - far_d) <= 0.5)
-                    mm = pf;
-                else
-                {
-                    float a = dm < pdm ? mm : pm, b = dm < pdm ? pm : mm; // the farther surface's side, the nearer's
-                    for (int i = 0; i < 6; ++i)
-                    {
-                        const float c = 0.5 * (a + b);
-                        if (disparity(q0 + (c - ex) * dv) > cut)
-                            b = c;
-                        else
-                            a = c;
-                    }
-                    mm = a;
-                    hole = a > b ? 1.0 : -1.0;
-                    hole_cut = cut;
-                    hole_d = abs(pf - a);
-                }
-            }
-        }
-        // 3. a nearer surface landing here from the side the picture moves away from: phase 0 marked it
-        if (landed > shown)
-        {
-            const float pl = ex + fe * landed; // where its pixel is, within the pixel it marked
-            const float tol = (pc.phase & 32u) != 0u ? 1.0 : 2.0;
-            if (abs(disparity(q0 + (pl - ex) * dv) - landed) <= tol)
-            {
-                mm = pl;
-                hole = 0.0;
-            }
-        }
-    }
-    const vec2 q = q0 + (mm - ex) * dv;
-    if (q.x < 0.0 || q.x >= float(SRC_W) || q.y < 0.0 || q.y >= float(SRC_H))
-    {
-        put(o, blk, ov.a > 0.0 ? eye_px(vec4(ov.rgb, 1.0)) : black_px()); // the frame's edge
-        return;
-    }
     // the frame px one stored eye pixel spans here: the window's middle's, times the lens matching's stretch
     const vec2 spp = wfp * vec2(float(SRC_W) / (2.0 * pc.tw) / (float(ew()) / (left_t + right_t)),
                                 float(SRC_H) / (2.0 * th) / (float(eh()) / (pc.top + pc.bottom)));

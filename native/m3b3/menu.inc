@@ -859,9 +859,9 @@ static const struct
               {IT_WHWIN, WHEEL_WINDOWS_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
-/* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, absent (or "6") = GUN (vr.inc vr_look_hook,
- * the default), "7" = SMOOTH (vr.inc VR_AIM_LATE) */
-static const char *const MVR_AIM[4] = {"0", "2", nullptr, "7"};
+/* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook),
+ * "7" = SMOOTH (vr.inc VR_AIM_LATE), absent (or "8") = SENSE (vr.inc VR_AIM_SENSE, auto-fallback GUN) */
+static const char *const MVR_AIM[5] = {"0", "2", "6", "7", nullptr};
 /* Aim in 3rd person: VR_HEAD_AIM_3P_FLAG "same" = SAME (as Aim follows head), absent (or "0") = OFF (the default),
  * "2" = AIM, "6" = GUN, "7" = SMOOTH */
 static const char *const MVR_AIM3[5] = {"same", nullptr, "2", "6", "7"};
@@ -1004,11 +1004,12 @@ static void mvr_read(void)
     char h[SW_TEXT_MAX];
     g_ival[IT_VRHZ] = sw_text(VR_HZ_FLAG, h, sizeof(h)) > 0 && strtof(h, nullptr) >= 119.0f ? 1 : 0;
     const int an = sw_text(VR_HEAD_AIM_FLAG, h, sizeof(h));
-    g_ival[IT_VRAIM] = an < 0 || !strcmp(h, "6")    ? 2
+    g_ival[IT_VRAIM] = an < 0 || !strcmp(h, "8")    ? 4
+                       : !strcmp(h, "6")            ? 2
                        : !strcmp(h, "0")            ? 0
                        : an == 0 || !strcmp(h, "2") ? 1
                        : !strcmp(h, "7")            ? 3
-                                                    : 4;
+                                                    : 5;
     const int a3 = sw_text(VR_HEAD_AIM_3P_FLAG, h, sizeof(h));
     g_ival[IT_VRAIM3] = a3 > 0 && !strncmp(h, "same", 4) ? 0
                         : a3 <= 0 || !strcmp(h, "0")    ? 1
@@ -1057,7 +1058,7 @@ static void mvr_write(void)
         g_mvr_last[IT_VRHZ] = g_ival[IT_VRHZ];
         mvr_put(VR_HZ_FLAG, g_ival[IT_VRHZ] == 1 ? "120" : nullptr); /* read when the output starts (default 90 Hz 45->90) */
     }
-    if (g_ival[IT_VRAIM] != g_mvr_last[IT_VRAIM] && g_ival[IT_VRAIM] >= 0 && g_ival[IT_VRAIM] < 4)
+    if (g_ival[IT_VRAIM] != g_mvr_last[IT_VRAIM] && g_ival[IT_VRAIM] >= 0 && g_ival[IT_VRAIM] < 5)
     {
         g_mvr_last[IT_VRAIM] = g_ival[IT_VRAIM];
         mvr_put(VR_HEAD_AIM_FLAG, MVR_AIM[g_ival[IT_VRAIM]]);
@@ -2228,6 +2229,30 @@ static void menu_input(uint32_t b, uint64_t now)
         return;
     if (g_menu_sel >= count) /* the rows of a page can change (the generator, HDR, page 3's list) */
         g_menu_sel = count - 1;
+#if G6_VR
+    { /* Sense laser pointer hover selection on the floating VR menu */
+        static int s_last_laser_row = -1;
+        float hv = -1.0f;
+        if (sense_menu_hover(&hv))
+        {
+            const float py = hv * (float)MD_H;
+            const float row_h = count > 7 ? 80.f : count > 6 ? 90.f : (float)MD_ROW_H;
+            const int row = (int)((py - (float)MD_Y0) / row_h);
+            if (row >= 0 && row < count && row != s_last_laser_row)
+            {
+                s_last_laser_row = row;
+                if (g_menu_sel != row)
+                {
+                    g_menu_sel = row;
+                    g_menu_change++;
+                    sense_haptic_pulse(1, 0, 70, 20);
+                }
+            }
+        }
+        else
+            s_last_laser_row = -1;
+    }
+#endif
     if (nav & MB_UP)
         g_menu_sel = (g_menu_sel + count - 1) % count, g_menu_change++;
     if (nav & MB_DOWN)
@@ -2396,6 +2421,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
     const int32_t rc = ((pad_read_fn)(uintptr_t)g_menu_orig_pad)(handle, data);
     g_menu_pad_calls++;
 #if G6_VR
+    g_sense_menu_open = g_menu_open;
     sense_apply(rc, (uint8_t *)data, g_menu_open); /* sense.inc: the Sense controllers added to the DualSense's data */
 #endif
     if (rc != 0 || !data)

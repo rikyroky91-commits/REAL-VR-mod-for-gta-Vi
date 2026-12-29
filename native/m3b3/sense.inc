@@ -24,10 +24,18 @@
  * (no unregister bound yet). */
 #define SENSE_OFF_FLAG VIVR_DIR "ps5-fg-sense-off"
 #define SENSE_LOG_FLAG VIVR_DIR "ps5-fg-sense-log"
+#define SENSE_LASER_OFF_FLAG VIVR_DIR "ps5-fg-sense-laser-off"
+#define SENSE_WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-sense-wheel-off"
+#define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
+#define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
 #define SB_L2 0x100u
 #define SB_R2 0x200u
+#define SB_L1 0x400u
+#define SB_R1 0x800u
+#define SB_CIRCLE 0x2000u
+#define SB_CROSS 0x4000u
 #define SB_L3 0x2u
 #define SB_R3 0x4u
 #define SB_UP 0x10u
@@ -40,6 +48,60 @@
 #define SENSE_DPAD_TILT 64  /* of 128: a stick past this is a D-pad press */
 
 extern "C" int32_t scePadVrControllerReadState(int32_t handle, void *data);
+extern "C" int32_t scePadSetVibration(int32_t handle, const void *param);
+
+struct sense_vib_param
+{
+    uint8_t large;
+    uint8_t small;
+};
+
+/* Updated by menu.inc so sense_hands_fill and sense_tick know if the floating VR menu is open. */
+static volatile bool g_sense_menu_open = false;
+
+/* Lock-free one-shot haptic pulse queue per hand (drained on VR thread in sense_tick). */
+static volatile uint32_t g_sense_hap_val[2] = {0u, 0u};
+static volatile uint32_t g_sense_hap_seq[2] = {0u, 0u};
+static void sense_haptic_pulse(int hand, uint8_t large, uint8_t small, uint32_t ms)
+{
+    if (hand < 0 || hand > 1)
+        return;
+    if (ms > 1000u)
+        ms = 1000u;
+    const uint32_t packed = (uint32_t)large | ((uint32_t)small << 8) | (ms << 16);
+    __atomic_store_n(&g_sense_hap_val[hand], packed, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_sense_hap_seq[hand], 1u, __ATOMIC_RELEASE);
+}
+
+static sense_aim_snap g_sense_aim[2];
+static uint32_t g_sense_aim_seq = 0;
+static bool sense_aim_get(sense_aim_snap *out)
+{
+    if (!g_sense_on || !out)
+        return false;
+    const uint32_t n = __atomic_load_n(&g_sense_aim_seq, __ATOMIC_ACQUIRE);
+    if (!n)
+        return false;
+    const sense_aim_snap a = g_sense_aim[n & 1u];
+    if (!a.t || TSC_NS(a.t, tsc()) > 200000000ull || !a.ok[1])
+        return false;
+    *out = a;
+    return true;
+}
+static bool sense_right_aim_ok(void)
+{
+    sense_aim_snap a;
+    return sense_aim_get(&a);
+}
+static bool sense_menu_hover(float *v_out)
+{
+    sense_aim_snap a;
+    if (!sense_aim_get(&a) || !a.menu_hit)
+        return false;
+    if (v_out)
+        *v_out = a.menu_v;
+    return true;
+}
 
 struct sense_snap
 {
@@ -200,6 +262,49 @@ static void sense_tick(void)
     const uint32_t q = __atomic_load_n(&g_sense_seq, __ATOMIC_RELAXED) + 1u;
     g_sense_s[q & 1u] = sn;
     __atomic_store_n(&g_sense_seq, q, __ATOMIC_RELEASE);
+
+    /* Sense controller haptics (VR thread only): recoil feedback + queued pulses. */
+    {
+        static uint32_t s_hap_seen[2] = {0u, 0u};
+        static uint64_t s_hap_until[2] = {0u, 0u};
+        static uint8_t s_hap_l[2] = {0u, 0u}, s_hap_s[2] = {0u, 0u};
+        static uint8_t s_vib_last_l[2] = {0u, 0u}, s_vib_last_s[2] = {0u, 0u};
+        const bool hap_on = !sw_on(SENSE_HAPTICS_OFF_FLAG);
+        const bool firing_foot = !g_sense_menu_open && !vr_seated() && sn.ok[1] && sn.trig[1] > SENSE_TRIG_ON;
+        for (int k = 0; k < 2; k++)
+        {
+            const uint32_t seq = __atomic_load_n(&g_sense_hap_seq[k], __ATOMIC_ACQUIRE);
+            if (seq != s_hap_seen[k])
+            {
+                s_hap_seen[k] = seq;
+                const uint32_t packed = __atomic_load_n(&g_sense_hap_val[k], __ATOMIC_RELAXED);
+                s_hap_l[k] = (uint8_t)(packed & 0xffu);
+                s_hap_s[k] = (uint8_t)((packed >> 8) & 0xffu);
+                const uint32_t ms = (packed >> 16) & 0xffffu;
+                s_hap_until[k] = now + NS_TO_TSC((uint64_t)ms * 1000000ull);
+            }
+            uint8_t wl = 0, ws = 0;
+            if (hap_on && s_h[k] >= 0 && sn.ok[k])
+            {
+                if (now < s_hap_until[k])
+                    wl = s_hap_l[k], ws = s_hap_s[k];
+                if (k == 1 && firing_foot)
+                {
+                    if (180u > wl)
+                        wl = 180u;
+                    if (220u > ws)
+                        ws = 220u;
+                }
+            }
+            if (s_h[k] >= 0 && (wl != s_vib_last_l[k] || ws != s_vib_last_s[k]))
+            {
+                sense_vib_param vp = {wl, ws};
+                scePadSetVibration(s_h[k], &vp);
+                s_vib_last_l[k] = wl;
+                s_vib_last_s[k] = ws;
+            }
+        }
+    }
     g_sense_hands = !sw_on(SENSE_HANDS_OFF_FLAG);
     if (g_sense_hands && !g_vr_head_direct)
     { /* the poses, for the render pose's time */
@@ -323,6 +428,122 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             if (s.ok[k])
                 sb |= sense_dpad(s.stick[k][0], s.stick[k][1]);
     }
+    /* Phase 1 6DoF Sense interactions (memory only — no syscalls on GTA's thread) */
+    const uint64_t now_tsc = tsc();
+    sense_aim_snap aim = {};
+    const uint32_t an = __atomic_load_n(&g_sense_aim_seq, __ATOMIC_ACQUIRE);
+    const bool have_aim = an && ((aim = g_sense_aim[an & 1u]).t != 0) && TSC_NS(aim.t, now_tsc) <= 200000000ull;
+    static bool s_prev_trig1 = false, s_prev_l1 = false, s_prev_r1 = false;
+    static bool s_wheel_grab = false;
+    static float s_wheel_ref = 0.0f;
+    static uint64_t s_pulse_up = 0, s_pulse_circle = 0;
+    static uint64_t s_cd_phone = 0, s_cd_reload = 0, s_cd_melee = 0;
+    const bool l1_held = s.ok[0] && (s.buttons[0] & SB_L1);
+    const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
+    const bool l1_edge = l1_held && !s_prev_l1;
+    const bool r1_edge = r1_held && !s_prev_r1;
+    const bool trig1_edge = s_trig[1] && !s_prev_trig1;
+    s_prev_l1 = l1_held;
+    s_prev_r1 = r1_held;
+    s_prev_trig1 = s_trig[1];
+    /* Menu laser trigger click */
+    if (menu_open && have_aim && aim.ok[1] && aim.menu_hit)
+    {
+        if (s_trig[1])
+        {
+            sb |= SB_CROSS;
+            sb &= ~SB_R2;
+        }
+        if (trig1_edge)
+            sense_haptic_pulse(1, 40, 140, 45);
+    }
+    /* Two-handed stabilization grip suppresses L1 weapon wheel while aiming */
+    if (!menu_open && !vr_seated() && have_aim && aim.two_handed && s_trig[0])
+        sb &= ~SB_L1;
+    /* Virtual VR steering wheel (seated, non-aircraft, both hands forward + both grips held) */
+    bool wheel_steer = false;
+    uint8_t wheel_x = 128;
+    const bool wheel_on = !menu_open && vr_seated() && hotas_kind(vr_vehicle()) == 0 && !sw_on(SENSE_WHEEL_OFF_FLAG);
+    if (wheel_on && have_aim && aim.ok[0] && aim.ok[1] && l1_held && r1_held &&
+        aim.c[0][2] < -0.10f && aim.c[1][2] < -0.10f)
+    {
+        const float theta = atan2f(aim.c[0][1] - aim.c[1][1], aim.c[1][0] - aim.c[0][0]);
+        if (!s_wheel_grab)
+        {
+            s_wheel_grab = true;
+            s_wheel_ref = theta;
+            sense_haptic_pulse(0, 35, 110, 40);
+            sense_haptic_pulse(1, 35, 110, 40);
+        }
+        float delta = theta - s_wheel_ref;
+        if (delta > 3.14159265f)
+            delta -= 6.2831853f;
+        else if (delta < -3.14159265f)
+            delta += 6.2831853f;
+        const float dz = 0.07f; /* ~4 deg deadzone */
+        if (fabsf(delta) < dz)
+            delta = 0.0f;
+        else
+            delta = delta > 0.0f ? delta - dz : delta + dz;
+        const float norm = fmaxf(-1.0f, fminf(1.0f, delta / 1.08f));
+        wheel_x = (uint8_t)(128 + (int)lroundf(norm * 127.0f));
+        wheel_steer = true;
+        sb &= ~(SB_L1 | SB_R1);
+    }
+    else
+        s_wheel_grab = false;
+    /* Natural VR gestures on foot */
+    if (!menu_open && !vr_seated() && have_aim && !sw_on(SENSE_GESTURES_OFF_FLAG))
+    {
+        /* Raise phone: left hand near face + L1 tap */
+        if (l1_edge && aim.ok[0] && aim.c[0][1] > -0.12f && aim.c[0][2] > -0.34f && fabsf(aim.c[0][0]) < 0.25f &&
+            now_tsc >= s_cd_phone)
+        {
+            s_pulse_up = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_phone = now_tsc + NS_TO_TSC(1000000000ull);
+            sb &= ~SB_L1;
+            sense_haptic_pulse(0, 50, 150, 60);
+        }
+        /* Tactical reload: left hand brought within 14 cm of right hand + L1 tap (not aiming) */
+        if (l1_edge && !s_trig[0] && aim.ok[0] && aim.ok[1] && now_tsc >= s_cd_reload)
+        {
+            const float dx = aim.c[0][0] - aim.c[1][0], dy = aim.c[0][1] - aim.c[1][1], dz = aim.c[0][2] - aim.c[1][2];
+            if (dx * dx + dy * dy + dz * dz < 0.14f * 0.14f)
+            {
+                s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
+                s_cd_reload = now_tsc + NS_TO_TSC(1200000000ull);
+                sb &= ~SB_L1;
+                sense_haptic_pulse(0, 70, 160, 70);
+                sense_haptic_pulse(1, 90, 180, 70);
+            }
+        }
+        /* Hip holster / Weapon Wheel: right hand at right hip + R1 hold */
+        if (r1_held && aim.ok[1] && aim.c[1][1] < -0.40f && aim.c[1][0] > 0.14f)
+        {
+            sb |= SB_L1;
+            sb &= ~SB_R1;
+            if (r1_edge)
+                sense_haptic_pulse(1, 45, 130, 50);
+        }
+        /* Melee punch: fast forward thrust with either hand while not aiming/firing */
+        if (!s_trig[0] && !s_trig[1] && now_tsc >= s_cd_melee)
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                if (aim.ok[k] && -aim.vel[k][2] > 2.4f)
+                {
+                    s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
+                    s_cd_melee = now_tsc + NS_TO_TSC(550000000ull);
+                    sense_haptic_pulse(k, 210, 230, 110);
+                    break;
+                }
+            }
+        }
+    }
+    if (now_tsc < s_pulse_up)
+        sb |= SB_UP;
+    if (now_tsc < s_pulse_circle)
+        sb |= SB_CIRCLE;
     /* SNAP TURN (vr.inc vr_snap_step): on foot, the menu shut, not flying, the right stick's x past 95 of 128 asks for
      * one step and must come back under 45 before the next (GTAVXR's thresholds); its y still goes to the game. In a
      * vehicle, the menu or the fly it is the game's right stick as before */
@@ -362,6 +583,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         if (sense_off > own_off)
             sd[0] = s.stick[k][0], sd[1] = s.stick[k][1];
     }
+    if (wheel_steer && off(d[4]) <= 40)
+        d[4] = wheel_x;
     for (int k = 0; k < 2; k++)
         if (s.ok[k])
         {
@@ -416,6 +639,9 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     static const uint32_t COLOUR[2] = {0xffff9040u, 0xff3090ffu}; /* RGBA8, red low: left blue, right orange */
     const float dn = SENSE_POINTER_DOWN * 3.14159265f / 180.0f;
     const float FWD[3] = {0.0f, -sinf(dn), -cosf(dn)};
+    sense_aim_snap sa = {};
+    sa.t = tsc();
+    float hc[2][3] = {}, hdir[2][3] = {};
     for (int k = 0; k < 2; k++)
     {
         if (!b.ok[k] && !a.ok[k])
@@ -445,14 +671,124 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         sense_qrot(ci, v, c);
         sense_qrot(q, FWD, fw);
         sense_qrot(ci, fw, hf);
+        sa.ok[k] = true;
+        memcpy(hc[k], c, 12);
+        memcpy(hdir[k], hf, 12);
+        memcpy(sa.c[k], c, 12);
+        memcpy(sa.hf[k], hf, 12);
+    }
+    /* Hand velocity estimate for melee punch gesture (head-local m/s). */
+    static uint64_t s_prev_vel_t = 0;
+    static float s_prev_c[2][3] = {};
+    static bool s_prev_ok[2] = {};
+    if (s_prev_vel_t && sa.t > s_prev_vel_t)
+    {
+        const float dt = (float)TSC_NS(s_prev_vel_t, sa.t) * 1e-9f;
+        if (dt >= 0.004f && dt <= 0.08f)
+            for (int k = 0; k < 2; k++)
+                if (sa.ok[k] && s_prev_ok[k])
+                    for (int i = 0; i < 3; i++)
+                        sa.vel[k][i] = (sa.c[k][i] - s_prev_c[k][i]) / dt;
+    }
+    s_prev_vel_t = sa.t;
+    for (int k = 0; k < 2; k++)
+    {
+        s_prev_ok[k] = sa.ok[k];
+        memcpy(s_prev_c[k], sa.c[k], 12);
+    }
+    /* Latest button/trigger snapshot for two-handed grip & laser color. */
+    const uint32_t sn_seq = __atomic_load_n(&g_sense_seq, __ATOMIC_ACQUIRE);
+    const sense_snap sn = sn_seq ? g_sense_s[sn_seq & 1u] : sense_snap{};
+    const bool l1_down = sn.ok[0] && (sn.buttons[0] & SB_L1);
+    const bool l2_down = sn.ok[0] && sn.trig[0] > SENSE_TRIG_ON;
+    const bool r2_down = sn.ok[1] && sn.trig[1] > SENSE_TRIG_ON;
+    /* Two-handed weapon stabilization when left grip is held with left hand ahead of right hand. */
+    float raw_aim[3] = {hdir[1][0], hdir[1][1], hdir[1][2]};
+    if (sa.ok[0] && sa.ok[1] && l1_down && !g_sense_menu_open && !vr_seated())
+    {
+        const float d[3] = {hc[0][0] - hc[1][0], hc[0][1] - hc[1][1], hc[0][2] - hc[1][2]};
+        const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        const float fwd = d[0] * hdir[1][0] + d[1] * hdir[1][1] + d[2] * hdir[1][2];
+        if (dist >= 0.10f && dist <= 0.65f && fwd > 0.08f)
+        {
+            sa.two_handed = true;
+            raw_aim[0] = d[0] / dist;
+            raw_aim[1] = d[1] / dist;
+            raw_aim[2] = d[2] / dist;
+        }
+    }
+    /* Exponential smoothing on right aim direction (stronger damping when two-handed). */
+    static float s_smooth_dir[3] = {0.0f, 0.0f, -1.0f};
+    static bool s_smooth_init = false;
+    if (sa.ok[1])
+    {
+        const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed ? 0.24f : 0.38f);
+        float sd[3] = {s_smooth_dir[0] + alpha * (raw_aim[0] - s_smooth_dir[0]),
+                       s_smooth_dir[1] + alpha * (raw_aim[1] - s_smooth_dir[1]),
+                       s_smooth_dir[2] + alpha * (raw_aim[2] - s_smooth_dir[2])};
+        const float sl = sqrtf(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]);
+        if (sl > 1e-5f)
+        {
+            for (int i = 0; i < 3; i++)
+                sd[i] /= sl;
+            memcpy(s_smooth_dir, sd, 12);
+            s_smooth_init = true;
+        }
+        memcpy(sa.aim_dir, s_smooth_dir, 12);
+        memcpy(hdir[1], s_smooth_dir, 12);
+    }
+    else
+        s_smooth_init = false;
+    /* Menu panel plane intersection (plane z = -VR_SAY_DIST_M). */
+    const bool menu_open = g_sense_menu_open;
+    if (menu_open && sa.ok[1] && sa.aim_dir[2] < -0.05f)
+    {
+        const float t = (-VR_SAY_DIST_M - sa.c[1][2]) / sa.aim_dir[2];
+        if (t > 0.05f && t < 5.0f)
+        {
+            const float hx = sa.c[1][0] + t * sa.aim_dir[0];
+            const float hy = sa.c[1][1] + t * sa.aim_dir[1];
+            const float half_w = VR_PANEL_HALF_W * VR_SAY_DIST_M;
+            const float half_h = half_w * (float)VR_PANEL_H / (float)VR_PANEL_W;
+            const float u = (hx / (2.0f * half_w)) + 0.5f;
+            const float v = (VR_PANEL_Y * VR_SAY_DIST_M - hy) / (2.0f * half_h) + 0.5f;
+            if (u >= 0.0f && u <= 1.0f && v >= 0.0f && v <= 1.0f)
+            {
+                sa.menu_hit = true;
+                sa.menu_v = v;
+                sa.menu_dist = t;
+            }
+        }
+    }
+    /* Publish latest aim snapshot atomically for vr_late_turn_sense and menu_input. */
+    const uint32_t aq = __atomic_load_n(&g_sense_aim_seq, __ATOMIC_RELAXED) + 1u;
+    g_sense_aim[aq & 1u] = sa;
+    __atomic_store_n(&g_sense_aim_seq, aq, __ATOMIC_RELEASE);
+    /* Write hands & laser GPU buffer slot. */
+    for (int k = 0; k < 2; k++)
+    {
+        if (!sa.ok[k])
+            continue;
         const float r = SENSE_BALL_R, pr = SENSE_POINTER_R;
-        const float tip[3] = {c[0] + SENSE_POINTER_M * hf[0], c[1] + SENSE_POINTER_M * hf[1], c[2] + SENSE_POINTER_M * hf[2]};
+        const float tip[3] = {hc[k][0] + SENSE_POINTER_M * hdir[k][0], hc[k][1] + SENSE_POINTER_M * hdir[k][1],
+                              hc[k][2] + SENSE_POINTER_M * hdir[k][2]};
         uint32_t *const h = w + 4 + 12 * k;
-        memcpy(h, c, 12);
+        memcpy(h, hc[k], 12);
         memcpy(h + 3, &r, 4);
         memcpy(h + 4, tip, 12);
         memcpy(h + 7, &pr, 4);
         h[8] = COLOUR[k];
         w[0] |= 1u << k;
+    }
+    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (!vr_seated() && g_vr_aim_mode == VR_AIM_SENSE)))
+    {
+        const float llen = sa.menu_hit ? sa.menu_dist : (menu_open ? 2.0f : 25.0f);
+        const uint32_t lcol = menu_open     ? 0xffd62fffu /* neon magenta */
+                              : sa.two_handed ? 0xff50ff60u /* emerald green */
+                              : (l2_down || r2_down) ? 0xff3040ffu /* bright tactical red-orange */
+                                                     : 0x88ffe040u; /* subtle cyan */
+        memcpy(&w[2], &llen, 4);
+        w[3] = lcol;
+        w[0] |= 4u | (menu_open ? 8u : 0u);
     }
 }
