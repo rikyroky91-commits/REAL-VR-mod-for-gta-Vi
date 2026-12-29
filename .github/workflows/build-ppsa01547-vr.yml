@@ -3,6 +3,7 @@ name: Build PPSA01547 EU VR payloads (ps5-vi-vr-auto + vr-enable)
 on:
   push:
     branches:
+      - "main"
       - "feature/ppsa01547-vr"
     paths-ignore:
       - "README.md"

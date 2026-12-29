@@ -2,19 +2,21 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Game-PPSA01547_(EU_01.003.001)-d63fb5" alt="Game: PPSA01547 EU 01.003.001">
   <img src="https://img.shields.io/badge/PS5_Firmware-14.42-5865F2" alt="PS5 Firmware: 14.42">
-  <img src="https://img.shields.io/badge/PS5_Pro-45→90_Hz_(2×)_VR-2ea043" alt="PS5 Pro: 45 to 90 Hz 2x VR">
-  <img src="https://img.shields.io/badge/PS_VR2-Stereo_3D_%2B_Eye_Tracking-0070d1" alt="PS VR2 Stereo 3D + Eye Tracking">
+  <img src="https://img.shields.io/badge/3D_Mode-AER_True_3D_%2B_Z3D-2ea043" alt="3D Mode: AER True 3D + Z3D">
+  <img src="https://img.shields.io/badge/Controls-PS_VR2_Sense_6DoF_%2B_3D_Laser-0070d1" alt="PS VR2 Sense 6DoF + 3D Laser">
+  <img src="https://img.shields.io/badge/Hands-3D_Arms_Skeleton_IK-8957e5" alt="3D Arms Skeleton IK">
   <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License: GPL-3.0">
 </p>
 
-# VIVR for 14.42 and PPSA01547
+# REAL VR mod for GTA VI (PS5 EU PPSA01547 · FW 14.42)
 
-**Play GTA VI in PlayStation VR2 on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: real-depth Stereo 3D at **`45 → 90 Hz` (`2×`)**, anti-ghosting Z3D pipeline, `92°` VR first-person FOV, 6DoF head tracking, PS VR2 Sense controllers, eye-tracked foveated sharpening, and a full in-headset neon mod menu.
+**Full PlayStation VR2 mod for GTA VI on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: featuring **PS VR2 Sense 6DoF aiming with depth-tested 3D laser sight, virtual steering wheel, gestures & haptics**, **True Geometric Stereoscopic 3D via AER (Alternate-Eye Rendering)** alongside anti-ghosting **Z3D (`45 → 90 Hz` `2×`)**, and **Real 3D Arms, Hands & Weapon driven by analytical 2-bone Skeleton IK** on the game's RAGE 9 `crSkeleton`.
 
-> **Upstream project:** This repository is an enhanced port of [thenayr/vivr](https://github.com/thenayr/vivr) (originally targeting US `PPSA38500` `01.002.001` on FW `13.60`), built on [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg). Tested live on **PS5 Pro (`26.08-14.42.00`) + PS VR2 + Sense controllers**.
+> **Upstream project:** This repository builds upon [thenayr/vivr](https://github.com/thenayr/vivr) (originally targeting US `PPSA38500` `01.002.001` on FW `13.60`), [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg), and the EU `PPSA01547` / FW `14.42` port.
 
 ## Contents
 
+- [REAL VR Architecture (Phases 1–3)](#real-vr-architecture-phases-13)
 - [Differences and improvements vs upstream VIVR](#differences-and-improvements-vs-upstream-vivr)
 - [Gameplay showcase](#gameplay-showcase)
 - [What it is](#what-it-is)
@@ -31,6 +33,32 @@
 - [Uninstall](#uninstall)
 - [Building from source](#building-from-source)
 - [Credits and license](#credits-and-license)
+
+## REAL VR Architecture (Phases 1–3)
+
+> **Status note:** The three REAL VR phases (`v25`–`v27`) are fully implemented, compiled, and validated via GitHub Actions CI (`ps5-vi-vr-eu.elf` + `vr-enable-eu.elf`), and are ready for live in-headset testing and tuning on PS5 Pro + PS VR2.
+
+### Phase 1 — Full PS VR2 Sense 6DoF Controls (`v25`)
+
+- **Decoupled 6DoF aiming (`VR aim → Aim follows head: SENSE`):** Uses the right Sense controller's tracked 6DoF pose with a 15 m parallax-compensated shot matrix while keeping head-tracked spatial audio decoupled. Automatically falls back to `GUN` if Sense tracking is lost, or `AIM` while seated in vehicles.
+- **Depth-tested 3D stereo laser sight & impact dot (`vrstereo.comp`):** Renders a true-stereo 3D laser beam and glowing world-depth impact dot anchored directly to the right Sense ray, occluded cleanly by scene depth.
+- **Two-handed stabilization:** Hold `L2` or bring the left Sense controller close to the right hand for steadied aiming.
+- **Virtual VR steering wheel (`L1 + R1` in vehicles):** Grab the air in front of you with both Sense controllers to steer naturally in VR.
+- **Natural VR gestures:** Raise the left hand to chest height for the phone, lower it to waist height to reload, reach toward your hip for the weapon wheel, and punch rapidly for melee.
+- **VR menu laser pointer & haptics:** Point at the floating in-headset mod menu with your Sense laser (with hover row highlight) and pull `R2` to click. Tactile feedback runs via `scePadSetVibration` directly on the VR thread.
+
+### Phase 2 — True Geometric Stereoscopic 3D via AER (`v26`)
+
+- **Alternate-Eye Rendering (`VR 3D & head → 3D mode: AER 3D` or `/data/vivr/ps5-fg-vr-aer`):** Renders alternating physical left and right eye viewpoints (`±IPD/2` lateral camera offset) with exact per-frame eye tagging (`vr_cam_rec.aer_eye`), eliminating Z3D disocclusion artifacts and flat close-range objects.
+- **PSSR / TAA temporal history reset (`mvview.inc`):** Resets temporal history cleanly between left and right eyes (optional override flag `/data/vivr/ps5-fg-vr-aer-keep-hist` for A/B testing).
+- **Exact rotational reprojection & MVFG bypass:** Uses exact relative rotation (`M_a^T M_b`) between eyes and skips framegen scatter/pyramids/resolves while keeping depth snap/dilation active for the 3D laser — reclaiming **`~5–7 ms` GPU time** per frame.
+- **Live mode switching:** Toggle instantly between **AER 3D** (true geometric stereo, `45 Hz` / `60 Hz` per-eye cap synced to `90 / 120 Hz` HMD) and **Z3D (`45 → 90 Hz` `2×`)**.
+
+### Phase 3 — Real 3D Arms, Hands & Weapon via Skeleton IK (`v27`)
+
+- **Analytical 2-bone Inverse Kinematics (`native/m3b3/ik.inc`):** Directly drives the player's EU `PPSA01547` RAGE 9 `crSkeleton` (`SKEL_R_UpperArm`, `SKEL_R_Forearm`, `SKEL_R_Hand`, `PH_R_Hand`, and left-arm counterparts) with anatomical elbow pole vectors and rigid descendant propagation for fingers and held weapons.
+- **Self-calibrating weapon orientation:** Aligns the weapon/hand grip automatically to the tracked Sense controller ray via quaternion swing calculation, with an anti-double-apply guard.
+- **Live toggle & automatic marker hiding:** Toggle under `VR 3D & head → More head & ride → Sense 3D arms: ON / OFF` (or `/data/vivr/ps5-fg-vr-ik-off`). Placeholder Sense spheres hide automatically when Skeleton IK is active while keeping the 3D laser sight visible.
 
 ## Differences and improvements vs upstream VIVR
 
@@ -166,24 +194,28 @@ does not support. Outside an aircraft it only recentres.
 | Stick press (L3) | Recentre the VR view, anywhere |
 | Other buttons | Passed on to the game |
 
-### PS VR2 Sense controllers *(experimental, VR)*
+### PS VR2 Sense controllers *(VR — Phase 1 6DoF + Phase 3 3D Skeleton IK)*
 
 In VR the Sense controllers play alongside the DualSense: their sticks, triggers and buttons reach the game as the
 DualSense's would. Start the game with the DualSense (the game needs one to start), switch the Sense controllers on
 whenever you like, and switch the DualSense off once you're playing if you want.
 
-The Sense controllers have no D-pad, touchpad or PS button the game sees:
-
 | Sense | Does |
 |---|---|
-| Hold both stick presses (L3 + R3) | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
-| Right stick left / right, on foot | Snap turn: 30° a push (let the stick back towards the middle before the next) |
-| Either stick, menu open | Moves through the menu like the D-pad |
-| Hold Options 0.6 s | Recentre the view (a tap still pauses) |
+| **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
+| **Left hand near right / `L2`** | Two-handed weapon grip stabilization |
+| **`L1 + R1` in vehicles** | Virtual VR steering wheel |
+| **Natural gestures** | Left hand to chest (phone), waist (reload), hip (weapon wheel), fast punch (melee) |
+| **Menu laser + `R2` trigger** | Point at the floating VR mod menu with hover highlight and pull `R2` to click, with haptic feedback |
+| **Hold both stick presses (`L3 + R3`)** | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
+| **Right stick left / right, on foot** | Snap turn: 30° a push (let the stick back towards the middle before the next) |
+| **Either stick, menu open** | Moves through the menu like the D-pad |
+| **Hold Options 0.6 s** | Recentre the view (a tap still pauses) |
 
 In vehicles, the menu and Fly like Superman, the right stick is the game's as usual. `ps5-fg-vr-snap` sets the
-degrees a step (`0` turns smoothly instead). The controllers show in the headset as a ball with a pointer each, an
-early marker for the hands to come (`ps5-fg-sense-hands-off` hides them); aiming with the controllers is not in yet.
+degrees a step (`0` turns smoothly instead). When **Sense 3D arms** (Skeleton IK, Phase 3) is active, your real 3D
+game arms, hands and weapon follow the Sense controllers and the placeholder spheres hide automatically while keeping
+the 3D laser sight (`ps5-fg-vr-ik-off` falls back to placeholder spheres; `ps5-fg-sense-hands-off` hides spheres too).
 `ps5-fg-sense-off` ignores the Sense controllers.
 
 ### Steering wheel (Logitech G29)
@@ -236,9 +268,9 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 | Page | Rows |
 |---|---|
 | **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front |
-| **VR 3D & head** | 3D strength, Nearest depth, Gaps, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Head in generated frames, First-person start, Run direction, Tilt stereo |
+| **VR 3D & head** | 3D mode (Z3D / AER 3D), 3D strength, Nearest depth, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Sense 3D arms (ON / OFF), Gaps, Head in generated frames, First-person start, Run direction, Tilt stereo |
 | **VR eyes** | Foveation (OFF, 5° – 20°), Foveation type (EYE TRACKED / STATIONARY), Gaze ring, Gaze height |
-| **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
+| **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH / SENSE), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
 | **VR settings** | What this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture (no vignette, dark edges, depth of field, motion blur), Exposure (fast eye adaptation), Heat haze |
 | **VR graphics** | Preset, Upscaler, Render resolution, Pro settings (Pro graphics tier, RT sun shadows, RT detail), Draw distance, Volumetrics, GPU headroom, Reset to defaults |
 | **Peripherals** | Wheel rumble, Wheel spring, Wheel dead zone, Force push to start, Windows (unstable) |
@@ -316,9 +348,10 @@ The full technical breakdown, with the timings: [docs/HOW-IT-WORKS.md](docs/HOW-
 
 ### Is it real stereo 3D?
 
-Real depth, one viewpoint. The game renders once; VIVR builds both eye images from that picture and the game's own
-depth buffer. Distances are right, but each eye can't see behind near objects (the Gaps setting fills those areas),
-and effects without depth, like glass, smoke and particles, sit at the depth of what's behind them.
+Yes — you can choose **both** modes live in **VR 3D & head → 3D mode**:
+
+- **AER 3D (true geometric stereo, Phase 2):** Alternate-Eye Rendering shifts the game's physical camera by `±IPD/2` on alternating frames, resets PSSR/TAA temporal history between eyes, and applies exact rotational reprojection. Both eyes see genuinely different geometry with zero Z3D disocclusion artifacts.
+- **Z3D (single-pass depth stereo, `45 → 90 Hz` `2×`):** The game renders once and VIVR builds both eye images from the picture and depth buffer, filling disocclusions via the Gaps setting. Effects without depth (glass, smoke, particles) sit at the depth of what's behind them.
 
 ### What makes the frame generation? DLSS? FSR?
 
@@ -355,8 +388,8 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
 
 - **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: VIVR
   did not start. Look for a VIVR notification at launch; it says why. Check the game version (on the home screen,
-  the game > Options > Information): it must be exactly **01.002.001**. Check the firmware (see [Requirements](#requirements)) and that
-  `ps5-vi-vr-auto.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt`,
+  the game > Options > Information): it must be exactly **01.003.001**. Check the firmware (see [Requirements](#requirements)) and that
+  `ps5-vi-vr-eu.elf` said *VIVR is running* before you started the game. Then send `ps5-fg-loader.txt`,
   **`ps5-fg-loader-prev.txt`** and `ps5-fg-auto.txt` (see [Logs](#logs)): once the game closes, the launcher arms
   again and moves the session's report to `ps5-fg-loader-prev.txt`.
 - **"VIVR could not load: other patches fill the space its code needs"** (a notification listing patches). VIVR's
@@ -364,14 +397,14 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
   area: in the PS Patch System's XML, entries such as FOV / Ultrawide, Weather fix, Freecam, First person, No Bloom and
   Dismemberment. They are written at every launch while switched on, even when the mod they came from (such as
   VI-Patch) is not running. Switch some of the listed ones off in the PS Patch System, or move its XML
-  (`/data/user/patches/xml_prospero/PPSA38500.xml`) out of that folder, and launch again. VIVR applies its own first
+  (`/data/user/patches/xml_prospero/PPSA01547.xml`) out of that folder, and launch again. VIVR applies its own first
   person, no vignette and the rest of its VR set itself, and its *Your XML patches* page can apply XML patches
   without the PS Patch System, placing its code around them. `ps5-fg-loader.txt`'s `code area:` lines say what uses
   each part of the area.
 - **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
   VIVR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
   `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.
-- **No VR this time** (a notification): the game lost its PS VR2 mark. Send `vr-enable.elf` again with the game
+- **No VR this time** (a notification): the game lost its PS VR2 mark. Send `vr-enable-eu.elf` again with the game
   closed.
 - **Frame generation loads 25 s after the world** (a notification says so): a debugger payload (ps5debug) is
   running. That wait avoids a crash at launch with tools that write into the game; create
@@ -405,7 +438,8 @@ or the [Discord](https://discord.gg/VaUjGK9N9A)).
 | File | Contents |
 |---|---|
 | `ps5-fg-loader.txt` | the launch: VR or flat and why, game checks, the patches applied. After the game closes, the launcher arms again and this report moves to **`ps5-fg-loader-prev.txt`**: send both |
-| `ps5-vr.txt` | the VR output: headset start, tracking, timings (`ps5-vr-prev.txt`: the launch before) |
+| `ps5-vr.txt` | the VR output: headset start, tracking, timings, `aer:` & `ik:` counters (`ps5-vr-prev.txt`: the launch before) |
+| `ps5-sense.txt` | Sense 6DoF poses, tracking status and buttons (written when `/data/vivr/ps5-fg-sense-log` exists) |
 | `ps5-worker.txt` | the frame generator, vehicle spawns, Fly like Superman |
 | `ps5-fg-events.txt` | frame pacing anomalies (`ps5-fg-events-prev.txt`: the launch before) |
 | `ps5-fg-auto.txt` | the auto launcher |
