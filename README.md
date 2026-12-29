@@ -42,15 +42,16 @@
 
 - **Decoupled 6DoF aiming (`VR aim → Aim follows head: SENSE`):** Uses the right Sense controller's tracked 6DoF pose with a 15 m parallax-compensated shot matrix while keeping head-tracked spatial audio decoupled. Automatically falls back to `GUN` if Sense tracking is lost, or `AIM` while seated in vehicles.
 - **Depth-tested 3D stereo laser sight & impact dot (`vrstereo.comp`):** Renders a true-stereo 3D laser beam and glowing world-depth impact dot anchored directly to the right Sense ray, occluded cleanly by scene depth.
-- **Two-handed stabilization:** Hold `L2` or bring the left Sense controller close to the right hand for steadied aiming.
-- **Virtual VR steering wheel (`L1 + R1` in vehicles):** Grab the air in front of you with both Sense controllers to steer naturally in VR.
-- **Natural VR gestures:** Raise the left hand to chest height for the phone, lower it to waist height to reload, reach toward your hip for the weapon wheel, and punch rapidly for melee.
-- **VR menu laser pointer & haptics:** Point at the floating in-headset mod menu with your Sense laser (with hover row highlight) and pull `R2` to click. Tactile feedback runs via `scePadSetVibration` directly on the VR thread.
+- **Two-handed stabilization & virtual gunstock:** Hold `L1` with the left hand ahead of the right hand for steadied two-handed aiming (suppressing the weapon wheel), or bring the right controller near your cheek for steadied one-handed ADS.
+- **Virtual VR steering wheel & flight stick:** Grab with `L1 + R1` (or one-handed `L1` to keep right hand free for drive-by) in cars/bikes/boats, and hold `R1` with your right hand forward in helicopters/planes for a virtual flight stick.
+- **Full AAA VR gesture suite:** Physical crouch/car duck (`ps5-fg-vr-crouch-off` opts out), Pavlov belt-to-gun & mag-well reload, phone tap / quick map hold, reach-out interact, enter/exit vehicle doors, dashboard radio dial, steering wheel horn, left-shoulder grenade, right-shoulder holster, hip weapon wheel, arm-swing sprint, physical punch, double-hand jump/vault, and overhead quick VR menu toggle.
+- **VR menu laser pointer & native audio haptics:** Point at the floating in-headset mod menu (`R2` select / `L2` back) with row hover highlight, backed by native EU `PPSA01547` GTA VI audio haptics (`sceAudioOut2PortSetAttributes`) routed directly to both Sense controllers and the G29 wheel.
 
-### Phase 2 — True Geometric Stereoscopic 3D via AER (`v26`)
+### Phase 2 — True Geometric Stereoscopic 3D via AER (`v26`–`v30`)
 
-- **Alternate-Eye Rendering (`VR 3D & head → 3D mode: AER 3D` or `/data/vivr/ps5-fg-vr-aer`):** Renders alternating physical left and right eye viewpoints (`±IPD/2` lateral camera offset) with exact per-frame eye tagging (`vr_cam_rec.aer_eye`), eliminating Z3D disocclusion artifacts and flat close-range objects.
-- **PSSR / TAA temporal history reset (`mvview.inc`):** Resets temporal history cleanly between left and right eyes (optional override flag `/data/vivr/ps5-fg-vr-aer-keep-hist` for A/B testing).
+- **Alternate-Eye Rendering (`VR 3D & head → 3D mode: AER 3D` or `/data/vivr/ps5-fg-vr-aer`):** Renders alternating physical left and right eye viewpoints (`±IPD/2` lateral camera offset isolated strictly to the drawn camera copy after IK) with exact per-frame eye tagging (`vr_cam_rec.aer_eye`) and 4 m teleport/cut protection, eliminating Z3D disocclusion artifacts and flat close-range objects.
+- **True stereoscopic 3D HUD & subtitles (`1.8 m` comfort depth):** Minimap, bars, wanted stars, and pulled-up subtitles converge cleanly at `1.8 m` in both AER 3D and Z3D (plus upgraded 6-tap directional clean background fill in Z3D).
+- **PSSR / TAA temporal history reset (`mvview.inc`):** Resets temporal history cleanly between left and right eyes (optional override flag `/data/vivr/ps5-fg-vr-aer-keep-hist` for A/B testing), synced instantaneously on pause/unpause.
 - **Exact rotational reprojection & MVFG bypass:** Uses exact relative rotation (`M_a^T M_b`) between eyes and skips framegen scatter/pyramids/resolves while keeping depth snap/dilation active for the 3D laser — reclaiming **`~5–7 ms` GPU time** per frame.
 - **Live mode switching:** Toggle instantly between **AER 3D** (true geometric stereo, `45 Hz` / `60 Hz` per-eye cap synced to `90 / 120 Hz` HMD) and **Z3D (`45 → 90 Hz` `2×`)**.
 
@@ -203,10 +204,13 @@ whenever you like, and switch the DualSense off once you're playing if you want.
 | Sense | Does |
 |---|---|
 | **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
-| **Left hand near right / `L2`** | Two-handed weapon grip stabilization |
-| **`L1 + R1` in vehicles** | Virtual VR steering wheel |
-| **Natural gestures** | Left hand to chest (phone), waist (reload), hip (weapon wheel), fast punch (melee) |
-| **Menu laser + `R2` trigger** | Point at the floating VR mod menu with hover highlight and pull `R2` to click, with haptic feedback |
+| **Left grip ahead of right / Cheek-weld** | Two-handed weapon grip stabilization (suppresses `L1` wheel even in hipfire) & virtual gunstock ADS damping |
+| **Overhead `L1 + R1` (both hands raised)** | Open / close the VR mod menu instantly from anywhere |
+| **Physical crouch / duck** | Crouch on foot (`L3`) or duck behind dashboard in cars (`✕`); `ps5-fg-vr-crouch-off` disables |
+| **On-foot gestures** | Enter vehicle (`L1+R1` forward), Phone / Map (left hand near face + `L1` tap / `0.45 s` hold), Pavlov belt-to-gun & mag-well reload (`○`), Left shoulder grenade (`D-pad Left`), Right shoulder quick-swap/holster (`L1`), Right hip weapon wheel (`R1` hold), Reach-out interact (`R1` forward → `D-pad Right`), Melee punch (`○`), Double-hand jump/vault (`□`), Arm-swing sprint (`✕`) |
+| **Vehicle gestures (car/bike/boat)** | Two-handed wheel (`L1+R1` forward), one-handed wheel (`L1` left hand forward — drive-by ready), left-door exit (`L1` at door → `△`), dashboard radio dial (`R1` dash → `D-pad Left`), wheel center horn (tap forward → `L3`) |
+| **Aircraft gesture** | Virtual VR flight stick (`R1` hold right hand forward: roll & pitch) |
+| **Menu laser (`R2` select / `L2` back)** | Point at the floating VR mod menu with hover highlight, `R2` to select and `L2` to go back, with haptic feedback |
 | **Hold both stick presses (`L3 + R3`)** | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
 | **Right stick left / right, on foot** | Snap turn: 30° a push (let the stick back towards the middle before the next) |
 | **Either stick, menu open** | Moves through the menu like the D-pad |

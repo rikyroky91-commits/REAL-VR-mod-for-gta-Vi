@@ -312,14 +312,18 @@ float hud_pull()
     const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
     return pc.tw > pull * min(pc.in_l, pc.in_r) ? pull : 0.0;
 }
-vec4 hud_at(vec2 f, float th)
+vec4 hud_at(vec2 f, float th, int e)
 {
     const float pull = hud_pull();
     if (pull == 0.0)
         return vec4(0.0); // the sides are in view
     const float v = pull * min(pc.in_l, pc.in_r);
     const float sc = min(1.0, 0.82 * pull * min(pc.top, pc.bottom) / th);
-    const vec2 t = (f / vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H)) - 1.0) * vec2(pc.tw, th); // window tangents, y down
+    // True stereoscopic 3D HUD & subtitle convergence at 1.8 m comfort depth (works in both AER 3D & Z3D).
+    const float ipd_m = uintBitsToFloat(hands.w[pc.slot * 32u + 1u]);
+    const float hud_shift = (ipd_m > 0.001 && ipd_m < 0.12 ? ipd_m * 0.5 / 1.8 : 0.0) * (e == 0 ? 1.0 : -1.0);
+    vec2 t = (f / vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H)) - 1.0) * vec2(pc.tw, th); // window tangents, y down
+    t.x -= hud_shift;
     const float ty = t.y / sc;
     const float tx = t.x < 0.0 ? -pc.tw + (t.x + v) / sc : pc.tw - (v - t.x) / sc;
     const float strip = (t.x < 0.0 ? HUD_STRIP_L : HUD_STRIP_R) / (0.5 * float(SRC_W)) * pc.tw;
@@ -841,19 +845,21 @@ void main()
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
-        // Fast, mirror-free 2D clean background fill: 4 strictly-background taps stepped well past the
-        // anti-aliased foreground edge (hole_cut - 1.5) so zero foreground halo leaks into the fill.
+        // Fast, mirror-free 2D clean background fill: 6 strictly-background taps in a directional fan stepped
+        // well past the anti-aliased foreground edge (hole_cut - 1.5) so zero foreground halo leaks into the fill.
         const vec2 across = vec2(-dv.y, dv.x) / e2s;
-        const vec2 offs[4] = vec2[4](
-            (mm + hole * 3.5 - ex) * dv,
-            (mm + hole * 7.0 - ex) * dv + 6.0 * across,
-            (mm + hole * 7.0 - ex) * dv - 6.0 * across,
-            (mm + hole * 11.0 - ex) * dv
+        const vec2 offs[6] = vec2[6](
+            (mm + hole * 3.0 - ex) * dv,
+            (mm + hole * 6.0 - ex) * dv + 5.0 * across,
+            (mm + hole * 6.0 - ex) * dv - 5.0 * across,
+            (mm + hole * 9.5 - ex) * dv + 8.0 * across,
+            (mm + hole * 9.5 - ex) * dv - 8.0 * across,
+            (mm + hole * 13.0 - ex) * dv
         );
         vec4 sum = vec4(0.0);
         float n = 0.0;
         const float bg_cut = max(hole_cut - 1.5, 0.0);
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < 6; ++i)
         {
             const vec2 qs = q0 + offs[i];
             if (imageLoad(dmap, texel_at(qs)).x <= bg_cut)
@@ -972,7 +978,7 @@ void main()
         for (uint j = 0u; j < (blk ? 4u : 1u); j++)
         {
             const vec2 fj = f0 + vec2(float(j & 1u), float(j >> 1u)) * spp;
-            vec4 h = hud_at(fj, th);
+            vec4 h = hud_at(fj, th, e);
             if (h.a > 0.0)
             {
                 if (!menu_checked) { is_menu = ui_menu(); menu_checked = true; }

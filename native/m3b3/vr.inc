@@ -1477,6 +1477,7 @@ struct vr_cam_rec
     vr_pose pose;       /* the head pose the frame was drawn from (the tracker's space) */
     float pitch;        /* the game camera's pitch (radians, up +) the head's turn was conjugated by (vr_cam_hook) */
     float rows[9];      /* the drawn camera's rows right, forward, up (world, Z up): what the frame was drawn with */
+    float pos[3];       /* center-head camera world position before AER ±IPD/2 shift */
     bool fp;            /* the view mode was first person */
     uint8_t aer_eye;    /* 0 = Z3D mono, 1 = AER left (-IPD/2), 2 = AER right (+IPD/2) */
 };
@@ -2923,6 +2924,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
             vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
+    const float center_pos[3] = {((const float *)frame)[12], ((const float *)frame)[13], ((const float *)frame)[14]};
     ik_apply((const float *)frame, base_fwd);
     /* Phase 2 AER: apply ±IPD/2 lateral shift ONLY to the drawn camera stack copy, after IK (zero L/R arm jitter
      * and zero contamination of VR_AIM_FRAME / camera copies). */
@@ -3033,6 +3035,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     r.pitch = pitch;
     const float rows[9] = {fr[0], fr[1], fr[2], fr[4], fr[5], fr[6], fr[8], fr[9], fr[10]};
     memcpy(r.rows, rows, sizeof(rows));
+    memcpy(r.pos, center_pos, sizeof(r.pos));
     r.fp = fp;
     r.aer_eye = aer_eye;
     __atomic_store_n(&r.near_bits, nb, __ATOMIC_RELEASE);
@@ -3044,7 +3047,7 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
  * camera's pitch the tagged frame's head turn was conjugated by; rows / *fp: the tagged frame's own (never the
  * offset call's) */
 static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_t *cam_seq, float *pitch, float *rows,
-                          bool *fp, uint8_t *aer_eye)
+                          bool *fp, uint8_t *aer_eye, float *pos = nullptr)
 {
     const vr_cam_rec &r = g_vr_cam_ring[near_bits & (VR_CAM_TAGS - 1u)];
     if (__atomic_load_n(&r.near_bits, __ATOMIC_ACQUIRE) != near_bits)
@@ -3054,6 +3057,8 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     const float pt = r.pitch;
     float rw[9];
     memcpy(rw, r.rows, sizeof(rw));
+    float ps[3];
+    memcpy(ps, r.pos, sizeof(ps));
     const bool f = r.fp;
     const uint8_t ae = r.aer_eye;
     __atomic_thread_fence(__ATOMIC_ACQUIRE);
@@ -3062,6 +3067,8 @@ static bool vr_cam_lookup(uint32_t near_bits, int32_t off, vr_pose *out, uint32_
     *cam_seq = s;
     *pitch = pt;
     memcpy(rows, rw, sizeof(rw));
+    if (pos)
+        memcpy(pos, ps, sizeof(ps));
     *fp = f;
     if (aer_eye)
         *aer_eye = ae;
@@ -3128,11 +3135,12 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     uint32_t cs = 0;
     static float s_pitch = 0.0f; /* the last tagged frame's camera pitch (vr_cam_hook) */
     static float s_rows_cur[9], s_rows_prev[9];
+    static float s_pos_cur[3] = {}, s_pos_prev[3] = {};
     static uint32_t s_rows_run = 0; /* blocks in a row (each the frame after the last) whose frame's rows were found */
-    float pitch = s_pitch, rows[9];
+    float pitch = s_pitch, rows[9], pos[3] = {};
     bool fp = false, found = false;
     uint8_t aer_eye = 0u;
-    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch, rows, &fp, &aer_eye))
+    if (vr_cam_lookup(near_bits, g_vr_head_lag, &head, &cs, &pitch, rows, &fp, &aer_eye, pos))
     {
         g_vr_cam_found++;
         found = true;
@@ -3144,6 +3152,7 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
         g_vr_cam_missing++;
         head = g_vr_pose_cur;
         memcpy(rows, s_rows_cur, sizeof(rows));
+        memcpy(pos, s_pos_cur, sizeof(pos));
     }
     if (seq != g_vr_pose_seq + 1u)
         s_run = 0;
@@ -3151,15 +3160,21 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     g_vr_pose_prev = a;
     g_vr_pose_cur = head;
     g_vr_pose_seq = seq;
-    float ra[9], ra2[9];
+    float ra[9], ra2[9], pa[3];
     memcpy(ra, s_run ? s_rows_cur : rows, sizeof(ra));
     memcpy(ra2, s_run >= 2u ? s_rows_prev : ra, sizeof(ra2));
+    memcpy(pa, s_run ? s_pos_cur : pos, sizeof(pa));
     memcpy(s_rows_prev, ra, sizeof(ra));
     memcpy(s_rows_cur, rows, sizeof(rows));
+    memcpy(s_pos_prev, pa, sizeof(pa));
+    memcpy(s_pos_cur, pos, sizeof(pos));
+    const float dp2 = (pos[0] - pa[0]) * (pos[0] - pa[0]) + (pos[1] - pa[1]) * (pos[1] - pa[1]) +
+                      (pos[2] - pa[2]) * (pos[2] - pa[2]);
     s_rows_run = !found ? 0u : s_run ? s_rows_run + 1u : 1u;
     g_vr_aer_prev_eye = s_run ? g_vr_aer_cur_eye : 0u;
     g_vr_aer_cur_eye = aer_eye;
-    if (s_rows_run >= 2u && g_vr_aer_cur_eye != 0u && g_vr_aer_prev_eye != 0u && g_vr_aer_cur_eye != g_vr_aer_prev_eye)
+    if (s_rows_run >= 2u && dp2 < 16.0f && g_vr_aer_cur_eye != 0u && g_vr_aer_prev_eye != 0u &&
+        g_vr_aer_cur_eye != g_vr_aer_prev_eye)
         g_vr_aer_rot_ok = vr_cam_rel_matrix(ra, rows, g_vr_aer_rot_prev);
     else
         g_vr_aer_rot_ok = false;
@@ -3778,6 +3793,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         const float early = gen >= 0 ? 1.0f - t : 0.0f;
         sense_hands_fill(hw, g_vr_frame_pose[frame & 7u],
                          sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
+        const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
+        memcpy(&hw[1], &ipd_m, 4);
         ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
     }
     pc.tg = gen >= 0 ? t : 1.0f;
@@ -3828,6 +3845,8 @@ static uint64_t vr_record_pair_aer(VkCommandBuffer cmd)
     {
         uint32_t *const hw = g_vr_hands + slot * VR_HANDS_SLOT_WORDS;
         sense_hands_fill(hw, g_vr_frame_pose[frame & 7u], sceKernelGetProcessTime() + VR_RENDER_AHEAD_US);
+        const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
+        memcpy(&hw[1], &ipd_m, 4);
         ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
     }
     const uint32_t cur_r = (uint32_t)(g_fg_block_count % 3u);

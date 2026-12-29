@@ -29,14 +29,17 @@
 #define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
 #define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
 #define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres"
+#define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
 #define SB_L2 0x100u
 #define SB_R2 0x200u
 #define SB_L1 0x400u
 #define SB_R1 0x800u
+#define SB_TRIANGLE 0x1000u
 #define SB_CIRCLE 0x2000u
 #define SB_CROSS 0x4000u
+#define SB_SQUARE 0x8000u
 #define SB_L3 0x2u
 #define SB_R3 0x4u
 #define SB_UP 0x10u
@@ -463,20 +466,68 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     const bool have_aim = an && ((aim = g_sense_aim[an & 1u]).t != 0) && TSC_NS(aim.t, now_tsc) <= 200000000ull;
     static bool s_prev_trig0 = false, s_prev_trig1 = false, s_prev_l1 = false, s_prev_r1 = false;
     static bool s_prev_two_handed = false;
-    static bool s_wheel_grab = false;
-    static float s_wheel_ref = 0.0f;
-    static uint64_t s_pulse_up = 0, s_pulse_circle = 0;
-    static uint64_t s_cd_phone = 0, s_cd_reload = 0, s_cd_melee = 0;
+    static bool s_wheel_grab = false, s_wheel1_grab = false, s_fstick_grab = false;
+    static float s_wheel_ref = 0.0f, s_wheel1_ref = 0.0f, s_fstick_ref[2] = {0.0f, 0.0f};
+    static bool s_crouched = false;
+    static uint64_t s_face_l1_t = 0;
+    static bool s_face_map_fired = false;
+    static uint64_t s_mag_until = 0;
+    static uint64_t s_pulse_up = 0, s_pulse_right = 0, s_pulse_left = 0, s_pulse_circle = 0;
+    static uint64_t s_pulse_triangle = 0, s_pulse_square = 0, s_pulse_l3 = 0, s_pulse_l1 = 0, s_pulse_tp = 0;
+    static uint64_t s_sprint_until = 0, s_menu_chord_until = 0;
+    static uint64_t s_cd_phone = 0, s_cd_reload = 0, s_cd_melee = 0, s_cd_menu = 0, s_cd_door = 0;
+    static uint64_t s_cd_jump = 0, s_cd_interact = 0, s_cd_grenade = 0, s_cd_holster = 0, s_cd_radio = 0, s_cd_horn = 0;
     const bool l1_held = s.ok[0] && (s.buttons[0] & SB_L1);
     const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
     const bool l1_edge = l1_held && !s_prev_l1;
     const bool r1_edge = r1_held && !s_prev_r1;
     const bool trig0_edge = s_trig[0] && !s_prev_trig0;
     const bool trig1_edge = s_trig[1] && !s_prev_trig1;
+    const bool prev_l1_held = s_prev_l1;
     s_prev_l1 = l1_held;
     s_prev_r1 = r1_held;
     s_prev_trig0 = s_trig[0];
     s_prev_trig1 = s_trig[1];
+    const bool seated_now = vr_seated();
+    const int veh_kind = seated_now ? hotas_kind(vr_vehicle()) : -1;
+    const bool gestures_on = !sw_on(SENSE_GESTURES_OFF_FLAG);
+    /* Anywhere: Overhead quick VR menu toggle (both hands raised + L1 + R1) */
+    if (gestures_on && have_aim && aim.ok[0] && aim.ok[1] && aim.c[0][1] > 0.22f && aim.c[1][1] > 0.22f &&
+        ((l1_edge && r1_held) || (r1_edge && l1_held)) && now_tsc >= s_cd_menu)
+    {
+        s_menu_chord_until = now_tsc + NS_TO_TSC(120000000ull);
+        s_cd_menu = now_tsc + NS_TO_TSC(1000000000ull);
+        sense_haptic_pulse(0, 50, 150, 55);
+        sense_haptic_pulse(1, 50, 150, 55);
+    }
+    /* Physical VR crouch / car duck (opt-out: ps5-fg-vr-crouch-off) */
+    if (!menu_open && !g_vr_cf_flying && !g_vr_pos_reref && g_vr_6dof_ref[1] != 0.0f && !sw_on(SENSE_CROUCH_OFF_FLAG))
+    {
+        const float drop = g_vr_6dof_ref[1] - g_vr_head_y;
+        if (!seated_now)
+        {
+            if (drop > 0.28f && !s_crouched)
+            {
+                s_crouched = true;
+                s_pulse_l3 = now_tsc + NS_TO_TSC(120000000ull);
+                sense_haptic_pulse(0, 25, 80, 35);
+            }
+            else if (drop < 0.16f && s_crouched)
+            {
+                s_crouched = false;
+                s_pulse_l3 = now_tsc + NS_TO_TSC(120000000ull);
+                sense_haptic_pulse(0, 20, 70, 30);
+            }
+        }
+        else
+        {
+            s_crouched = false;
+            if (veh_kind == 0 && drop > 0.22f)
+                sb |= SB_CROSS;
+        }
+    }
+    else
+        s_crouched = false;
     /* Menu laser trigger click (R2 = select, L2 = back) */
     if (menu_open && have_aim && aim.ok[1] && aim.menu_hit)
     {
@@ -499,7 +550,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             sense_haptic_pulse(0, 35, 120, 40);
     }
     /* Two-handed stabilization grip suppresses L1 weapon wheel (including hipfire) + subtle grab haptic */
-    const bool two_h_now = !menu_open && !vr_seated() && have_aim && aim.two_handed;
+    const bool two_h_now = !menu_open && !seated_now && have_aim && aim.two_handed;
     if (two_h_now)
     {
         sb &= ~SB_L1;
@@ -510,10 +561,10 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         }
     }
     s_prev_two_handed = two_h_now;
-    /* Virtual VR steering wheel (seated, non-aircraft, both hands forward + both grips held) */
-    bool wheel_steer = false;
-    uint8_t wheel_x = 128;
-    const bool wheel_on = !menu_open && vr_seated() && hotas_kind(vr_vehicle()) == 0 && !sw_on(SENSE_WHEEL_OFF_FLAG);
+    /* Vehicle VR gestures: virtual steering wheel (2-hand / 1-hand), left-door exit, radio dial, horn & flight stick */
+    bool wheel_steer = false, fstick_steer = false;
+    uint8_t wheel_x = 128, fstick_x = 128, fstick_y = 128;
+    const bool wheel_on = !menu_open && seated_now && veh_kind == 0 && !sw_on(SENSE_WHEEL_OFF_FLAG);
     if (wheel_on && have_aim && aim.ok[0] && aim.ok[1] && l1_held && r1_held &&
         aim.c[0][2] < -0.10f && aim.c[1][2] < -0.10f)
     {
@@ -538,49 +589,208 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         const float norm = fmaxf(-1.0f, fminf(1.0f, delta / 1.08f));
         wheel_x = (uint8_t)(128 + (int)lroundf(norm * 127.0f));
         wheel_steer = true;
+        s_wheel1_grab = false;
         sb &= ~(SB_L1 | SB_R1);
     }
     else
-        s_wheel_grab = false;
-    /* Natural VR gestures on foot */
-    if (!menu_open && !vr_seated() && have_aim && !sw_on(SENSE_GESTURES_OFF_FLAG))
     {
-        /* Raise phone: left hand near face + L1 tap */
-        if (l1_edge && aim.ok[0] && aim.c[0][1] > -0.12f && aim.c[0][2] > -0.34f && fabsf(aim.c[0][0]) < 0.25f &&
-            now_tsc >= s_cd_phone)
+        s_wheel_grab = false;
+        /* One-handed virtual steering (left hand forward + L1, right hand free for drive-by shooting) */
+        if (wheel_on && have_aim && aim.ok[0] && l1_held && !r1_held && aim.c[0][2] < -0.12f && aim.c[0][0] > -0.30f)
         {
-            s_pulse_up = now_tsc + NS_TO_TSC(120000000ull);
-            s_cd_phone = now_tsc + NS_TO_TSC(1000000000ull);
+            if (!s_wheel1_grab)
+            {
+                s_wheel1_grab = true;
+                s_wheel1_ref = aim.c[0][0];
+                sense_haptic_pulse(0, 30, 95, 35);
+            }
+            float dx = aim.c[0][0] - s_wheel1_ref;
+            if (fabsf(dx) < 0.015f)
+                dx = 0.0f;
+            else
+                dx = dx > 0.0f ? dx - 0.015f : dx + 0.015f;
+            const float norm = fmaxf(-1.0f, fminf(1.0f, dx / 0.18f));
+            wheel_x = (uint8_t)(128 + (int)lroundf(norm * 127.0f));
+            wheel_steer = true;
             sb &= ~SB_L1;
-            sense_haptic_pulse(0, 50, 150, 60);
         }
-        /* Tactical reload: left hand brought within 14 cm of right hand + L1 tap (not aiming) */
+        else
+            s_wheel1_grab = false;
+    }
+    if (!menu_open && seated_now && veh_kind == 0 && gestures_on && have_aim)
+    {
+        /* Left-door exit vehicle (△) */
+        if (!r1_held && l1_edge && aim.ok[0] && aim.c[0][0] < -0.32f && aim.c[0][2] < -0.08f && now_tsc >= s_cd_door)
+        {
+            s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_door = now_tsc + NS_TO_TSC(1000000000ull);
+            sb &= ~SB_L1;
+            sense_haptic_pulse(0, 60, 150, 55);
+        }
+        /* Dashboard radio dial (D-pad Left) */
+        if (!l1_held && r1_edge && aim.ok[1] && aim.c[1][0] > 0.10f && aim.c[1][0] < 0.36f && aim.c[1][2] < -0.28f &&
+            aim.c[1][1] < -0.08f && now_tsc >= s_cd_radio)
+        {
+            s_pulse_left = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_radio = now_tsc + NS_TO_TSC(500000000ull);
+            sb &= ~SB_R1;
+            sense_haptic_pulse(1, 35, 130, 35);
+        }
+        /* Steering wheel center horn (L3) */
+        if (!s_trig[0] && !s_trig[1] && now_tsc >= s_cd_horn)
+        {
+            for (int k = 0; k < 2; k++)
+            {
+                if (aim.ok[k] && fabsf(aim.c[k][0]) < 0.14f && aim.c[k][2] < -0.22f && aim.c[k][1] > -0.24f &&
+                    aim.c[k][1] < 0.06f && -aim.vel[k][2] > 1.4f)
+                {
+                    s_pulse_l3 = now_tsc + NS_TO_TSC(150000000ull);
+                    s_cd_horn = now_tsc + NS_TO_TSC(600000000ull);
+                    sense_haptic_pulse(k, 110, 180, 90);
+                    break;
+                }
+            }
+        }
+    }
+    /* Aircraft virtual VR flight stick (right hand forward + R1) */
+    if (!menu_open && seated_now && veh_kind > 0 && !sw_on(SENSE_WHEEL_OFF_FLAG) && have_aim && aim.ok[1] && r1_held &&
+        aim.c[1][2] < -0.10f)
+    {
+        if (!s_fstick_grab)
+        {
+            s_fstick_grab = true;
+            s_fstick_ref[0] = aim.c[1][0];
+            s_fstick_ref[1] = aim.c[1][2];
+            sense_haptic_pulse(1, 40, 120, 45);
+        }
+        const float rx = fmaxf(-1.0f, fminf(1.0f, (aim.c[1][0] - s_fstick_ref[0]) / 0.16f));
+        const float py = fmaxf(-1.0f, fminf(1.0f, (aim.c[1][2] - s_fstick_ref[1]) / 0.14f));
+        fstick_x = (uint8_t)(128 + (int)lroundf(rx * 127.0f));
+        fstick_y = (uint8_t)(128 + (int)lroundf(py * 127.0f));
+        fstick_steer = true;
+        sb &= ~SB_R1;
+    }
+    else
+        s_fstick_grab = false;
+    /* Natural AAA VR gestures on foot */
+    if (!menu_open && !seated_now && have_aim && gestures_on)
+    {
+        /* Enter vehicle (△): both hands forward + simultaneous L1 + R1 tap */
+        if (aim.ok[0] && aim.ok[1] && !s_trig[0] && !s_trig[1] && !aim.two_handed &&
+            aim.c[0][2] < -0.25f && aim.c[1][2] < -0.25f &&
+            ((l1_edge && r1_held) || (r1_edge && l1_held)) && now_tsc >= s_cd_door)
+        {
+            s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_door = now_tsc + NS_TO_TSC(1000000000ull);
+            sb &= ~(SB_L1 | SB_R1);
+            sense_haptic_pulse(0, 60, 150, 55);
+            sense_haptic_pulse(1, 60, 150, 55);
+        }
+        /* Face zone left-hand L1: short tap = Phone (D-pad Up), hold 0.45 s = Quick Map (Touchpad) */
+        const bool left_face = aim.ok[0] && aim.c[0][1] > -0.14f && aim.c[0][2] > -0.36f && fabsf(aim.c[0][0]) < 0.26f;
+        if (left_face && l1_edge && now_tsc >= s_cd_phone)
+        {
+            s_face_l1_t = now_tsc;
+            s_face_map_fired = false;
+            sb &= ~SB_L1;
+        }
+        else if (s_face_l1_t)
+        {
+            if (l1_held)
+            {
+                sb &= ~SB_L1;
+                if (!s_face_map_fired && TSC_NS(s_face_l1_t, now_tsc) >= 450000000ull)
+                {
+                    s_face_map_fired = true;
+                    s_pulse_tp = now_tsc + NS_TO_TSC(100000000ull);
+                    s_cd_phone = now_tsc + NS_TO_TSC(900000000ull);
+                    sense_haptic_pulse(0, 55, 165, 65);
+                }
+            }
+            else if (prev_l1_held)
+            {
+                if (!s_face_map_fired)
+                {
+                    s_pulse_up = now_tsc + NS_TO_TSC(120000000ull);
+                    s_cd_phone = now_tsc + NS_TO_TSC(900000000ull);
+                    sense_haptic_pulse(0, 50, 150, 60);
+                }
+                s_face_l1_t = 0;
+            }
+        }
+        /* Pavlov belt-to-gun tactical reload: grab mag at left belt, then bring to right hand */
+        if (l1_edge && aim.ok[0] && aim.c[0][1] < -0.34f && aim.c[0][0] < -0.10f)
+        {
+            s_mag_until = now_tsc + NS_TO_TSC(2500000000ull);
+            sb &= ~SB_L1;
+            sense_haptic_pulse(0, 35, 130, 45);
+        }
+        if (now_tsc < s_mag_until && aim.ok[0] && aim.ok[1] && now_tsc >= s_cd_reload)
+        {
+            const float dx = aim.c[0][0] - aim.c[1][0], dy = aim.c[0][1] - aim.c[1][1], dz = aim.c[0][2] - aim.c[1][2];
+            if (dx * dx + dy * dy + dz * dz < 0.18f * 0.18f)
+            {
+                s_mag_until = 0;
+                s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
+                s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
+                sense_haptic_pulse(0, 85, 200, 75);
+                sense_haptic_pulse(1, 85, 200, 75);
+            }
+        }
+        /* Classic mag-well reload: left hand brought within 15 cm of right hand + L1 tap */
         if (l1_edge && !s_trig[0] && aim.ok[0] && aim.ok[1] && now_tsc >= s_cd_reload)
         {
             const float dx = aim.c[0][0] - aim.c[1][0], dy = aim.c[0][1] - aim.c[1][1], dz = aim.c[0][2] - aim.c[1][2];
-            if (dx * dx + dy * dy + dz * dz < 0.14f * 0.14f)
+            if (dx * dx + dy * dy + dz * dz < 0.15f * 0.15f)
             {
                 s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
-                s_cd_reload = now_tsc + NS_TO_TSC(1200000000ull);
+                s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
                 sb &= ~SB_L1;
                 sense_haptic_pulse(0, 70, 160, 70);
                 sense_haptic_pulse(1, 90, 180, 70);
             }
         }
+        /* Left shoulder quick grenade / throwable (D-pad Left) */
+        if (l1_edge && aim.ok[0] && aim.c[0][1] > -0.05f && aim.c[0][2] > -0.12f && aim.c[0][0] < -0.10f &&
+            now_tsc >= s_cd_grenade)
+        {
+            s_pulse_left = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_grenade = now_tsc + NS_TO_TSC(800000000ull);
+            sb &= ~SB_L1;
+            sense_haptic_pulse(0, 60, 160, 55);
+        }
+        /* Right shoulder quick-swap / holster (L1 tap) */
+        if (r1_edge && aim.ok[1] && aim.c[1][1] > -0.05f && aim.c[1][2] > -0.12f && aim.c[1][0] > 0.10f &&
+            now_tsc >= s_cd_holster)
+        {
+            s_pulse_l1 = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_holster = now_tsc + NS_TO_TSC(600000000ull);
+            sb &= ~SB_R1;
+            sense_haptic_pulse(1, 50, 145, 50);
+        }
         /* Hip holster / Weapon Wheel: right hand at right hip + R1 hold */
-        if (r1_held && aim.ok[1] && aim.c[1][1] < -0.40f && aim.c[1][0] > 0.14f)
+        if (r1_held && aim.ok[1] && aim.c[1][1] < -0.36f && aim.c[1][0] > 0.12f)
         {
             sb |= SB_L1;
             sb &= ~SB_R1;
             if (r1_edge)
                 sense_haptic_pulse(1, 45, 130, 50);
         }
-        /* Melee punch: fast forward thrust with either hand while not aiming/firing */
+        /* Reach-out world context interact (D-pad Right): right hand extended forward + R1 tap */
+        if (r1_edge && !s_trig[0] && !l1_held && aim.ok[1] && aim.c[1][2] < -0.38f && aim.c[1][1] > -0.30f &&
+            aim.c[1][1] < 0.15f && now_tsc >= s_cd_interact)
+        {
+            s_pulse_right = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_interact = now_tsc + NS_TO_TSC(600000000ull);
+            sb &= ~SB_R1;
+            sense_haptic_pulse(1, 40, 130, 45);
+        }
+        /* Physical melee punch: fast forward thrust with either hand while not aiming/firing */
         if (!s_trig[0] && !s_trig[1] && now_tsc >= s_cd_melee)
         {
             for (int k = 0; k < 2; k++)
             {
-                if (aim.ok[k] && -aim.vel[k][2] > 2.4f)
+                if (aim.ok[k] && -aim.vel[k][2] > 2.2f)
                 {
                     s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
                     s_cd_melee = now_tsc + NS_TO_TSC(550000000ull);
@@ -589,11 +799,44 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 }
             }
         }
+        /* Physical jump / vault (□): quick upward thrust with both hands */
+        if (!s_trig[0] && !s_trig[1] && aim.ok[0] && aim.ok[1] && aim.vel[0][1] > 1.75f && aim.vel[1][1] > 1.75f &&
+            now_tsc >= s_cd_jump)
+        {
+            s_pulse_square = now_tsc + NS_TO_TSC(120000000ull);
+            s_cd_jump = now_tsc + NS_TO_TSC(800000000ull);
+            sense_haptic_pulse(0, 75, 160, 65);
+            sense_haptic_pulse(1, 75, 160, 65);
+        }
+        /* Natural arm-swing sprint (✕): pump arms while pushing left stick forward */
+        if (s.ok[0] && s.stick[0][1] < 55 && !s_trig[0] && !s_trig[1] && aim.ok[0] && aim.ok[1] &&
+            (fabsf(aim.vel[0][1] - aim.vel[1][1]) > 1.75f || fabsf(aim.vel[0][2] - aim.vel[1][2]) > 1.75f))
+            s_sprint_until = now_tsc + NS_TO_TSC(350000000ull);
     }
+    else
+        s_face_l1_t = 0, s_mag_until = 0;
     if (now_tsc < s_pulse_up)
         sb |= SB_UP;
+    if (now_tsc < s_pulse_right)
+        sb |= SB_RIGHT;
+    if (now_tsc < s_pulse_left)
+        sb |= SB_LEFT;
     if (now_tsc < s_pulse_circle)
         sb |= SB_CIRCLE;
+    if (now_tsc < s_pulse_triangle)
+        sb |= SB_TRIANGLE;
+    if (now_tsc < s_pulse_square)
+        sb |= SB_SQUARE;
+    if (now_tsc < s_pulse_l3)
+        sb |= SB_L3;
+    if (now_tsc < s_pulse_l1)
+        sb |= SB_L1;
+    if (now_tsc < s_pulse_tp)
+        sb |= SB_TOUCHPAD;
+    if (now_tsc < s_sprint_until)
+        sb |= SB_CROSS;
+    if (now_tsc < s_menu_chord_until)
+        sb |= SB_L1 | SB_R1 | SB_TOUCHPAD;
     /* SNAP TURN (vr.inc vr_snap_step): on foot, the menu shut, not flying, the right stick's x past 95 of 128 asks for
      * one step and must come back under 45 before the next (GTAVXR's thresholds); its y still goes to the game. In a
      * vehicle, the menu or the fly it is the game's right stick as before */
@@ -635,6 +878,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     }
     if (wheel_steer && off(d[4]) <= 40)
         d[4] = wheel_x;
+    if (fstick_steer && off(d[4]) <= 40 && off(d[5]) <= 40)
+        d[4] = fstick_x, d[5] = fstick_y;
     for (int k = 0; k < 2; k++)
         if (s.ok[k])
         {
@@ -767,12 +1012,14 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
             raw_aim[2] = d[2] / dist;
         }
     }
-    /* Exponential smoothing on right aim direction (stronger damping when two-handed). */
+    /* Exponential smoothing on right aim direction (stronger damping when two-handed or cheek-welded). */
     static float s_smooth_dir[3] = {0.0f, 0.0f, -1.0f};
     static bool s_smooth_init = false;
     if (sa.ok[1])
     {
-        const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed ? 0.24f : 0.38f);
+        const bool cheek_weld = !g_sense_menu_open && !vr_seated() && hc[1][2] > -0.24f && hc[1][1] > -0.18f &&
+                                fabsf(hc[1][0]) < 0.22f;
+        const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed ? 0.24f : (cheek_weld ? 0.22f : 0.38f));
         float sd[3] = {s_smooth_dir[0] + alpha * (raw_aim[0] - s_smooth_dir[0]),
                        s_smooth_dir[1] + alpha * (raw_aim[1] - s_smooth_dir[1]),
                        s_smooth_dir[2] + alpha * (raw_aim[2] - s_smooth_dir[2])};
