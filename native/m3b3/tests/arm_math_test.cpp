@@ -173,6 +173,10 @@ static void gestures()
     /* the tracking finds a hand a quarter of a metre further out: not a punch */
     rest(), p = {}, g_c[1][2] -= 0.3f, place(), still(40, &p);
     CHECK(p.seen == 0, "a tracking jump pressed %#x", p.seen);
+    /* both controllers unseen: one pose for the two, which is no hand's */
+    { float keep[3]; memcpy(keep, g_hand[0].pos, 12); memcpy(g_hand[0].pos, g_hand[1].pos, 12); still(30, nullptr);
+      sense_aim_snap u = {}; CHECK(!sense_aim_get_any(&u), "an unseen controller is a hand");
+      memcpy(g_hand[0].pos, keep, 12), still(30, nullptr), sense_aim_get(&u); CHECK(u.ok[0] && u.ok[1], "hands seen again are not"); }
     /* with a gun in it an open right hand does not hit */
     rest(), p = {}, g_sense_armed = 1, sweep(1, 0, 0.1f, -0.40f, 14, &p), still(30, &p), g_sense_armed = -1;
     CHECK(!(p.seen & SB_SQUARE), "the gun hand waved pressed %#x", p.seen);

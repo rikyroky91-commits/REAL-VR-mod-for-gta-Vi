@@ -446,6 +446,16 @@ static void sense_tick(void)
                 }
             }
         }
+        /* controllers no camera has seen (lying somewhere): the tracker still says tracked and gives both the one same pose,
+         * the headset's (console 2026-12-30: L = R to the millimetre, minutes long). Two hands are never in one place */
+        if (ps.ok[0] && ps.ok[1])
+        {
+            float d = 0.0f;
+            for (int i = 0; i < 3; i++)
+                d = fmaxf(d, fabsf(ps.pos[0][i] - ps.pos[1][i]));
+            if (d < 0.002f)
+                ps.ok[0] = ps.ok[1] = false;
+        }
         { /* speeds, here where the reads are a refresh apart. In the tracker's space: taken in the head's (until v33) a
            * quick look aside moved both hands at metres a second and threw punches */
             static uint64_t s_at = 0;
