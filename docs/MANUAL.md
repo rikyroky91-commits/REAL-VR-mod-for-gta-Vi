@@ -206,10 +206,9 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
 
 - **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: REAL VR
   did not start. Look for a REAL VR notification at launch; it says why. Check the game version (on the home screen,
-  the game > Options > Information): it must be exactly **01.003.001**. Check the firmware (see [Requirements](../README.md#what-you-need)) and that
-  `ps5-vi-vr-eu.elf` said *REAL VR is running* before you started the game. Then send `ps5-fg-loader.txt`,
-  **`ps5-fg-loader-prev.txt`** and `ps5-fg-auto.txt` (see [Logs](#logs)): once the game closes, the launcher arms
-  again and moves the session's report to `ps5-fg-loader-prev.txt`.
+  the game > Options > Information): it must be exactly **01.003.001**. Check the firmware (see [Requirements](../README.md#what-you-need)) and that you
+  started the game within 2 minutes of sending `ps5-vi-vr-eu.elf`. Then send `ps5-fg-loader.txt` and
+  **`ps5-fg-loader-prev.txt`** (see [Logs](#logs)).
 - **"REAL VR could not load: other patches fill the space its code needs"** (a notification listing patches). REAL VR's
   code goes into a small free area at the end of the game's code (11.5 KB), and patches that add code use the same
   area: in the PS Patch System's XML, entries such as FOV / Ultrawide, Weather fix, Freecam, First person, No Bloom and
