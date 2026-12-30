@@ -251,7 +251,8 @@ static void gestures()
         for (const auto &h : H)
             for (int up = 0; up < 2; up++) /* the game's wheel flag never seen, seen after 0.2 s */
             {
-                rest(), g_sense_armed = 0, at(h.hand, h.at[0], h.at[1], h.at[2]), still(300, nullptr), p = {};
+                g_sense_armed = 1, step(), rest(), g_sense_armed = 0; /* it was no empty slot */
+                at(h.hand, h.at[0], h.at[1], h.at[2]), still(300, nullptr), p = {};
                 volatile uint8_t *const fl = (volatile uint8_t *)(uintptr_t)SENSE_VA_WHEEL;
                 btn(h.hand, h.hand ? SB_R1 : SB_L1);
                 int l1 = 0, stick = 0, loose = 0;
@@ -268,6 +269,7 @@ static void gestures()
                       "%s (flag %d): %#x then %#x, L1 %d, at the slot %d, after it %d", h.what, up, p.seen, p.last, l1, stick, loose);
             }
         /* the long gun again within 2.5 s: the other one; later: a tap of L1 */
+        g_sense_armed = 1, step();
         rest(), g_sense_armed = 0, at(1, 0.2f, -0.05f, 0.05f), still(300, nullptr);
         btn(1, SB_R1), still(80, nullptr), btn(1, 0), g_sense_armed = 1, still(20, nullptr);
         btn(1, SB_R1);
@@ -278,10 +280,26 @@ static void gestures()
         int l1 = 0;
         for (int i = 0; i < 60; i++) l1 += (step(&p) & SB_L1) != 0;
         CHECK(p.seen == SB_L1 && l1 < 14, "put away: %#x, L1 %d", p.seen, l1);
+        /* the slot was empty: 1.3 s later its pair is asked, once; the next time that one first. And back again */
+        for (int turn = 0; turn < 2; turn++)
+        {
+            btn(1, 0), btn(0, 0), rest(), g_sense_armed = 0, at(1, 0.22f, -0.55f, -0.05f), still(400, nullptr);
+            btn(1, SB_R1);
+            int top = 0, right = 0, first = 0;
+            for (int i = 0; i < 700; i++)
+            {
+                if (i == 20) btn(1, 0);
+                step();
+                const bool t = g_out[6] == 128 && g_out[7] < 5, r = g_out[6] > 200 && g_out[7] < 50;
+                if (!first) first = t ? 1 : r ? 2 : 0;
+                top += t, right += r;
+            }
+            CHECK(first == 1 + turn && top > 10 && top < 40 && right > 10 && right < 40, "an empty slot, turn %d: first %d, top %d, right %d", turn, first, top, right);
+        }
         /* either pistol again, a second after: away; the other hip meanwhile: the other pistol */
         for (int k = 0; k < 2; k++)
         {
-            btn(1, 0), btn(0, 0), rest(), g_sense_armed = 0, at(k, k ? 0.22f : -0.22f, -0.55f, -0.05f), still(300, nullptr);
+            btn(1, 0), btn(0, 0), g_sense_armed = 1, step(), rest(), g_sense_armed = 0, at(k, k ? 0.22f : -0.22f, -0.55f, -0.05f), still(300, nullptr);
             btn(k, k ? SB_R1 : SB_L1), still(80, nullptr), btn(k, 0), g_sense_armed = 1, still(30, nullptr);
             at(!k, k ? -0.22f : 0.22f, -0.55f, -0.05f), still(20, nullptr), btn(!k, k ? SB_L1 : SB_R1);
             int other = 0;

@@ -1084,6 +1084,26 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     static int s_from = -1; /* the holster what is in the hand came from, and when */
     static uint64_t s_from_t = 0;
     static bool s_other = false;
+    /* AN EMPTY SLOT: a pistol lies at the top or at the upper right, as the player picked it up, and the hip that asked the
+     * other one gave nothing, 13 times in a session (console 2026-12-30). A hand still empty 1.3 s after the wheel shut asks
+     * its pair by itself, once, and that is where this holster looks first from then on */
+    static bool s_alt[2][2] = {}; /* the hips' pistols, right / left; the long guns, first / other */
+    static int s_try = -1;
+    static uint64_t s_try_t = 0;
+    const auto slot_for = [&](int id) -> sense_slot {
+        if (id == 1)
+            return s_other != s_alt[1][s_other] ? HOLSTER_LONG2 : HOLSTER_LONG;
+        return id == 2 ? HOLSTER_BOMB : (id == 3) != s_alt[0][id == 3] ? HOLSTER_PISTOL2 : HOLSTER_PISTOL;
+    };
+    if (s_draw.t0 || !grips || seated_now || g_sense_armed == 1)
+        s_try_t = now_tsc, s_try = s_draw.t0 && grips && !seated_now ? s_try : -1;
+    else if (s_try >= 0 && g_sense_armed == 0 && !s_holster && TSC_NS(s_try_t, now_tsc) > 1300000000ull)
+    {
+        bool &alt = s_alt[s_try == 1][s_try == 1 ? s_other : s_try == 3];
+        alt = !alt;
+        s_draw.t0 = now_tsc, s_draw.up = 0, s_draw.at = slot_for(s_try);
+        s_from = s_try, s_from_t = now_tsc, s_try = -1;
+    }
     if (grips && !s_holster && !s_draw.t0)
         for (int k = 0; k < 2; k++)
         {
@@ -1112,10 +1132,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 {
                     s_other = ours && id == 1 && !s_other;
                     s_draw.t0 = now_tsc, s_draw.up = 0;
-                    s_draw.at = id == 0   ? HOLSTER_PISTOL
-                                : id == 1 ? (s_other ? HOLSTER_LONG2 : HOLSTER_LONG)
-                                : id == 2 ? HOLSTER_BOMB
-                                          : HOLSTER_PISTOL2;
+                    s_draw.at = slot_for(id);
+                    s_try = g_sense_armed == 0 && id != 2 ? id : -1;
                     s_from = id, s_from_t = now_tsc;
                 }
             }
