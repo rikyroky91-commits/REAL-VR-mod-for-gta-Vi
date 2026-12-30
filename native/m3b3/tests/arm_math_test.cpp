@@ -234,6 +234,9 @@ static void animate()
         ik_qrot(p.quat, g_loc[b].pos, r);
         for (int i = 0; i < 3; i++) g_obj[b].pos[i] = p.pos[i] + r[i], g_obj[b].scale[i] = 1;
     }
+    /* the fingers' object poses are not there yet when the arms are solved (v34 on the console: "knuckles 0") */
+    static const int KN[6] = {LK1, LK2, LK4, RK1, RK2, RK4};
+    for (int b : KN) for (float &v : g_obj[b].pos) v = 0;
     /* the gun: glued to the palm, its barrel (+x) 12 degrees off the fingers */
     float q[4], m[3][3], ax[4] = {0, 0, sinf(0.1f), cosf(0.1f)};
     ik_qmul(g_obj[RPH].quat, ax, q);

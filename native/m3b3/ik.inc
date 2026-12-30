@@ -253,6 +253,57 @@ static inline int16_t ik_slot(const int16_t *b2s, uint32_t m_bones, uint32_t n_s
     return s >= 0 && (uint32_t)s < n_slots ? s : (int16_t)-1;
 }
 
+/* The hand's own axes (ik_hand_axes) from the knuckles, in the hand's space. Through local[] up to the hand, as the
+ * forward kinematics below: on the console (2026-12-30, v34) obj[] of the fingers gave no hand on the first frame
+ * ("knuckles 0") although the game knows the bones - INFERENCE: it is not written yet when the arms are solved. The log
+ * line says what was measured, once per arm: when it works, or after 300 tries. */
+static uint64_t g_ik_axes_ok[2] = {}, g_ik_axes_miss[2] = {};
+static bool ik_knuckle_axes(int side, const ik_xform *local, const int16_t *b2s, const int16_t *par, uint32_t m_bones,
+                            uint32_t n_slots, float fing[3], float down[3])
+{
+    const int32_t bh = g_ik_c.h[side];
+    float k[3][3] = {};
+    int have = 0;
+    for (int i = 0; i < 3; i++)
+    {
+        int32_t b = g_ik_c.kn[side][i];
+        int16_t s = ik_slot(b2s, m_bones, n_slots, b);
+        if (s < 0)
+            continue;
+        memcpy(k[i], local[s].pos, 12);
+        for (int up = 0; up < 6; up++)
+        {
+            b = par[b];
+            if (b == bh)
+            {
+                have |= 1 << i;
+                break;
+            }
+            s = ik_slot(b2s, m_bones, n_slots, b);
+            if (s < 0)
+                break;
+            float r[3];
+            ik_qrot(local[s].quat, k[i], r);
+            for (int c = 0; c < 3; c++)
+                k[i][c] = r[c] + local[s].pos[c];
+        }
+    }
+    static const float ID[4] = {0.0f, 0.0f, 0.0f, 1.0f}, ZERO[3] = {0.0f, 0.0f, 0.0f};
+    const bool ok = have == 7 && ik_hand_axes(ID, ZERO, k[0], k[1], k[2], fing, down);
+    const uint64_t n = ok ? ++g_ik_axes_ok[side] : ++g_ik_axes_miss[side];
+    static bool s_said[2][2] = {};
+    if (!s_said[side][ok] && (ok || n == 300u))
+    {
+        s_said[side][ok] = true;
+        flog(VR_LOG, "ik: hand %c axes %s after %llu misses: bones %d %d %d under %d (found %#x), index (%.3f,%.3f,%.3f) "
+             "middle (%.3f,%.3f,%.3f) little (%.3f,%.3f,%.3f)\n", side ? 'R' : 'L', ok ? "ok" : "NOT found",
+             (unsigned long long)g_ik_axes_miss[side], (int)g_ik_c.kn[side][0], (int)g_ik_c.kn[side][1],
+             (int)g_ik_c.kn[side][2], (int)bh, (unsigned)have, (double)k[0][0], (double)k[0][1], (double)k[0][2],
+             (double)k[1][0], (double)k[1][1], (double)k[1][2], (double)k[2][0], (double)k[2][1], (double)k[2][2]);
+    }
+    return ok;
+}
+
 /* What the held weapon says about the hand (ik_obj_dh_wrap measures it, hand space): the barrel and the top, so the gun
  * itself - not just the fist round it - points along the Sense ray. Stale after IK_GRIP_NS: the hands are empty */
 #define IK_GRIP_NS 300000000ull
@@ -284,14 +335,10 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     ik_qnorm(in.q_h);
 
     /* the hand's turn: its own axes (or the gun's in it) onto the controller's */
-    const int16_t ki = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][0]),
-                  km = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][1]),
-                  kp = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][2]);
     const float down[3] = {-up[0], -up[1], -up[2]};
     float fing[3], fdown[3], qh[4];
     bool turned = false;
-    if (ki >= 0 && km >= 0 && kp >= 0 &&
-        ik_hand_axes(in.q_h, in.w, obj[ki].pos, obj[km].pos, obj[kp].pos, fing, fdown))
+    if (ik_knuckle_axes(side, local, b2s, par, m_bones, n_slots, fing, fdown))
     {
         if (side == 1)
         {
@@ -586,14 +633,13 @@ static void ik_apply_ped(uintptr_t ped)
     }
     ik_wpn_delta wm = {};
     {
-        const int16_t sh = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[1]), ki = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[1][0]),
-                      km = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[1][1]), kp = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[1][2]);
-        if (sh >= 0 && ki >= 0 && km >= 0 && kp >= 0)
+        const int16_t sh = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[1]);
+        if (sh >= 0)
         {
             float hq[4];
             memcpy(hq, obj[sh].quat, 16);
             ik_qnorm(hq);
-            wm.have_axes = ik_hand_axes(hq, obj[sh].pos, obj[ki].pos, obj[km].pos, obj[kp].pos, wm.fing, wm.down);
+            wm.have_axes = ik_knuckle_axes(1, local, b2s, par, m_bones, n_slots, wm.fing, wm.down);
             ik_qmul(ped_q, hq, wm.hand_q);
             ik_qnorm(wm.hand_q);
         }
@@ -720,11 +766,60 @@ static uint64_t ik_ped_dh2_hook(void *self, void *entity, uint64_t frame_id, voi
 
 /* Held weapon CObject attachment: if a CObject (type == 4) sits within 25 cm of the player's pre-IK PH_R_Hand,
  * temporarily transform its world matrix by the exact PH_R_Hand rigid delta for draw-data extraction, then restore. */
+/* Which drawn object comes nearest the hand the game animated, while the arms follow: the held weapon, if it passes here
+ * at all (v33 3 hits in 4140 frames, v34 none, console 2026-12-30). Read and cleared by the VR log every 10 s. */
+struct ik_near_obj
+{
+    float d2_old, d2_new; /* m^2 to the palm before / after the arms' solve */
+    uint32_t type, calls, near2m;
+    uint64_t entity, age_ns;
+};
+static ik_near_obj g_ik_near = {1e9f, 1e9f, 0, 0, 0, 0, 0};
+static void ik_near_note(void *entity)
+{ /* plain writes from the draw threads: a lost one costs a log line's accuracy, nothing else */
+    const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_ACQUIRE);
+    if (!wn || !ik_heap((uintptr_t)entity))
+        return;
+    const ik_wpn_delta wd = g_ik_wpn_ring[wn & 3u];
+    g_ik_near.calls++;
+    const volatile float *const m = (const volatile float *)((uintptr_t)entity + 0x40u);
+    float o = 0.0f, n = 0.0f;
+    for (int i = 0; i < 3; i++)
+    {
+        const float a = m[12 + i] - wd.old_pos[i], b = m[12 + i] - wd.new_pos[i];
+        o += a * a, n += b * b;
+    }
+    if (!(o < 4.0f))
+        return;
+    g_ik_near.near2m++;
+    if (o < g_ik_near.d2_old)
+    {
+        g_ik_near.d2_old = o, g_ik_near.d2_new = n;
+        g_ik_near.type = *(const volatile uint8_t *)((uintptr_t)entity + 0x30u);
+        g_ik_near.entity = (uint64_t)(uintptr_t)entity;
+        g_ik_near.age_ns = TSC_NS(wd.ts, tsc());
+    }
+}
+static void ik_log(void)
+{
+    const ik_near_obj n = g_ik_near;
+    g_ik_near = {1e9f, 1e9f, 0, 0, 0, 0, 0};
+    flog(VR_LOG, "ik: hand axes L %llu ok %llu missed, R %llu ok %llu missed | objects drawn %u, under 2 m of the palm %u",
+         (unsigned long long)g_ik_axes_ok[0], (unsigned long long)g_ik_axes_miss[0], (unsigned long long)g_ik_axes_ok[1],
+         (unsigned long long)g_ik_axes_miss[1], n.calls, n.near2m);
+    if (n.near2m)
+        flog(VR_LOG, ", nearest %#llx type %u at %.3f m (%.3f m from the moved palm), arms %.1f ms old",
+             (unsigned long long)n.entity, n.type, (double)sqrtf(n.d2_old), (double)sqrtf(n.d2_new), (double)n.age_ns / 1e6);
+    flog(VR_LOG, "\n");
+}
+
 static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5,
                                uint64_t a6)
 {
     float *patched_mtx = nullptr;
     float saved_mtx[16];
+    if (g_vr_ik_on && g_vr_ik_active && entity)
+        ik_near_note(entity);
     if (g_vr_ik_on && g_vr_ik_active && entity && (*(const volatile uint8_t *)((uintptr_t)entity + 0x30u) == 4u))
     {
         { /* near the player: the arms first, if this frame's are not done yet (a weapon can be drawn before the ped) */

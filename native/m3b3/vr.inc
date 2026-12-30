@@ -540,6 +540,7 @@ static uint64_t g_vr_ik_dh_calls = 0, g_vr_ik_dh2_calls = 0, g_vr_ik_ped_hits = 
 struct vr_pose;
 static void ik_cam_publish(const float *cam_frame, const vr_pose &head);
 static void ik_hook_install(void);
+static void ik_log(void);
 static uint32_t g_vr_aer_cam_ms = 0;
 static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
 static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
@@ -6349,6 +6350,8 @@ static void vr_counters(const char *why)
          (unsigned long long)__atomic_load_n(&g_vr_ik_wpn_hits, __ATOMIC_RELAXED),
          (unsigned long long)g_vr_ik_applied,
          (unsigned long long)g_vr_ik_skel_miss, (unsigned long long)g_vr_ik_slot_miss);
+    if (g_vr_ik_on)
+        ik_log();
     g_vr_turn_max = 0.0f;
 }
 
