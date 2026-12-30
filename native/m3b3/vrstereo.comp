@@ -814,22 +814,43 @@ void main()
         }
         else
         {
-            // AER true geometric stereo: camera already rendered at ±IPD/2 (zero Z3D warp/holes).
-            // For the 1-frame-older eye (turned == true), apply 6DoF depth-aware positional reprojection
-            // using dp = (pos_B - pos_A) in Frame A coordinates (packed into pc.k, pc.cap, pc.tg).
+            // AER: the game drew this eye itself, half the eyes' distance aside. The newer eye shows its frame as it is.
+            // The older one (turned; frame A, the other eye's is B) is brought to B's time. What lies along this ray in
+            // the world as B's depth knows it: B's eye sits one eye distance beside this one, so a surface at z shows
+            // there ipd / z aside - two steps settle it, and where they do not agree this eye sees past an edge.
             q = q0;
             if (turned)
             {
-                const vec3 dp = vec3(pc.k, pc.cap, pc.tg);
-                if (dot(dp, dp) > 1e-8)
+                const vec2 px = vec2(float(SRC_W), float(SRC_H)), half_t = vec2(pc.tw, th);
+                const float side = s * uintBitsToFloat(hands.w[pc.slot * 32u + 1u]);
+                vec2 bt = t0;
+                float zb = 60.0, zp = 60.0;
+                vec4 bs = vec4(0.0);
+                for (int i = 0; i < 3; ++i)
                 {
-                    // dep holds Frame B's dilated depth at unrotated coordinate fb -> exact z_B along ray!
-                    const vec2 fb = clamp((t0 / vec2(pc.tw, th) + 1.0) * 0.5, 0.0, 0.999) * vec2(float(SRC_W), float(SRC_H));
-                    const float wz_b = depth_at(texel_at(fb));
-                    const float z_b = clamp(wz_b > 1e-6 ? pc.near_z / wz_b : 60.0, 0.25, 60.0);
-                    const vec3 pa = (wr / max(-wr.z, 1e-4)) * z_b + dp;
-                    const vec2 ta = clamp(vec2(pa.x, -pa.y) / max(-pa.z, 0.1), -0.999 * vec2(pc.tw, th), 0.999 * vec2(pc.tw, th));
-                    q = (ta / vec2(pc.tw, th) + 1.0) * 0.5 * vec2(float(SRC_W), float(SRC_H));
+                    bt.x = t0.x + (i == 0 ? 0.0 : side / zb);
+                    bs = imageLoad(dep, texel_at(clamp((bt / half_t + 1.0) * 0.5, 0.0, 0.999) * px));
+                    zp = zb;
+                    zb = clamp(bs.w > 0.5 && bs.z > 1e-6 ? pc.near_z / bs.z : 60.0, 0.15, 60.0);
+                }
+                const bool settled = abs(zb - zp) < 0.05 * zp;
+                const float z = settled ? zb : max(zb, zp);
+                // where a thing that stands still in the world was in A: the camera's own turn and move undone
+                const vec3 pa = (wr / max(-wr.z, 1e-4)) * z + vec3(pc.k, pc.cap, pc.tg);
+                const vec2 ta = clamp(vec2(pa.x, -pa.y) / max(-pa.z, 0.1), -0.999 * half_t, 0.999 * half_t);
+                q = (ta / half_t + 1.0) * 0.5 * px;
+                // where the game's own motion says that surface was: the same for what stands still, elsewhere for what
+                // moves - people, cars, and the cockpit, arms and gun that travel with the camera, which the line above
+                // smeared by the whole move. A difference of just the eyes' own distance is a motion vector that left
+                // the eye's change out, not a move
+                if ((pc.phase & 1024u) != 0u && settled && bs.w > 0.5 && bs.z > 1e-6)
+                {
+                    const vec2 qm = (bt / half_t + 1.0) * 0.5 * px + bs.xy * vec2(pc.sx, pc.sy);
+                    const vec2 df = qm - q;
+                    const float eyes = abs(side) / z / pc.tw * 0.5 * px.x;
+                    const bool eye_only = abs(df.y) < 1.5 && abs(abs(df.x) - eyes) < 1.5;
+                    if (!eye_only && all(greaterThanEqual(qm, vec2(0.0))) && all(lessThan(qm, px)))
+                        q = mix(q, qm, smoothstep(1.5, 3.0, length(df)));
                 }
             }
         }

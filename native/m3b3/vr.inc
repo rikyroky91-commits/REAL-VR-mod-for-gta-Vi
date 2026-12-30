@@ -84,7 +84,8 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_FPS_FLAG VIVR_DIR "ps5-fg-vr-fps" /* the game's frame rate in VR mode (default refresh / 3); read then too */
 #define VR_AER_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-off" /* Phase 2: disable true geometric AER (ON by default -> Z3D fallback) */
 #define VR_AER_RESET_HIST_FLAG VIVR_DIR "ps5-fg-vr-aer-reset-hist" /* A/B opt-in: force PSSR/TAA reset in AER */
-#define VR_AER_FPS_FLAG VIVR_DIR "ps5-fg-vr-aer-fps" /* AER game FPS cap override (default full hz) */
+#define VR_AER_FPS_FLAG VIVR_DIR "ps5-fg-vr-aer-fps" /* the game's rate in AER (default hz / 2: every eye image shows for the same two refreshes; at full hz the game missed some and the eyes took uneven turns) */
+#define VR_AER_MV_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-mv-off" /* AER: the older eye by the camera's move alone, moving things left where they were */
 #define VR_HEAD_OFF_FLAG VIVR_DIR "ps5-fg-vr-head-off" /* step 3: the game camera follows the head (vr_cam_hook) unless it exists (on by default since v0.2.0), live */
 #define VR_HEAD_LAG_FLAG VIVR_DIR "ps5-fg-vr-head-lag" /* step 3: submit the pose this many camera calls before the tag's (negative: after), live */
 #define VR_HEAD_RAW_FLAG VIVR_DIR "ps5-fg-vr-head-raw" /* step 3: generated frames interpolate the head's turn too, live */
@@ -530,12 +531,14 @@ static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: 
 static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (auto-ON in ADS; off globally for 45 fps GPU budget) */
 static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
 static volatile bool g_vr_ui_show = false;              /* VR_UI_DEPTH_SHOW_FLAG: vrstereo.comp pc.phase bit 7 */
+static volatile bool g_vr_aer_mv = true;                /* not VR_AER_MV_OFF_FLAG: vrstereo.comp pc.phase bit 10 */
 static volatile bool g_vr_aer_on = true;                /* !VR_AER_OFF_FLAG: live alternate-eye true stereo (default ON) */
 static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
 static volatile bool g_vr_ik_active = false;            /* Phase 3: true when IK drove >=1 arm last frame */
 static uint64_t g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0;
 static uint64_t g_vr_ik_dh_calls = 0, g_vr_ik_dh2_calls = 0, g_vr_ik_ped_hits = 0, g_vr_ik_wpn_hits = 0;
-static void ik_cam_publish(const float *cam_frame, const float *base_fwd);
+struct vr_pose;
+static void ik_cam_publish(const float *cam_frame, const vr_pose &head);
 static void ik_hook_install(void);
 static uint32_t g_vr_aer_cam_ms = 0;
 static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
@@ -1639,7 +1642,9 @@ struct sense_aim_snap
     float c[2][3];
     float hf[2][3];
     float aim_dir[3];
-    float vel[2][3];
+    float vel[2][3];    /* less the head's move and turn, head-local axes, m/s */
+    float head_vy;      /* the head's own speed upwards, m/s */
+    float pt[2][3], qt[2][4], aim_trk[3]; /* the hands' poses and the smoothed ray in the tracker's space */
     bool menu_hit;
     float menu_v;
     float menu_dist;
@@ -1649,6 +1654,7 @@ static bool sense_right_aim_ok(void);
 /* SMOOTH: the world turn of the last camera call that turned the active matrix (new rows = W old rows), for the
  * publisher's position move in the head's axes */
 static float g_vr_late_w[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+static vr_pose g_vr_late_head = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 1.0f}}; /* the head pose that turn was made from */
 static volatile bool g_vr_look_on = false; /* mode 6, head tracking on and the loader's look hook in */
 struct vr_aim_target
 {
@@ -1749,15 +1755,21 @@ static void vr_late_turn(const float old_rows[12], const float *frame)
         if (t.mode <= 2)
             vr_aim_turn_copy(t, old_rows, frame);
 }
-/* Compute roll-free GTA world matrix aiming along the right Sense controller's 15 m parallax-compensated ray. */
-static bool vr_sense_hand_rows(const float *head_frame, float hand_rows[12])
+/* Compute roll-free GTA world matrix aiming along the right Sense controller's 15 m parallax-compensated ray.
+ * head: the pose head_frame was turned by - the ray is brought into that head's axes, not the last eye pair's. */
+static bool vr_sense_hand_rows(const float *head_frame, const vr_pose &head, float hand_rows[12])
 {
     sense_aim_snap sa;
     if (!sense_aim_get(&sa))
         return false;
-    const float tx = sa.c[1][0] + 15.0f * sa.aim_dir[0];
-    const float ty = sa.c[1][1] + 15.0f * sa.aim_dir[1];
-    const float tz = sa.c[1][2] + 15.0f * sa.aim_dir[2];
+    float m[9];
+    vr_quat_matrix(head.quat, m);
+    float w[3];
+    for (int i = 0; i < 3; i++)
+        w[i] = sa.pt[1][i] - head.pos[i] + 15.0f * sa.aim_trk[i];
+    const float tx = m[0] * w[0] + m[3] * w[1] + m[6] * w[2]; /* R^T w */
+    const float ty = m[1] * w[0] + m[4] * w[1] + m[7] * w[2];
+    const float tz = m[2] * w[0] + m[5] * w[1] + m[8] * w[2];
     const float tl = sqrtf(tx * tx + ty * ty + tz * tz);
     if (tl < 1e-4f)
         return false;
@@ -1812,7 +1824,7 @@ static bool g_vr_sense_aim_wrote = false;
 
 /* SENSE (VR_AIM_SENSE): head orientation drives 3D audio when idle; while aiming/firing (g_vr_aim_until), both
  * shot matrices (mode <= 3) AND VR_AIM_FRAME are set directly to the right Sense controller's 6DoF ray. */
-static void vr_late_turn_sense(const float old_rows[12], const float *frame)
+static void vr_late_turn_sense(const float old_rows[12], const float *frame, const vr_pose &head)
 {
     static float s_orig[12], s_writ[12];
     float *const pf = (float *)(uintptr_t)VR_AIM_FRAME;
@@ -1831,9 +1843,10 @@ static void vr_late_turn_sense(const float old_rows[12], const float *frame)
         for (int e = 0; e < 3; e++)
             w[c * 3 + e] = frame[0 + c] * old_rows[0 + e] + frame[4 + c] * old_rows[4 + e] + frame[8 + c] * old_rows[8 + e];
     memcpy(g_vr_late_w, w, sizeof(w));
+    g_vr_late_head = head;
     const bool firing = tsc() < __atomic_load_n(&g_vr_aim_until, __ATOMIC_RELAXED);
     float hand_rows[12];
-    const bool have_hand = vr_sense_hand_rows(frame, hand_rows);
+    const bool have_hand = vr_sense_hand_rows(frame, head, hand_rows);
     float out[12];
     if (firing && have_hand)
         memcpy(out, hand_rows, sizeof(out));
@@ -1847,13 +1860,17 @@ static void vr_late_turn_sense(const float old_rows[12], const float *frame)
     memcpy(pf, out, sizeof(out));
     memcpy(s_orig, base, sizeof(s_orig));
     memcpy(s_writ, out, sizeof(s_writ));
+    /* only while aiming or firing, as SMOOTH does: turned always, the first-person body leaned with it and walking
+     * followed the hand (vr_late_turn's note, owner 2026-12-11) */
+    if (!firing)
+        return;
     if (have_hand)
     {
         for (vr_aim_target &t : g_vr_aim_tg)
             if (t.mode <= 3)
                 vr_aim_set_copy(t, hand_rows);
     }
-    else if (firing)
+    else
     {
         for (vr_aim_target &t : g_vr_aim_tg)
             if (t.mode <= 3)
@@ -1886,21 +1903,18 @@ extern "C" __attribute__((used)) void vr_aim_hook(void)
                     tf[k * 4 + c] = g_vr_late_w[c * 3 + 0] * base[k * 4 + 0] + g_vr_late_w[c * 3 + 1] * base[k * 4 + 1] +
                                     g_vr_late_w[c * 3 + 2] * base[k * 4 + 2];
             g_vr_sense_aim_wrote = false;
-            if (g_vr_aim_mode == VR_AIM_SENSE)
+            if (g_vr_aim_mode == VR_AIM_SENSE && tsc() < __atomic_load_n(&g_vr_aim_until, __ATOMIC_RELAXED))
             {
                 float hand_rows[12];
-                if (vr_sense_hand_rows(tf, hand_rows))
+                if (vr_sense_hand_rows(tf, g_vr_late_head, hand_rows))
                 {
                     for (vr_aim_target &t : g_vr_aim_tg)
                         if (t.mode <= 3)
                             vr_aim_set_copy(t, hand_rows);
-                    if (tsc() < __atomic_load_n(&g_vr_aim_until, __ATOMIC_RELAXED))
-                    {
-                        memcpy(g_vr_sense_aim_orig, base, sizeof(base));
-                        memcpy(g_vr_sense_aim_writ, hand_rows, sizeof(hand_rows));
-                        memcpy(fr, hand_rows, sizeof(hand_rows));
-                        g_vr_sense_aim_wrote = true;
-                    }
+                    memcpy(g_vr_sense_aim_orig, base, sizeof(base));
+                    memcpy(g_vr_sense_aim_writ, hand_rows, sizeof(hand_rows));
+                    memcpy(fr, hand_rows, sizeof(hand_rows));
+                    g_vr_sense_aim_wrote = true;
                 }
             }
             vr_6dof_publish_rows(fr, tf, h);
@@ -2969,7 +2983,6 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
     vr_cf_measure((const float *)frame);
     vr_pose head;
     float pitch;
-    float base_fwd[3] = {((const float *)frame)[4], ((const float *)frame)[5], ((const float *)frame)[6]};
     const uint32_t an = __atomic_load_n(&g_vr_aim_seq, __ATOMIC_ACQUIRE);
     const bool late = g_vr_aim_on && (g_vr_aim_mode == VR_AIM_LATE || g_vr_aim_mode == VR_AIM_SENSE);
     if (g_vr_aim_on && an && !late)
@@ -2992,13 +3005,13 @@ extern "C" __attribute__((used)) void vr_cam_hook(uint8_t *frame)
         vr_ph_measure(((const float *)frame)[6]);
         pitch = vr_cam_turn((float *)frame, &head);
         if (g_vr_aim_on && g_vr_aim_mode == VR_AIM_SENSE)
-            vr_late_turn_sense(old_rows, (const float *)frame);
+            vr_late_turn_sense(old_rows, (const float *)frame, head);
         else if (late)
             vr_late_turn(old_rows, (const float *)frame);
     }
     vr_cam_move(frame, &head);
     const float center_pos[3] = {((const float *)frame)[12], ((const float *)frame)[13], ((const float *)frame)[14]};
-    ik_cam_publish((const float *)frame, base_fwd);
+    ik_cam_publish((const float *)frame, head);
     /* Phase 2 AER: apply ±IPD/2 lateral shift ONLY to the drawn camera stack copy, after IK (zero L/R arm jitter
      * and zero contamination of VR_AIM_FRAME / camera copies). */
     const uint8_t aer_eye = vr_aer_frame_eye();
@@ -3250,14 +3263,15 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
         g_vr_aer_cur_eye != g_vr_aer_prev_eye)
     {
         g_vr_aer_rot_ok = vr_cam_rel_matrix(ra, rows, g_vr_aer_rot_prev);
-        /* 6DoF translational delta (pos_B - pos_A) in Frame A's shader basis (+x right, +y up, -z fwd), clamped. */
+        /* 6DoF translational delta (pos_B - pos_A) in Frame A's shader basis (+x right, +y up, -z fwd): under 4 m (dp2), whole -
+         * held to 0.35 m, everything outside a car past ~55 km/h was drawn too near its old place. */
         const float d[3] = {pos[0] - pa[0], pos[1] - pa[1], pos[2] - pa[2]};
         const float dpx = d[0] * ra[0] + d[1] * ra[1] + d[2] * ra[2];
         const float dpy = d[0] * ra[6] + d[1] * ra[7] + d[2] * ra[8];
         const float dpz = -(d[0] * ra[3] + d[1] * ra[4] + d[2] * ra[5]);
-        g_vr_aer_dp_prev[0] = fmaxf(-0.35f, fminf(0.35f, dpx));
-        g_vr_aer_dp_prev[1] = fmaxf(-0.35f, fminf(0.35f, dpy));
-        g_vr_aer_dp_prev[2] = fmaxf(-0.35f, fminf(0.35f, dpz));
+        g_vr_aer_dp_prev[0] = dpx;
+        g_vr_aer_dp_prev[1] = dpy;
+        g_vr_aer_dp_prev[2] = dpz;
     }
     else
     {
@@ -3951,7 +3965,7 @@ static uint64_t vr_record_pair_aer(VkCommandBuffer cmd)
     pc_prev.tg = g_vr_aer_dp_prev[2];
     memcpy(pc_prev.rot, g_vr_aer_rot_prev, sizeof(pc_prev.rot));
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &g_vr_st_real[prev_r], 0, nullptr);
-    const uint32_t prev_flag = ((uint32_t)g_vr_aer_prev_eye << 8u) | 16u | show;
+    const uint32_t prev_flag = ((uint32_t)g_vr_aer_prev_eye << 8u) | 16u | (g_vr_aer_mv ? 1024u : 0u) | show;
     vr_pair_phase(cmd, pc_prev, 1u | prev_flag, half_gx, eye_gy, BLK_PAIR);
     vr_pair_phase(cmd, pc_prev, 3u | prev_flag, blk_gx, blk_gy, BLK_PAIR);
     /* Eye 2: current frame (current eye), identity rotation. */
@@ -4486,7 +4500,7 @@ static bool vr_output_start(void)
         const bool aer = !sw_on(VR_AER_OFF_FLAG);
         g_vr_aer_on = aer;
         g_vr_aer_keep_hist = !sw_on(VR_AER_RESET_HIST_FLAG);
-        const float dflt_fps = aer ? hz : (g_vr_hz == 90u ? 45.0f : 40.0f);
+        const float dflt_fps = aer ? 0.5f * hz : (g_vr_hz == 90u ? 45.0f : 40.0f);
         const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, dflt_fps, 30.0f, hz)
                               : vr_read_number(VR_FPS_FLAG, dflt_fps, 20.0f, hz);
         g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
@@ -6000,6 +6014,7 @@ static bool vr_poll_flag(void)
         const bool aer = !sw_on(VR_AER_OFF_FLAG);
         const bool keep_hist = !sw_on(VR_AER_RESET_HIST_FLAG);
         g_vr_aer_keep_hist = keep_hist;
+        g_vr_aer_mv = !sw_on(VR_AER_MV_OFF_FLAG);
         if (aer != g_vr_aer_on)
         {
             g_vr_aer_on = aer;
@@ -6007,7 +6022,7 @@ static bool vr_poll_flag(void)
             if (g_vr_output)
             {
                 const float hz = (float)g_vr_hz;
-                const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, hz, 30.0f, hz)
+                const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, 0.5f * hz, 30.0f, hz)
                                       : vr_read_number(VR_FPS_FLAG, g_vr_hz == 90u ? 45.0f : 40.0f, 20.0f, hz);
                 g_vr_game_period = NS_TO_TSC((uint64_t)(1e9f / fps));
                 flog(VR_LOG, "aer: %s (%.1f fps, pssr hist %s)\n",

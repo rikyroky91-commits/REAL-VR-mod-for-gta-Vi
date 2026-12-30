@@ -28,7 +28,24 @@
 #define SENSE_WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-sense-wheel-off"
 #define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
 #define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
-#define SENSE_SPHERES_OFF_FLAG VIVR_DIR "ps5-fg-sense-spheres-off"
+#define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres" /* the marker spheres stay while the arms follow */
+/* What the gestures press: GTA VI's own default layout, not GTA V's (until v33 they were GTA V's: a punch crouched, a
+ * jump punched, a sprint jumped, a crouch ran). On foot: circle crouch, square melee (held: heavy), cross jump and, in
+ * a fight, block; L3 run; triangle interact; L1 loadout (held) / holster; aiming, R1 reload, held the last explosive.
+ * Driving: cross handbrake, circle lights (held: duck), L3 horn, triangle out, D-pad left held the vehicle menu.
+ * [Published control tables of December 2026, and docs/FEATURES.md's wheel list for the driving ones; reload while
+ * aiming from one source only - INFERENCE until tried on the console] */
+#define SENSE_KEY_CROUCH SB_CIRCLE
+#define SENSE_KEY_MELEE SB_SQUARE
+#define SENSE_KEY_JUMP SB_CROSS
+#define SENSE_KEY_BLOCK SB_CROSS
+#define SENSE_KEY_RUN SB_L3
+#define SENSE_KEY_USE SB_TRIANGLE
+#define SENSE_KEY_DUCK SB_CIRCLE
+/* punches: metres a second away from the chest, the head's own move and turn taken out */
+#define SENSE_PUNCH_MPS 1.9f
+#define SENSE_PUNCH_HEAVY_MPS 3.6f
+#define SENSE_PUNCH_REARM_MPS 0.7f /* the hand must slow to this before it punches again */
 #define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
@@ -49,6 +66,7 @@
 #define SB_TOUCHPAD 0x100000u
 #define SENSE_TRIG_ON 140u  /* 55 % */
 #define SENSE_TRIG_OFF 102u /* 40 % */
+#define SENSE_TRIG_TOUCH 31u /* 12 %: the finger is on its way, the aim turns before the shot */
 #define SENSE_DPAD_TILT 64  /* of 128: a stick past this is a D-pad press */
 
 extern "C" int32_t scePadVrControllerReadState(int32_t handle, void *data);
@@ -146,6 +164,8 @@ struct sense_pose_snap
     uint64_t at; /* the process time (us) the poses are for */
     bool ok[2];  /* tracked */
     float pos[2][3], quat[2][4];
+    float vel[2][3]; /* the hands' less the head's, tracker space, m/s, smoothed over ~2 refreshes */
+    float head_vy;   /* the head's own, up */
 };
 static sense_pose_snap g_sense_p[SENSE_POSE_RING];
 static uint32_t g_sense_pseq = 0; /* the newest is g_sense_p[g_sense_pseq % SENSE_POSE_RING]; 0: none yet */
@@ -358,6 +378,31 @@ static void sense_tick(void)
                 }
             }
         }
+        { /* speeds, here where the reads are a refresh apart. In the tracker's space: taken in the head's (until v33) a
+           * quick look aside moved both hands at metres a second and threw punches */
+            static uint64_t s_at = 0;
+            static float s_pos[2][3], s_head[3], s_vel[2][3], s_hv[3];
+            static bool s_had[2] = {false, false}, s_had_head = false;
+            vr_pose hd;
+            const bool have_head = vr_head_published(&hd);
+            const float dt = s_at && at > s_at ? (float)(at - s_at) * 1e-6f : 0.0f;
+            const bool dt_ok = dt >= 0.004f && dt <= 0.08f, hv_ok = dt_ok && have_head && s_had_head;
+            for (int i = 0; i < 3; i++)
+                s_hv[i] = hv_ok ? 0.5f * s_hv[i] + 0.5f * (hd.pos[i] - s_head[i]) / dt : 0.0f;
+            for (int k = 0; k < 2; k++)
+                for (int i = 0; i < 3; i++)
+                    s_vel[k][i] = dt_ok && ps.ok[k] && s_had[k]
+                                      ? 0.5f * s_vel[k][i] + 0.5f * ((ps.pos[k][i] - s_pos[k][i]) / dt - s_hv[i])
+                                      : 0.0f;
+            memcpy(ps.vel, s_vel, sizeof(ps.vel));
+            ps.head_vy = s_hv[1];
+            memcpy(s_pos, ps.pos, sizeof(s_pos));
+            s_had[0] = ps.ok[0], s_had[1] = ps.ok[1];
+            if (have_head)
+                memcpy(s_head, hd.pos, sizeof(s_head));
+            s_had_head = have_head;
+            s_at = at;
+        }
         const uint32_t pq = __atomic_load_n(&g_sense_pseq, __ATOMIC_RELAXED) + 1u;
         g_sense_p[pq % SENSE_POSE_RING] = ps;
         __atomic_store_n(&g_sense_pseq, pq, __ATOMIC_RELEASE);
@@ -473,14 +518,25 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     static bool s_face_map_fired = false;
     static uint64_t s_mag_until = 0;
     static uint64_t s_pulse_up = 0, s_pulse_right = 0, s_pulse_left = 0, s_pulse_circle = 0;
+    static uint64_t s_pulse_cross = 0, s_pulse_block = 0;
     static uint64_t s_pulse_triangle = 0, s_pulse_square = 0, s_pulse_l3 = 0, s_pulse_l1 = 0, s_pulse_tp = 0;
+    /* a press of R1 while aiming, made whole: L2 down to s_aim_until, R1 up until s_aim_r1_from, then down to _to */
+    static uint64_t s_aim_until = 0, s_aim_r1_from = 0, s_aim_r1_to = 0;
+    static uint64_t s_melee_t = 0;
+    static bool s_punch_ready[2] = {true, true};
+    static int s_punch_hand = -1; /* the hand whose punch may still turn out a heavy one */
+    const auto aim_r1 = [&](uint64_t hold_ms) {
+        s_aim_r1_from = now_tsc + NS_TO_TSC(110000000ull);
+        s_aim_r1_to = s_aim_r1_from + NS_TO_TSC(hold_ms * 1000000ull);
+        s_aim_until = s_aim_r1_to + NS_TO_TSC(60000000ull);
+    };
     static uint64_t s_sprint_until = 0, s_menu_chord_until = 0;
     static uint64_t s_cd_phone = 0, s_cd_reload = 0, s_cd_melee = 0, s_cd_menu = 0, s_cd_door = 0;
     static uint64_t s_cd_jump = 0, s_cd_interact = 0, s_cd_grenade = 0, s_cd_holster = 0, s_cd_radio = 0, s_cd_horn = 0;
     const bool l1_held = s.ok[0] && (s.buttons[0] & SB_L1);
     const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
     /* Refresh VR_AIM_SENSE firing window immediately on Sense L2/R2 pull (zero 1-frame trigger lag). */
-    if (!menu_open && ((s.ok[0] && s.trig[0] > 0.12f) || (s.ok[1] && s.trig[1] > 0.12f)))
+    if (!menu_open && ((s.ok[0] && s.trig[0] > SENSE_TRIG_TOUCH) || (s.ok[1] && s.trig[1] > SENSE_TRIG_TOUCH)))
         __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
     const bool l1_edge = l1_held && !s_prev_l1;
     const bool r1_edge = r1_held && !s_prev_r1;
@@ -512,13 +568,13 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             if (drop > 0.28f && !s_crouched)
             {
                 s_crouched = true;
-                s_pulse_l3 = now_tsc + NS_TO_TSC(120000000ull);
+                s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
                 sense_haptic_pulse(0, 25, 80, 35);
             }
             else if (drop < 0.16f && s_crouched)
             {
                 s_crouched = false;
-                s_pulse_l3 = now_tsc + NS_TO_TSC(120000000ull);
+                s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
                 sense_haptic_pulse(0, 20, 70, 30);
             }
         }
@@ -526,7 +582,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         {
             s_crouched = false;
             if (veh_kind == 0 && drop > 0.22f)
-                sb |= SB_CROSS;
+                sb |= SENSE_KEY_DUCK;
         }
     }
     else
@@ -630,12 +686,12 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             sb &= ~SB_L1;
             sense_haptic_pulse(0, 60, 150, 55);
         }
-        /* Dashboard radio dial (D-pad Left) */
+        /* Dashboard dial: the vehicle menu (D-pad left held; a tap is the indicator) */
         if (!l1_held && r1_edge && aim.ok[1] && aim.c[1][0] > 0.10f && aim.c[1][0] < 0.36f && aim.c[1][2] < -0.28f &&
             aim.c[1][1] < -0.08f && now_tsc >= s_cd_radio)
         {
-            s_pulse_left = now_tsc + NS_TO_TSC(120000000ull);
-            s_cd_radio = now_tsc + NS_TO_TSC(500000000ull);
+            s_pulse_left = now_tsc + NS_TO_TSC(650000000ull);
+            s_cd_radio = now_tsc + NS_TO_TSC(900000000ull);
             sb &= ~SB_R1;
             sense_haptic_pulse(1, 35, 130, 35);
         }
@@ -734,7 +790,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             if (dx * dx + dy * dy + dz * dz < 0.18f * 0.18f)
             {
                 s_mag_until = 0;
-                s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
+                aim_r1(110);
                 s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
                 sense_haptic_pulse(0, 85, 200, 75);
                 sense_haptic_pulse(1, 85, 200, 75);
@@ -746,18 +802,18 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             const float dx = aim.c[0][0] - aim.c[1][0], dy = aim.c[0][1] - aim.c[1][1], dz = aim.c[0][2] - aim.c[1][2];
             if (dx * dx + dy * dy + dz * dz < 0.15f * 0.15f)
             {
-                s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
+                aim_r1(110);
                 s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
                 sb &= ~SB_L1;
                 sense_haptic_pulse(0, 70, 160, 70);
                 sense_haptic_pulse(1, 90, 180, 70);
             }
         }
-        /* Left shoulder quick grenade / throwable (D-pad Left) */
+        /* Left shoulder: the last explosive (aiming, R1 held) */
         if (l1_edge && aim.ok[0] && aim.c[0][1] > -0.05f && aim.c[0][2] > -0.12f && aim.c[0][0] < -0.10f &&
             now_tsc >= s_cd_grenade)
         {
-            s_pulse_left = now_tsc + NS_TO_TSC(120000000ull);
+            aim_r1(700);
             s_cd_grenade = now_tsc + NS_TO_TSC(800000000ull);
             sb &= ~SB_L1;
             sense_haptic_pulse(0, 60, 160, 55);
@@ -779,45 +835,90 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             if (r1_edge)
                 sense_haptic_pulse(1, 45, 130, 50);
         }
-        /* Reach-out world context interact (D-pad Right): right hand extended forward + R1 tap */
+        /* Reach-out world context interact (triangle): right hand extended forward + R1 tap */
         if (r1_edge && !s_trig[0] && !l1_held && aim.ok[1] && aim.c[1][2] < -0.38f && aim.c[1][1] > -0.30f &&
             aim.c[1][1] < 0.15f && now_tsc >= s_cd_interact)
         {
-            s_pulse_right = now_tsc + NS_TO_TSC(120000000ull);
+            s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
             s_cd_interact = now_tsc + NS_TO_TSC(600000000ull);
             sb &= ~SB_R1;
             sense_haptic_pulse(1, 40, 130, 45);
         }
-        /* Physical melee punch: fast forward thrust with either hand while not aiming/firing */
-        if (!s_trig[0] && !s_trig[1] && now_tsc >= s_cd_melee)
+        /* Pumping both arms with the stick forward is running, not boxing */
+        const bool pumping = s.ok[0] && s.stick[0][1] < 55 && aim.ok[0] && aim.ok[1] &&
+                             (aim.vel[0][1] * aim.vel[1][1] < -0.25f || aim.vel[0][2] * aim.vel[1][2] < -0.25f);
+        /* Punch: a hand driven away from the chest, straight, hooked or upwards, well out in front. Fast ones are heavy
+         * (the button held). The hand must slow down before it can hit again; the other one need not wait */
+        for (int k = 0; k < 2; k++)
         {
-            for (int k = 0; k < 2; k++)
+            if (!aim.ok[k])
             {
-                if (aim.ok[k] && -aim.vel[k][2] > 2.2f)
+                s_punch_ready[k] = true;
+                continue;
+            }
+            const float r[3] = {aim.c[k][0], aim.c[k][1] + 0.28f, aim.c[k][2] - 0.05f}; /* from the chest */
+            const float *const v = aim.vel[k];
+            const float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
+            const float sp = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            const float out = rl > 0.05f ? (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]) / rl : 0.0f;
+            if (sp < SENSE_PUNCH_REARM_MPS)
+                s_punch_ready[k] = true;
+            /* a punch is pressed as it sets off, before its full speed shows: that comes within the next 100 ms, and
+             * holds the button on for a heavy one */
+            if (s_punch_hand == k && (sp > SENSE_PUNCH_HEAVY_MPS || TSC_NS(s_melee_t, now_tsc) > 100000000ull))
+            {
+                s_punch_hand = -1;
+                if (sp > SENSE_PUNCH_HEAVY_MPS)
                 {
-                    s_pulse_circle = now_tsc + NS_TO_TSC(120000000ull);
-                    s_cd_melee = now_tsc + NS_TO_TSC(550000000ull);
-                    sense_haptic_pulse(k, 210, 230, 110);
-                    break;
+                    s_pulse_square = s_melee_t + NS_TO_TSC(420000000ull);
+                    s_cd_melee = s_melee_t + NS_TO_TSC(700000000ull);
+                    sense_haptic_pulse(k, 255, 230, 140);
                 }
             }
+            if (s_punch_ready[k] && !pumping && !s_trig[0] && !s_trig[1] && !aim.two_handed && now_tsc >= s_cd_melee &&
+                out > SENSE_PUNCH_MPS && rl > 0.30f && aim.c[k][2] < -0.18f)
+            {
+                s_punch_ready[k] = false;
+                s_punch_hand = k;
+                s_melee_t = now_tsc;
+                s_pulse_square = now_tsc + NS_TO_TSC(110000000ull);
+                s_cd_melee = now_tsc + NS_TO_TSC(260000000ull);
+                sense_haptic_pulse(k, 190, 230, 80);
+                break;
+            }
         }
-        /* Physical jump / vault (□): quick upward thrust with both hands */
-        if (!s_trig[0] && !s_trig[1] && aim.ok[0] && aim.ok[1] && aim.vel[0][1] > 1.75f && aim.vel[1][1] > 1.75f &&
-            now_tsc >= s_cd_jump)
+        /* Guard: both fists up before the face within 5 s of a punch blocks (outside a fight cross would jump) */
+        if (s_melee_t && TSC_NS(s_melee_t, now_tsc) < 5000000000ull && !s_trig[0] && !s_trig[1] && aim.ok[0] && aim.ok[1] &&
+            now_tsc >= s_pulse_square)
         {
-            s_pulse_square = now_tsc + NS_TO_TSC(120000000ull);
+            bool up = true;
+            for (int k = 0; k < 2; k++)
+                up = up && aim.c[k][1] > -0.20f && aim.c[k][1] < 0.15f && fabsf(aim.c[k][0]) < 0.24f &&
+                     aim.c[k][2] < -0.12f && aim.c[k][2] > -0.42f && fabsf(aim.vel[k][2]) < 1.0f;
+            if (up)
+                s_pulse_block = now_tsc + NS_TO_TSC(60000000ull), s_melee_t = now_tsc;
+        }
+        /* Jump / vault: a real hop, or both hands thrown up */
+        const bool hop = aim.head_vy > 1.3f && g_vr_6dof_ref[1] != 0.0f && g_vr_head_y > g_vr_6dof_ref[1] + 0.05f;
+        if (!s_trig[0] && !s_trig[1] && now_tsc >= s_cd_jump &&
+            (hop || (aim.ok[0] && aim.ok[1] && aim.vel[0][1] > 1.75f && aim.vel[1][1] > 1.75f)))
+        {
+            s_pulse_cross = now_tsc + NS_TO_TSC(120000000ull);
             s_cd_jump = now_tsc + NS_TO_TSC(800000000ull);
             sense_haptic_pulse(0, 75, 160, 65);
             sense_haptic_pulse(1, 75, 160, 65);
         }
-        /* Natural arm-swing sprint (✕): pump arms while pushing left stick forward */
-        if (s.ok[0] && s.stick[0][1] < 55 && !s_trig[0] && !s_trig[1] && aim.ok[0] && aim.ok[1] &&
+        /* Arm-swing run: L3 once a start, again only after the arms have rested */
+        if (pumping && !s_trig[0] && !s_trig[1] &&
             (fabsf(aim.vel[0][1] - aim.vel[1][1]) > 1.75f || fabsf(aim.vel[0][2] - aim.vel[1][2]) > 1.75f))
-            s_sprint_until = now_tsc + NS_TO_TSC(350000000ull);
+        {
+            if (now_tsc >= s_sprint_until)
+                s_pulse_l3 = now_tsc + NS_TO_TSC(120000000ull);
+            s_sprint_until = now_tsc + NS_TO_TSC(700000000ull);
+        }
     }
     else
-        s_face_l1_t = 0, s_mag_until = 0;
+        s_face_l1_t = 0, s_mag_until = 0, s_melee_t = 0, s_aim_until = 0, s_aim_r1_to = 0;
     if (now_tsc < s_pulse_up)
         sb |= SB_UP;
     if (now_tsc < s_pulse_right)
@@ -825,19 +926,27 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     if (now_tsc < s_pulse_left)
         sb |= SB_LEFT;
     if (now_tsc < s_pulse_circle)
-        sb |= SB_CIRCLE;
+        sb |= SENSE_KEY_CROUCH;
     if (now_tsc < s_pulse_triangle)
-        sb |= SB_TRIANGLE;
+        sb |= SENSE_KEY_USE;
     if (now_tsc < s_pulse_square)
-        sb |= SB_SQUARE;
+        sb |= SENSE_KEY_MELEE;
+    if (now_tsc < s_pulse_cross)
+        sb |= SENSE_KEY_JUMP;
+    if (now_tsc < s_pulse_block)
+        sb |= SENSE_KEY_BLOCK;
     if (now_tsc < s_pulse_l3)
-        sb |= SB_L3;
+        sb |= SENSE_KEY_RUN;
     if (now_tsc < s_pulse_l1)
         sb |= SB_L1;
     if (now_tsc < s_pulse_tp)
         sb |= SB_TOUCHPAD;
-    if (now_tsc < s_sprint_until)
-        sb |= SB_CROSS;
+    const bool made_aim = now_tsc < s_aim_until;
+    if (made_aim)
+    {
+        sb |= SB_L2;
+        sb = now_tsc >= s_aim_r1_from && now_tsc < s_aim_r1_to ? sb | SB_R1 : sb & ~SB_R1;
+    }
     if (now_tsc < s_menu_chord_until)
         sb |= SB_L1 | SB_R1 | SB_TOUCHPAD;
     /* SNAP TURN (vr.inc vr_snap_step): on foot, the menu shut, not flying, the right stick's x past 95 of 128 asks for
@@ -889,6 +998,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             uint8_t &tr = d[k ? 9 : 8];
             tr = s.trig[k] > tr ? s.trig[k] : tr;
         }
+    if (made_aim)
+        d[8] = 255;
     memcpy(d, &b, 4);
     d[0x4c] = 1;
     __atomic_add_fetch(&g_sense_folds, 1u, __ATOMIC_RELAXED);
@@ -974,26 +1085,11 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         memcpy(hdir[k], hf, 12);
         memcpy(sa.c[k], c, 12);
         memcpy(sa.hf[k], hf, 12);
+        memcpy(sa.pt[k], pos, 12);
+        memcpy(sa.qt[k], q, 16);
+        sense_qrot(ci, b.vel[k], sa.vel[k]);
     }
-    /* Hand velocity estimate for melee punch gesture (head-local m/s). */
-    static uint64_t s_prev_vel_t = 0;
-    static float s_prev_c[2][3] = {};
-    static bool s_prev_ok[2] = {};
-    if (s_prev_vel_t && sa.t > s_prev_vel_t)
-    {
-        const float dt = (float)TSC_NS(s_prev_vel_t, sa.t) * 1e-9f;
-        if (dt >= 0.004f && dt <= 0.08f)
-            for (int k = 0; k < 2; k++)
-                if (sa.ok[k] && s_prev_ok[k])
-                    for (int i = 0; i < 3; i++)
-                        sa.vel[k][i] = (sa.c[k][i] - s_prev_c[k][i]) / dt;
-    }
-    s_prev_vel_t = sa.t;
-    for (int k = 0; k < 2; k++)
-    {
-        s_prev_ok[k] = sa.ok[k];
-        memcpy(s_prev_c[k], sa.c[k], 12);
-    }
+    sa.head_vy = b.head_vy;
     /* Latest button/trigger snapshot for two-handed grip & laser color. */
     const uint32_t sn_seq = __atomic_load_n(&g_sense_seq, __ATOMIC_ACQUIRE);
     const sense_snap sn = sn_seq ? g_sense_s[sn_seq & 1u] : sense_snap{};
@@ -1001,6 +1097,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     const bool l2_down = sn.ok[0] && sn.trig[0] > SENSE_TRIG_ON;
     const bool r2_down = sn.ok[1] && sn.trig[1] > SENSE_TRIG_ON;
     /* Two-handed weapon stabilization when left grip is held with left hand ahead of right hand. */
+    float raw_aim_t[3];
     float raw_aim[3] = {hdir[1][0], hdir[1][1], hdir[1][2]};
     if (sa.ok[0] && sa.ok[1] && l1_down && !g_sense_menu_open && !vr_seated())
     {
@@ -1015,6 +1112,8 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
             raw_aim[2] = d[2] / dist;
         }
     }
+    /* smoothed in the tracker's space: in the head's (until v33) the ray trailed every turn of the head */
+    sense_qrot(render.quat, raw_aim, raw_aim_t);
     /* Exponential smoothing on right aim direction (stronger damping when two-handed or cheek-welded). */
     static float s_smooth_dir[3] = {0.0f, 0.0f, -1.0f};
     static bool s_smooth_init = false;
@@ -1023,9 +1122,9 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         const bool cheek_weld = !g_sense_menu_open && !vr_seated() && hc[1][2] > -0.24f && hc[1][1] > -0.18f &&
                                 fabsf(hc[1][0]) < 0.22f;
         const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed ? 0.24f : (cheek_weld ? 0.22f : 0.38f));
-        float sd[3] = {s_smooth_dir[0] + alpha * (raw_aim[0] - s_smooth_dir[0]),
-                       s_smooth_dir[1] + alpha * (raw_aim[1] - s_smooth_dir[1]),
-                       s_smooth_dir[2] + alpha * (raw_aim[2] - s_smooth_dir[2])};
+        float sd[3] = {s_smooth_dir[0] + alpha * (raw_aim_t[0] - s_smooth_dir[0]),
+                       s_smooth_dir[1] + alpha * (raw_aim_t[1] - s_smooth_dir[1]),
+                       s_smooth_dir[2] + alpha * (raw_aim_t[2] - s_smooth_dir[2])};
         const float sl = sqrtf(sd[0] * sd[0] + sd[1] * sd[1] + sd[2] * sd[2]);
         if (sl > 1e-5f)
         {
@@ -1034,8 +1133,9 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
             memcpy(s_smooth_dir, sd, 12);
             s_smooth_init = true;
         }
-        memcpy(sa.aim_dir, s_smooth_dir, 12);
-        memcpy(hdir[1], s_smooth_dir, 12);
+        memcpy(sa.aim_trk, s_smooth_dir, 12);
+        sense_qrot(ci, s_smooth_dir, sa.aim_dir);
+        memcpy(hdir[1], sa.aim_dir, 12);
     }
     else
         s_smooth_init = false;
@@ -1091,8 +1191,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         w[3] = lcol;
         w[0] |= 4u | (menu_open ? 8u : 0u);
     }
-    /* Keep Sense visual reference spheres visible by default so real 3D arms can be verified against Sense poses;
-     * opt-in hide via /data/vivr/ps5-fg-sense-spheres-off (laser always stays visible). */
-    if (g_vr_ik_active && !menu_open && sw_on(SENSE_SPHERES_OFF_FLAG))
+    /* the arms are in the picture: the marker spheres go (the laser stays) */
+    if (g_vr_ik_active && !menu_open && !sw_on(SENSE_SPHERES_FLAG))
         w[0] |= 16u;
 }

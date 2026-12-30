@@ -146,6 +146,14 @@ when frame generation loads.
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
 | `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured only while present (2026-12-05: no measuring work by default) | off | yes |
+| `ps5-fg-vr-aer-off` | present = Z3D (both eyes from one picture and its depth) instead of AER 3D (each eye rendered, in turn) (menu: VR 3D & head > 3D mode) | AER 3D | yes |
+| `ps5-fg-vr-aer-fps` | the game's frame rate in AER 3D, `30` .. the headset's rate; each eye gets half of it | half the headset's rate | yes |
+| `ps5-fg-vr-aer-mv-off` | present = the older eye's picture is moved by the camera's move alone, not by the game's motion vectors. Try it if still things swim or show double in AER 3D | absent | yes |
+| `ps5-fg-vr-ik-off` | present = the game's arms and weapon don't follow the Sense controllers (menu: More head & ride > Sense 3D arms) | arms follow | yes |
+| `ps5-fg-sense-off` | present = the Sense controllers are ignored | absent | yes |
+| `ps5-fg-sense-gestures-off` | present = no gestures: the Sense controllers' own buttons only | absent | yes |
+| `ps5-fg-sense-spheres` | present = the marker spheres stay at your hands while the arms follow | absent | yes |
+| `ps5-fg-sense-laser-off`, `ps5-fg-sense-hands-off` | present = no laser / nothing drawn at the hands | absent | yes |
 | `ps5-fg-patch-pro-mode` | present (PS5 Pro) = the game keeps Pro mode (its Pro quality settings and memory) and only PSSR is taken out, instead of the default "PSSR off", which makes the whole game run as a base PS5. Pro mode takes ~1.1 GiB more memory, so the game's GPU heap is shrunk by a further 256 MiB (a number of MiB in the file, 16 .. 1024, sets it) to leave room for the headset. Experimental | off | no (next launch) |
 | `ps5-fg-pssr-shrink` | with PSSR kept (the VR resolution PSSR 35 %, or `ps5-fg-keep-pssr`): how many MiB further the game's GPU heap is shrunk, `0` .. `1024`. PSSR makes the game take ~1 GiB more memory elsewhere, so without this the headset gets none; the heap's own use measured ~3.2 GiB of its 4700 MiB | 640 | no (next launch) |
 | `ps5-fg-patch-lod-75`, `ps5-fg-patch-lod-50` | present = draw distance 75% or 50% (the game's LOD scale: less CPU and GPU time, simpler far models; 50% shows pop-in). The menu's Game patches > Graphics page: Draw distance | full | no (next launch) |

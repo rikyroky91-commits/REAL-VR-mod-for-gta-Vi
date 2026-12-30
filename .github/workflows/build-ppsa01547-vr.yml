@@ -92,3 +92,14 @@ jobs:
           name: ppsa01547-vr-payloads
           path: dist-ppsa01547-vr/
           retention-days: 14
+
+      # to commit after a shader change: host checks refuse a header older than its source
+      - name: Upload regenerated shader headers
+        uses: actions/upload-artifact@v4
+        with:
+          name: shader-headers
+          path: |
+            native/m3b3/mvfg_spv.h
+            native/m3b3/mvfg_classic_spv.h
+            native/m3b3/vrstereo_spv.h
+          retention-days: 14

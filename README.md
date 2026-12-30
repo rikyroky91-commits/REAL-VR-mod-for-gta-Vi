@@ -36,7 +36,7 @@
 
 ## REAL VR Architecture (Phases 1–3)
 
-> **Status note:** The three REAL VR phases (`v25`–`v27`) are fully implemented, compiled, and validated via GitHub Actions CI (`ps5-vi-vr-eu.elf` + `vr-enable-eu.elf`), and are ready for live in-headset testing and tuning on PS5 Pro + PS VR2.
+> **Status note:** the hands, gestures and AER stereo below are written and checked on a PC (`native/m3b3/tests/run_arm_math_test.sh`, CI builds). **They have not been confirmed in the headset yet**: treat them as experimental, and send `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines) with a report.
 
 ### Phase 1 — Full PS VR2 Sense 6DoF Controls (`v25`)
 
@@ -44,7 +44,7 @@
 - **Depth-tested 3D stereo laser sight & impact dot (`vrstereo.comp`):** Renders a true-stereo 3D laser beam and glowing world-depth impact dot anchored directly to the right Sense ray, occluded cleanly by scene depth.
 - **Two-handed stabilization & virtual gunstock:** Hold `L1` with the left hand ahead of the right hand for steadied two-handed aiming (suppressing the weapon wheel), or bring the right controller near your cheek for steadied one-handed ADS.
 - **Virtual VR steering wheel & flight stick:** Grab with `L1 + R1` (or one-handed `L1` to keep right hand free for drive-by) in cars/bikes/boats, and hold `R1` with your right hand forward in helicopters/planes for a virtual flight stick.
-- **Full AAA VR gesture suite:** Physical crouch/car duck (`ps5-fg-vr-crouch-off` opts out), Pavlov belt-to-gun & mag-well reload, phone tap / quick map hold, reach-out interact, enter/exit vehicle doors, dashboard radio dial, steering wheel horn, left-shoulder grenade, right-shoulder holster, hip weapon wheel, arm-swing sprint, physical punch, double-hand jump/vault, and overhead quick VR menu toggle.
+- **VR gestures:** physical crouch/car duck (`ps5-fg-vr-crouch-off` opts out), belt-to-gun & mag-well reload, phone tap / quick map hold, reach-out interact, vehicle doors, dashboard dial, steering wheel horn, left-shoulder grenade, right-shoulder holster, hip weapon wheel, arm-swing run, punches (fast ones are heavy), guard, hop or double-hand jump/vault, and overhead quick VR menu toggle. They press GTA VI's **default** button layout: with the "Classic" layout some do something else.
 - **VR menu laser pointer & native audio haptics:** Point at the floating in-headset mod menu (`R2` select / `L2` back) with row hover highlight, backed by native EU `PPSA01547` GTA VI audio haptics (`sceAudioOut2PortSetAttributes`) routed directly to both Sense controllers and the G29 wheel.
 
 ### Phase 2 — True Geometric Stereoscopic 3D via AER (`v26`–`v30`)
@@ -52,14 +52,14 @@
 - **Alternate-Eye Rendering (`VR 3D & head → 3D mode: AER 3D` or `/data/vivr/ps5-fg-vr-aer`):** Renders alternating physical left and right eye viewpoints (`±IPD/2` lateral camera offset isolated strictly to the drawn camera copy after IK) with exact per-frame eye tagging (`vr_cam_rec.aer_eye`) and 4 m teleport/cut protection, eliminating Z3D disocclusion artifacts and flat close-range objects.
 - **True stereoscopic 3D HUD & subtitles (`1.8 m` comfort depth):** Minimap, bars, wanted stars, and pulled-up subtitles converge cleanly at `1.8 m` in both AER 3D and Z3D (plus upgraded 6-tap directional clean background fill in Z3D).
 - **PSSR / TAA temporal history reset (`mvview.inc`):** Resets temporal history cleanly between left and right eyes (optional override flag `/data/vivr/ps5-fg-vr-aer-keep-hist` for A/B testing), synced instantaneously on pause/unpause.
-- **Exact rotational reprojection & MVFG bypass:** Uses exact relative rotation (`M_a^T M_b`) between eyes and skips framegen scatter/pyramids/resolves while keeping depth snap/dilation active for the 3D laser — reclaiming **`~5–7 ms` GPU time** per frame.
-- **Live mode switching:** Toggle instantly between **AER 3D** (true geometric stereo, `45 Hz` / `60 Hz` per-eye cap synced to `90 / 120 Hz` HMD) and **Z3D (`45 → 90 Hz` `2×`)**.
+- **Reprojection of the older eye:** one eye's picture is always a game frame older. It is moved to the present by the camera's whole move and turn, and by the game's own motion vectors for what moves by itself (people, cars, your cockpit, your gun); `ps5-fg-vr-aer-mv-off` leaves the motion vectors out. The frame generation passes are skipped.
+- **Live mode switching:** Toggle between **AER 3D** (the game at half the headset's rate, 45 fps at 90 Hz, so each eye gets a new picture 22.5 times a second; `ps5-fg-vr-aer-fps` changes it) and **Z3D (`45 → 90 Hz` `2×`)**.
 
 ### Phase 3 — Real 3D Arms, Hands & Weapon via Skeleton IK (`v27`)
 
 - **Analytical 2-bone Inverse Kinematics (`native/m3b3/ik.inc`):** Directly drives the player's EU `PPSA01547` RAGE 9 `crSkeleton` (`SKEL_R_UpperArm`, `SKEL_R_Forearm`, `SKEL_R_Hand`, `PH_R_Hand`, and left-arm counterparts) with anatomical elbow pole vectors and rigid descendant propagation for fingers and held weapons.
-- **Self-calibrating weapon orientation:** Aligns the weapon/hand grip automatically to the tracked Sense controller ray via quaternion swing calculation, with an anti-double-apply guard.
-- **Live toggle & automatic marker hiding:** Toggle under `VR 3D & head → More head & ride → Sense 3D arms: ON / OFF` (or `/data/vivr/ps5-fg-vr-ik-off`). Placeholder Sense spheres hide automatically when Skeleton IK is active while keeping the 3D laser sight visible.
+- **Hands and weapon follow the controllers:** the palm sits at the controller and turns with it, wrist roll included; the gun's barrel lies along the right Sense's ray. The shoulders reach up to 12 cm for far targets and no bone is stretched.
+- **Live toggle & automatic marker hiding:** Toggle under `VR 3D & head → More head & ride → Sense 3D arms: ON / OFF` (or `/data/vivr/ps5-fg-vr-ik-off`). The marker spheres hide while the arms are active (`ps5-fg-sense-spheres` keeps them); the laser stays.
 
 ## Differences and improvements vs upstream VIVR
 
@@ -206,9 +206,9 @@ whenever you like, and switch the DualSense off once you're playing if you want.
 | **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
 | **Left grip ahead of right / Cheek-weld** | Two-handed weapon grip stabilization (suppresses `L1` wheel even in hipfire) & virtual gunstock ADS damping |
 | **Overhead `L1 + R1` (both hands raised)** | Open / close the VR mod menu instantly from anywhere |
-| **Physical crouch / duck** | Crouch on foot (`L3`) or duck behind dashboard in cars (`✕`); `ps5-fg-vr-crouch-off` disables |
-| **On-foot gestures** | Enter vehicle (`L1+R1` forward), Phone / Map (left hand near face + `L1` tap / `0.45 s` hold), Pavlov belt-to-gun & mag-well reload (`○`), Left shoulder grenade (`D-pad Left`), Right shoulder quick-swap/holster (`L1`), Right hip weapon wheel (`R1` hold), Reach-out interact (`R1` forward → `D-pad Right`), Melee punch (`○`), Double-hand jump/vault (`□`), Arm-swing sprint (`✕`) |
-| **Vehicle gestures (car/bike/boat)** | Two-handed wheel (`L1+R1` forward), one-handed wheel (`L1` left hand forward — drive-by ready), left-door exit (`L1` at door → `△`), dashboard radio dial (`R1` dash → `D-pad Left`), wheel center horn (tap forward → `L3`) |
+| **Physical crouch / duck** | Crouch on foot (`○`) or duck in cars (`○` held); `ps5-fg-vr-crouch-off` disables |
+| **On-foot gestures** | Enter vehicle (`L1+R1` forward → `△`), Phone / Map (left hand near face + `L1` tap / `0.45 s` hold), belt-to-gun & mag-well reload (`L2` + `R1` tap), Left shoulder grenade (`L2` + `R1` held), Right shoulder quick-swap/holster (`L1`), Right hip weapon wheel (`R1` hold), Reach-out interact (`R1` forward → `△`), Punch away from the chest (`□`, fast = heavy, `□` held), Both fists up after a punch: guard (`✕`), Hop or both hands thrown up: jump/vault (`✕`), Arm-swing run (`L3`) |
+| **Vehicle gestures (car/bike/boat)** | Two-handed wheel (`L1+R1` forward), one-handed wheel (`L1` left hand forward — drive-by ready), left-door exit (`L1` at door → `△`), dashboard dial: the vehicle menu (`R1` dash → `D-pad Left` held), wheel center horn (tap forward → `L3`) |
 | **Aircraft gesture** | Virtual VR flight stick (`R1` hold right hand forward: roll & pitch) |
 | **Menu laser (`R2` select / `L2` back)** | Point at the floating VR mod menu with hover highlight, `R2` to select and `L2` to go back, with haptic feedback |
 | **Hold both stick presses (`L3 + R3`)** | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
@@ -354,7 +354,7 @@ The full technical breakdown, with the timings: [docs/HOW-IT-WORKS.md](docs/HOW-
 
 Yes — you can choose **both** modes live in **VR 3D & head → 3D mode**:
 
-- **AER 3D (true geometric stereo, Phase 2):** Alternate-Eye Rendering shifts the game's physical camera by `±IPD/2` on alternating frames, resets PSSR/TAA temporal history between eyes, and applies exact rotational reprojection. Both eyes see genuinely different geometry with zero Z3D disocclusion artifacts.
+- **AER 3D (true geometric stereo, Phase 2):** Alternate-Eye Rendering shifts the game's physical camera by `±IPD/2` on alternating frames, so each eye's picture is really rendered from that eye. One of the two is a game frame older and is moved to the present (camera move plus the game's motion vectors); what neither covers, such as glass, smoke and shadows, can still differ between the eyes.
 - **Z3D (single-pass depth stereo, `45 → 90 Hz` `2×`):** The game renders once and VIVR builds both eye images from the picture and depth buffer, filling disocclusions via the Gaps setting. Effects without depth (glass, smoke, particles) sit at the depth of what's behind them.
 
 ### What makes the frame generation? DLSS? FSR?

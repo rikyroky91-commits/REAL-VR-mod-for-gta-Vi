@@ -11,8 +11,9 @@
  * Enabled by default on foot in first person whenever Sense controllers are tracked.
  * Optional flags:
  *   /data/vivr/ps5-fg-vr-ik-off          disable Skeleton IK (live, or menu: More head & ride -> Sense 3D arms)
- *   /data/vivr/ps5-fg-sense-spheres-off  hide placeholder blue/orange Sense spheres while IK is active
+ *   /data/vivr/ps5-fg-sense-spheres      keep the blue / orange marker spheres while the arms follow (to line them up)
  */
+#include "arm_math.h" /* the solver, tested on the host: tests/arm_math_test.cpp */
 #define VR_IK_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-off"
 
 /* Disassembly-verified EU PPSA01547 ECS table (0x00010610), DrawHandler vtables & crSkeleton bone hashes */
@@ -40,21 +41,20 @@ typedef uint64_t (*ik_ped_dh_fn)(void *self, void *entity, uint64_t frame_id, vo
 #define IK_BONE_L_FOREARM  0x052ea8fau /* SKEL_L_Forearm  */
 #define IK_BONE_L_HAND     0xa49bbd43u /* SKEL_L_Hand     */
 #define IK_BONE_L_PH       0x3331f5d7u /* PH_L_Hand       */
+#define IK_BONE_R_INDEX    0x74a5e8afu /* SKEL_R_Finger10: the knuckles, for the hand's own axes (ik_hand_axes) */
+#define IK_BONE_R_MIDDLE   0x20103c31u /* SKEL_R_Finger20 */
+#define IK_BONE_R_PINKY    0xd2b32788u /* SKEL_R_Finger40 */
+#define IK_BONE_L_INDEX    0x089a8c20u /* SKEL_L_Finger10 */
+#define IK_BONE_L_MIDDLE   0x9869aa6cu /* SKEL_L_Finger20 */
+#define IK_BONE_L_PINKY    0x3ab77135u /* SKEL_L_Finger40 */
 #define IK_MAX_SUB         192         /* Full topological arm subtree (rolls, twists, elbow, wrist, fingers, PH) */
-
-struct ik_xform
-{
-    float quat[4];  /* xyzw */
-    float pos[4];   /* xyz, pad */
-    float scale[4]; /* xyz, pad */
-};
-static_assert(sizeof(ik_xform) == 48, "RAGE 9 TransformV is 48 bytes");
 
 struct ik_cache
 {
     uintptr_t skel;
     uint32_t m_bones;
     int32_t ua[2], fa[2], h[2], ph[2]; /* 0 = left, 1 = right */
+    int32_t kn[2][3];                  /* index, middle, little knuckles */
     int32_t sub[2][IK_MAX_SUB];        /* ALL descendants of UpperArm, sorted strictly by tree depth (parent first) */
     int n_sub[2];
 };
@@ -64,145 +64,6 @@ static ik_cache g_ik_c = {};
 static inline bool ik_heap(uintptr_t p)
 {
     return p >= 0x100000000ull && p < 0x80000000000ull;
-}
-
-static inline float ik_dot3(const float a[3], const float b[3])
-{
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-static inline void ik_cross3(const float a[3], const float b[3], float o[3])
-{
-    o[0] = a[1] * b[2] - a[2] * b[1];
-    o[1] = a[2] * b[0] - a[0] * b[2];
-    o[2] = a[0] * b[1] - a[1] * b[0];
-}
-static inline float ik_norm3(float v[3])
-{
-    const float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-    if (l > 1e-6f)
-        v[0] /= l, v[1] /= l, v[2] /= l;
-    return l;
-}
-static inline void ik_qnorm(float q[4])
-{
-    const float l = sqrtf(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-    if (l > 1e-6f)
-        for (int i = 0; i < 4; i++)
-            q[i] /= l;
-    else
-        q[0] = q[1] = q[2] = 0.0f, q[3] = 1.0f;
-}
-static inline void ik_qconj(const float q[4], float o[4])
-{
-    o[0] = -q[0], o[1] = -q[1], o[2] = -q[2], o[3] = q[3];
-}
-static inline void ik_qmul(const float a[4], const float b[4], float o[4])
-{
-    const float x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1];
-    const float y = a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0];
-    const float z = a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3];
-    const float w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
-    o[0] = x, o[1] = y, o[2] = z, o[3] = w;
-}
-static inline void ik_qrot(const float q[4], const float v[3], float o[3])
-{
-    const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]);
-    const float ty = 2.0f * (q[2] * v[0] - q[0] * v[2]);
-    const float tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
-    o[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
-    o[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
-    o[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
-}
-/* Shortest-arc rotation quaternion taking unit vector a to unit vector b (handles near-antiparallel safely). */
-static void ik_qswing(const float a[3], const float b[3], float q[4])
-{
-    const float d = ik_dot3(a, b);
-    if (d < -0.9999f)
-    {
-        float axis[3] = {1.0f, 0.0f, 0.0f};
-        float tmp[3];
-        ik_cross3(a, axis, tmp);
-        if (ik_norm3(tmp) < 1e-4f)
-        {
-            axis[0] = 0.0f, axis[1] = 1.0f, axis[2] = 0.0f;
-            ik_cross3(a, axis, tmp);
-            ik_norm3(tmp);
-        }
-        q[0] = tmp[0], q[1] = tmp[1], q[2] = tmp[2], q[3] = 0.0f;
-        return;
-    }
-    float c[3];
-    ik_cross3(a, b, c);
-    q[0] = c[0], q[1] = c[1], q[2] = c[2], q[3] = 1.0f + d;
-    ik_qnorm(q);
-}
-/* Bounded shortest-arc swing: limits rotation angle to max_rad so the wrist can never invert or pinch 180 deg. */
-static void ik_qswing_clamped(const float a[3], const float b[3], float max_rad, float q[4])
-{
-    const float d = fmaxf(-1.0f, fminf(1.0f, ik_dot3(a, b)));
-    const float ang = acosf(d);
-    if (ang < 1e-4f)
-    {
-        q[0] = q[1] = q[2] = 0.0f;
-        q[3] = 1.0f;
-        return;
-    }
-    float axis[3];
-    ik_cross3(a, b, axis);
-    if (ik_norm3(axis) < 1e-4f)
-    {
-        q[0] = q[1] = q[2] = 0.0f;
-        q[3] = 1.0f;
-        return;
-    }
-    const float h = 0.5f * (ang > max_rad ? max_rad : ang);
-    const float s = sinf(h);
-    q[0] = axis[0] * s;
-    q[1] = axis[1] * s;
-    q[2] = axis[2] * s;
-    q[3] = cosf(h);
-}
-/* Extract unit quaternion from orthonormal RAGE Mat34V (rows = right, fwd, up in mp[0..10]). */
-static void ik_mat_to_quat(const float mp[16], float q[4])
-{
-    /* RAGE Mat34V columns are mp[0..2], mp[4..6], mp[8..10] -> m[row][col] = mp[col*4 + row]. */
-    const float m00 = mp[0], m10 = mp[1], m20 = mp[2];
-    const float m01 = mp[4], m11 = mp[5], m21 = mp[6];
-    const float m02 = mp[8], m12 = mp[9], m22 = mp[10];
-    const float tr = m00 + m11 + m22;
-    if (tr > 0.0f)
-    {
-        const float s = sqrtf(tr + 1.0f) * 2.0f;
-        q[3] = 0.25f * s;
-        q[0] = (m21 - m12) / s;
-        q[1] = (m02 - m20) / s;
-        q[2] = (m10 - m01) / s;
-    }
-    else if (m00 > m11 && m00 > m22)
-    {
-        const float s = sqrtf(1.0f + m00 - m11 - m22) * 2.0f;
-        q[3] = (m21 - m12) / s;
-        q[0] = 0.25f * s;
-        q[1] = (m01 + m10) / s;
-        q[2] = (m02 + m20) / s;
-    }
-    else if (m11 > m22)
-    {
-        const float s = sqrtf(1.0f + m11 - m00 - m22) * 2.0f;
-        q[3] = (m02 - m20) / s;
-        q[0] = (m01 + m10) / s;
-        q[1] = 0.25f * s;
-        q[2] = (m12 + m21) / s;
-    }
-    else
-    {
-        const float s = sqrtf(1.0f + m22 - m00 - m11) * 2.0f;
-        q[3] = (m10 - m01) / s;
-        q[0] = (m02 + m20) / s;
-        q[1] = (m12 + m21) / s;
-        q[2] = 0.25f * s;
-    }
-    ik_qnorm(q);
 }
 
 /* Entity -> crSkeleton* lookup (disassembly of CEntity::GetSkeleton 0x0005b2f0 + 0x00010610). */
@@ -312,6 +173,12 @@ static bool ik_bind(uintptr_t ped, uintptr_t skel, uint32_t m_bones, uint32_t n_
     g_ik_c.h[1]  = ik_find_bone(skel, IK_BONE_R_HAND);
     g_ik_c.ph[1] = ik_find_bone(skel, IK_BONE_R_PH);
 
+    static const uint32_t KN[2][3] = {{IK_BONE_L_INDEX, IK_BONE_L_MIDDLE, IK_BONE_L_PINKY},
+                                      {IK_BONE_R_INDEX, IK_BONE_R_MIDDLE, IK_BONE_R_PINKY}};
+    for (int k = 0; k < 2; k++)
+        for (int i = 0; i < 3; i++)
+            g_ik_c.kn[k][i] = ik_find_bone(skel, KN[k][i]);
+
     /* Collect ALL descendants of UpperArm (including upper-arm rolls, elbow helpers, forearm twists,
      * wrist helpers, hand, fingers, palm, and PH_*_Hand) sorted strictly by tree depth so FK is topological! */
     for (int k = 0; k < 2; k++)
@@ -378,92 +245,96 @@ static inline void ik_sync_local(ik_xform *local, const ik_xform *obj, const int
     local[s].pos[3] = obj[s].pos[3];
 }
 
+static inline int16_t ik_slot(const int16_t *b2s, uint32_t m_bones, uint32_t n_slots, int32_t bone)
+{
+    if (bone < 0 || (uint32_t)bone >= m_bones)
+        return -1;
+    const int16_t s = b2s[bone];
+    return s >= 0 && (uint32_t)s < n_slots ? s : (int16_t)-1;
+}
+
+/* What the held weapon says about the hand (ik_obj_dh_wrap measures it, hand space): the barrel and the top, so the gun
+ * itself - not just the fist round it - points along the Sense ray. Stale after IK_GRIP_NS: the hands are empty */
+#define IK_GRIP_NS 300000000ull
+struct ik_grip
+{
+    float barrel[3], top[3];
+    bool have_top;
+    uint64_t ts;
+};
+static ik_grip g_ik_grip[2] = {};
+static uint32_t g_ik_grip_seq = 0;
+
+/* one arm: its palm to `grip` (object space, where the controller is held), the hand's fingers along `fwd` and its thumb
+ * side toward `up` */
 static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t *b2s, const int16_t *par,
-                         uint32_t m_bones, uint32_t n_slots, const float w_tgt[3], const float aim_obj[3])
+                         uint32_t m_bones, uint32_t n_slots, const float grip[3], const float fwd[3], const float up[3])
 {
     const int32_t bua = g_ik_c.ua[side], bfa = g_ik_c.fa[side], bh = g_ik_c.h[side];
-    if (bua < 0 || bfa < 0 || bh < 0 || (uint32_t)bua >= m_bones || (uint32_t)bfa >= m_bones || (uint32_t)bh >= m_bones)
-        return false;
-    const int16_t sua = b2s[bua], sfa = b2s[bfa], sh = b2s[bh];
-    if (sua < 0 || sfa < 0 || sh < 0 || (uint32_t)sua >= n_slots || (uint32_t)sfa >= n_slots || (uint32_t)sh >= n_slots)
+    const int16_t sua = ik_slot(b2s, m_bones, n_slots, bua), sfa = ik_slot(b2s, m_bones, n_slots, bfa),
+                  sh = ik_slot(b2s, m_bones, n_slots, bh);
+    if (sua < 0 || sfa < 0 || sh < 0)
     {
         g_vr_ik_slot_miss++;
         return false;
     }
-    const float S[3]  = {obj[sua].pos[0], obj[sua].pos[1], obj[sua].pos[2]};
-    const float E0[3] = {obj[sfa].pos[0], obj[sfa].pos[1], obj[sfa].pos[2]};
-    const float W0[3] = {obj[sh].pos[0],  obj[sh].pos[1],  obj[sh].pos[2]};
-    if (!isfinite(w_tgt[0]) || !isfinite(w_tgt[1]) || !isfinite(w_tgt[2]) ||
-        !isfinite(S[0]) || !isfinite(E0[0]) || !isfinite(W0[0]))
-        return false;
-    float d1_old[3] = {E0[0] - S[0], E0[1] - S[1], E0[2] - S[2]};
-    float d2_old[3] = {W0[0] - E0[0], W0[1] - E0[1], W0[2] - E0[2]};
-    const float L1 = ik_norm3(d1_old);
-    const float L2 = ik_norm3(d2_old);
-    if (L1 < 0.12f || L1 > 0.55f || L2 < 0.12f || L2 > 0.55f)
-        return false;
+    ik_arm_pose in;
+    memcpy(in.s, obj[sua].pos, 12), memcpy(in.e, obj[sfa].pos, 12), memcpy(in.w, obj[sh].pos, 12);
+    memcpy(in.q_ua, obj[sua].quat, 16), memcpy(in.q_fa, obj[sfa].quat, 16), memcpy(in.q_h, obj[sh].quat, 16);
+    ik_qnorm(in.q_h);
 
-    float to_w[3] = {w_tgt[0] - S[0], w_tgt[1] - S[1], w_tgt[2] - S[2]};
-    const float raw_d = ik_norm3(to_w);
-    if (raw_d < 1e-4f)
-        return false;
-    const float d_min = fabsf(L1 - L2) + 0.02f;
-    const float d_max = (L1 + L2) * 0.992f;
-    const float d = raw_d < d_min ? d_min : (raw_d > d_max ? d_max : raw_d);
-
-    /* Anatomical pole vector in ped object space (+X right, +Y forward, +Z up): elbows out, slightly back & down. */
-    float pole[3] = {side ? 0.65f : -0.65f, -0.45f, -0.70f};
-    const float pdot = ik_dot3(pole, to_w);
-    float bend[3] = {pole[0] - pdot * to_w[0], pole[1] - pdot * to_w[1], pole[2] - pdot * to_w[2]};
-    if (ik_norm3(bend) < 1e-4f)
+    /* the hand's turn: its own axes (or the gun's in it) onto the controller's */
+    const int16_t ki = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][0]),
+                  km = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][1]),
+                  kp = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][2]);
+    const float down[3] = {-up[0], -up[1], -up[2]};
+    float fing[3], fdown[3], qh[4];
+    bool turned = false;
+    if (ki >= 0 && km >= 0 && kp >= 0 &&
+        ik_hand_axes(in.q_h, in.w, obj[ki].pos, obj[km].pos, obj[kp].pos, fing, fdown))
     {
-        bend[0] = side ? 1.0f : -1.0f;
-        bend[1] = 0.0f;
-        bend[2] = 0.0f;
+        if (side == 1)
+        {
+            const uint32_t gn = __atomic_load_n(&g_ik_grip_seq, __ATOMIC_ACQUIRE);
+            const ik_grip g = g_ik_grip[gn & 1u];
+            if (gn && g.ts && TSC_NS(g.ts, tsc()) < IK_GRIP_NS)
+            {
+                memcpy(fing, g.barrel, 12);
+                if (g.have_top)
+                    for (int i = 0; i < 3; i++)
+                        fdown[i] = -g.top[i];
+            }
+        }
+        turned = ik_pair_quat(fing, fdown, fwd, down, qh);
     }
-
-    const float cos_a = fmaxf(-1.0f, fminf(1.0f, (L1 * L1 + d * d - L2 * L2) / (2.0f * L1 * d)));
-    const float sin_a = sqrtf(fmaxf(0.0f, 1.0f - cos_a * cos_a));
-    const float E_new[3] = {S[0] + L1 * (cos_a * to_w[0] + sin_a * bend[0]),
-                            S[1] + L1 * (cos_a * to_w[1] + sin_a * bend[1]),
-                            S[2] + L1 * (cos_a * to_w[2] + sin_a * bend[2])};
-    const float W_new[3] = {S[0] + d * to_w[0], S[1] + d * to_w[1], S[2] + d * to_w[2]};
-    float u1_new[3] = {E_new[0] - S[0], E_new[1] - S[1], E_new[2] - S[2]};
-    float u2_new[3] = {W_new[0] - E_new[0], W_new[1] - E_new[1], W_new[2] - E_new[2]};
-    ik_norm3(u1_new);
-    ik_norm3(u2_new);
-
-    float q_ua_d[4], q_fa_d[4], tmp[4];
-    ik_qswing(d1_old, u1_new, q_ua_d);
-    ik_qswing(d2_old, u2_new, q_fa_d);
-
-    /* Hand orientation: carry the forearm's exact IK swing first (zero 180 deg wrist twist/pinch!),
-     * then apply a bounded anatomical wrist bend (<= 55 deg) from the new forearm axis toward aim_obj. */
-    float q_hand_old[4], q_hand_base[4], q_wrist[4], q_hand_new[4];
-    memcpy(q_hand_old, obj[sh].quat, 16);
-    ik_qnorm(q_hand_old);
-    ik_qmul(q_fa_d, q_hand_old, q_hand_base);
-    ik_qnorm(q_hand_base);
-    ik_qswing_clamped(u2_new, aim_obj, 0.96f /* ~55 deg */, q_wrist);
-    ik_qmul(q_wrist, q_hand_base, q_hand_new);
-    ik_qnorm(q_hand_new);
-    if (!isfinite(E_new[0]) || !isfinite(E_new[1]) || !isfinite(E_new[2]) ||
-        !isfinite(W_new[0]) || !isfinite(W_new[1]) || !isfinite(W_new[2]) ||
-        !isfinite(q_hand_new[0]) || !isfinite(q_hand_new[3]))
+    if (!turned)
+    { /* no knuckles in this skeleton: the forearm's direction swung onto the ray, the animation's roll */
+        float fa[3] = {in.w[0] - in.e[0], in.w[1] - in.e[1], in.w[2] - in.e[2]}, sw[4];
+        ik_norm3(fa);
+        ik_qswing(fa, fwd, sw);
+        ik_qmul(sw, in.q_h, qh);
+        ik_qnorm(qh);
+    }
+    /* the controller sits in the palm, the wrist behind it: PH_*_Hand is where the game's hand holds things */
+    float w_tgt[3] = {grip[0], grip[1], grip[2]};
+    const int16_t sp = ik_slot(b2s, m_bones, n_slots, g_ik_c.ph[side]);
+    if (sp >= 0)
+    {
+        const float dw[3] = {obj[sp].pos[0] - in.w[0], obj[sp].pos[1] - in.w[1], obj[sp].pos[2] - in.w[2]};
+        float pl[3], po[3];
+        ik_qrot_inv(in.q_h, dw, pl);
+        if (ik_dot3(pl, pl) < 0.04f /* 20 cm */)
+        {
+            ik_qrot(qh, pl, po);
+            for (int i = 0; i < 3; i++)
+                w_tgt[i] -= po[i];
+        }
+    }
+    ik_arm_pose out;
+    if (!ik_arm_solve(in, side, w_tgt, qh, &out))
         return false;
-
-    /* Update the 3 primary IK bones (UpperArm, Forearm, Hand). */
-    ik_qmul(q_ua_d, obj[sua].quat, tmp);
-    ik_qnorm(tmp);
-    memcpy(obj[sua].quat, tmp, 16);
-
-    ik_qmul(q_fa_d, obj[sfa].quat, tmp);
-    ik_qnorm(tmp);
-    memcpy(obj[sfa].quat, tmp, 16);
-    obj[sfa].pos[0] = E_new[0], obj[sfa].pos[1] = E_new[1], obj[sfa].pos[2] = E_new[2];
-
-    memcpy(obj[sh].quat, q_hand_new, 16);
-    obj[sh].pos[0] = W_new[0], obj[sh].pos[1] = W_new[1], obj[sh].pos[2] = W_new[2];
+    memcpy(obj[sua].pos, out.s, 12), memcpy(obj[sfa].pos, out.e, 12), memcpy(obj[sh].pos, out.w, 12);
+    memcpy(obj[sua].quat, out.q_ua, 16), memcpy(obj[sfa].quat, out.q_fa, 16), memcpy(obj[sh].quat, out.q_h, 16);
 
     /* Sync local[] ONLY for the 3 solved joints so every other bone keeps its exact animated local[] offset! */
     ik_sync_local(local, obj, b2s, par, m_bones, n_slots, bua);
@@ -500,9 +371,11 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     if (!s_logged_len[side])
     {
         s_logged_len[side] = true;
-        flog(VR_LOG, "ik: arm %c L1=%.3f L2=%.3f d=%.3f sub=%d S=(%.2f,%.2f,%.2f) W0=(%.2f,%.2f,%.2f)\n",
-             side ? 'R' : 'L', (double)L1, (double)L2, (double)d, g_ik_c.n_sub[side],
-             (double)S[0], (double)S[1], (double)S[2], (double)W0[0], (double)W0[1], (double)W0[2]);
+        flog(VR_LOG, "ik: arm %c knuckles %d sub=%d shoulder (%.2f,%.2f,%.2f) animated wrist (%.2f,%.2f,%.2f) -> (%.2f,%.2f,%.2f) "
+             "for a grip at (%.2f,%.2f,%.2f)\n",
+             side ? 'R' : 'L', (int)turned, g_ik_c.n_sub[side], (double)in.s[0], (double)in.s[1], (double)in.s[2],
+             (double)in.w[0], (double)in.w[1], (double)in.w[2], (double)out.w[0], (double)out.w[1], (double)out.w[2],
+             (double)grip[0], (double)grip[1], (double)grip[2]);
     }
     return true;
 }
@@ -513,15 +386,18 @@ struct ik_wpn_delta
     float old_pos[3];
     float new_pos[3];
     float dq[4]; /* world-space rotation delta: new_q * conj(old_q) */
+    float hand_q[4];          /* SKEL_R_Hand before the arms' solve, world */
+    float fing[3], down[3];   /* the hand's own axes in it (ik_hand_axes) */
+    bool have_axes;
     uint64_t ts;
 };
-static ik_wpn_delta g_ik_wpn_ring[2] = {};
+static ik_wpn_delta g_ik_wpn_ring[4] = {};
 static uint32_t g_ik_wpn_seq = 0;
 
 struct ik_cam_snap
 {
     float frame[16];
-    float base_fwd[3];
+    vr_pose head; /* the head pose that frame was turned and moved by (the tracker's space) */
     uint64_t ts;
 };
 
@@ -554,7 +430,7 @@ static bool ik_read_ped_mtx(uintptr_t ped, uintptr_t skel, const float *cam_fram
 
 /* Published by vr_cam_hook (before AER eye shift) so CPedDrawHandler::UpdateDrawData always has the latest head frame.
  * Strict 1.25 m guard prevents 3P->1P transition or reflection cameras from clobbering the FP head camera snapshot. */
-static void ik_cam_publish(const float *cam_frame, const float *base_fwd)
+static void ik_cam_publish(const float *cam_frame, const vr_pose &head)
 {
     if (!cam_frame || !g_vr_ik_on || !g_vr_view_fp)
         return;
@@ -568,10 +444,7 @@ static void ik_cam_publish(const float *cam_frame, const float *base_fwd)
     const uint32_t n = __atomic_load_n(&g_ik_cam_seq, __ATOMIC_RELAXED) + 1u;
     ik_cam_snap &dst = g_ik_cam_ring[n & 1u];
     memcpy(dst.frame, cam_frame, sizeof(dst.frame));
-    if (base_fwd)
-        memcpy(dst.base_fwd, base_fwd, sizeof(dst.base_fwd));
-    else
-        memcpy(dst.base_fwd, cam_frame + 4, sizeof(dst.base_fwd));
+    dst.head = head;
     dst.ts = tsc();
     __atomic_store_n(&g_ik_cam_seq, n, __ATOMIC_RELEASE);
 }
@@ -690,9 +563,12 @@ static void ik_apply_ped(uintptr_t ped)
             };
             /* Anatomical eye anchor: ~4 cm forward, ~22 cm above shoulder midpoint. */
             const float h_anat[3] = {Smid[0], Smid[1] + 0.04f, Smid[2] + 0.22f};
-            const float ex = H_obj[0] - h_anat[0], ey = H_obj[1] - h_anat[1], ez = H_obj[2] - h_anat[2];
-            if (ex * ex + ey * ey + ez * ez > 0.12f /* > 35 cm off anatomical eyes */)
-                memcpy(H_obj, h_anat, sizeof(H_obj));
+            /* a lean moves the eyes off it and the hands with them; past 60 cm it is a camera that is not at the head */
+            const float ev[3] = {H_obj[0] - h_anat[0], H_obj[1] - h_anat[1], H_obj[2] - h_anat[2]};
+            const float el = sqrtf(ik_dot3(ev, ev));
+            if (el > 0.60f)
+                for (int i = 0; i < 3; i++)
+                    H_obj[i] = h_anat[i] + ev[i] * (0.60f / el);
         }
     }
 
@@ -708,6 +584,20 @@ static void ik_apply_ped(uintptr_t ped)
         ik_qmul(ped_q, obj[wpn_s].quat, ph_old_q);
         ik_qnorm(ph_old_q);
     }
+    ik_wpn_delta wm = {};
+    {
+        const int16_t sh = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[1]), ki = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[1][0]),
+                      km = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[1][1]), kp = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[1][2]);
+        if (sh >= 0 && ki >= 0 && km >= 0 && kp >= 0)
+        {
+            float hq[4];
+            memcpy(hq, obj[sh].quat, 16);
+            ik_qnorm(hq);
+            wm.have_axes = ik_hand_axes(hq, obj[sh].pos, obj[ki].pos, obj[km].pos, obj[kp].pos, wm.fing, wm.down);
+            ik_qmul(ped_q, hq, wm.hand_q);
+            ik_qnorm(wm.hand_q);
+        }
+    }
 
     bool any = false;
     float dbg_tgt[2][3] = {}, dbg_w[2][3] = {};
@@ -716,24 +606,34 @@ static void ik_apply_ped(uintptr_t ped)
         s_last_ok[k] = false;
         if (!sa.ok[k])
             continue;
-        /* Sense head-local (+x right, +y up, -z fwd) -> world direction -> ped object space relative to H_obj. */
-        float rel_w[3], aim_w[3];
-        for (int c = 0; c < 3; c++)
+        /* The controller seen from the head this camera was drawn for (x right, y up, -z ahead), then through the
+         * camera's axes into the world and the ped's space. Not sa.c: that is from the last eye pair's head pose, and
+         * a turning head dragged the hands along by the difference */
+        float rel[3], hq[4], hc[4], f_h[3], u_h[3];
+        ik_qconj(cam.head.quat, hc);
+        const float dt[3] = {sa.pt[k][0] - cam.head.pos[0], sa.pt[k][1] - cam.head.pos[1], sa.pt[k][2] - cam.head.pos[2]};
+        ik_qrot(hc, dt, rel);
+        ik_qmul(hc, sa.qt[k], hq);
+        static const float FWD[3] = {0.0f, -0.25881905f, -0.96592583f}, UP[3] = {0.0f, 0.96592583f, -0.25881905f};
+        static_assert(SENSE_POINTER_DOWN == 15.0f, "FWD / UP are the controller's axes tipped by it");
+        ik_qrot(hq, UP, u_h);
+        if (k == 1)
+            ik_qrot(hc, sa.aim_trk, f_h);
+        else
+            ik_qrot(hq, FWD, f_h);
+        const float *const src[3] = {rel, f_h, u_h};
+        float dst_o[3][3];
+        for (int v = 0; v < 3; v++)
         {
-            rel_w[c] = sa.c[k][0] * cam_frame[c] + (-sa.c[k][2]) * cam_frame[4 + c] + sa.c[k][1] * cam_frame[8 + c];
-            const float *ad = k == 1 ? sa.aim_dir : (sa.two_handed ? sa.aim_dir : sa.hf[0]);
-            aim_w[c] = ad[0] * cam_frame[c] + (-ad[2]) * cam_frame[4 + c] + ad[1] * cam_frame[8 + c];
+            float wv[3];
+            for (int c = 0; c < 3; c++)
+                wv[c] = src[v][0] * cam_frame[c] - src[v][2] * cam_frame[4 + c] + src[v][1] * cam_frame[8 + c];
+            for (int r = 0; r < 3; r++)
+                dst_o[v][r] = ik_dot3(wv, &mp[r * 4]);
         }
-        float w_obj[3], aim_obj[3];
-        for (int r = 0; r < 3; r++)
-        {
-            w_obj[r] = H_obj[r] + rel_w[0] * mp[r * 4] + rel_w[1] * mp[r * 4 + 1] + rel_w[2] * mp[r * 4 + 2];
-            aim_obj[r] = aim_w[0] * mp[r * 4] + aim_w[1] * mp[r * 4 + 1] + aim_w[2] * mp[r * 4 + 2];
-        }
-        if (ik_norm3(aim_obj) < 1e-4f)
-            continue;
+        const float w_obj[3] = {H_obj[0] + dst_o[0][0], H_obj[1] + dst_o[0][1], H_obj[2] + dst_o[0][2]};
         dbg_tgt[k][0] = w_obj[0], dbg_tgt[k][1] = w_obj[1], dbg_tgt[k][2] = w_obj[2];
-        if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, aim_obj))
+        if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, dst_o[1], dst_o[2]))
         {
             const int16_t sh = b2s[g_ik_c.h[k]];
             s_last_w[k][0] = obj[sh].pos[0], s_last_w[k][1] = obj[sh].pos[1], s_last_w[k][2] = obj[sh].pos[2];
@@ -754,7 +654,8 @@ static void ik_apply_ped(uintptr_t ped)
             ik_qmul(ph_new_q, ph_old_qi, dq);
             ik_qnorm(dq);
             const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_RELAXED) + 1u;
-            ik_wpn_delta &wd = g_ik_wpn_ring[wn & 1u];
+            ik_wpn_delta &wd = g_ik_wpn_ring[wn & 3u];
+            wd = wm;
             memcpy(wd.old_pos, ph_old_w, 12);
             memcpy(wd.new_pos, ph_new_w, 12);
             memcpy(wd.dq, dq, 16);
@@ -791,11 +692,16 @@ static inline void ik_maybe_apply_entity(void *entity)
     if ((uintptr_t)entity != ped || !ik_heap(ped))
         return;
     __atomic_fetch_add(&g_vr_ik_ped_hits, 1u, __ATOMIC_RELAXED);
-    if (__atomic_exchange_n(&g_ik_busy, 1u, __ATOMIC_ACQUIRE) == 0u)
+    /* one thread solves; another drawing the player at the same time waits for it (tens of microseconds) instead of
+     * reading a half-moved arm. Bounded: a stuck holder costs a late arm, never the game */
+    for (uint32_t spin = 0; __atomic_exchange_n(&g_ik_busy, 1u, __ATOMIC_ACQUIRE) != 0u; spin++)
     {
-        ik_apply_ped(ped);
-        __atomic_store_n(&g_ik_busy, 0u, __ATOMIC_RELEASE);
+        if (spin > 20000u)
+            return;
+        __builtin_ia32_pause();
     }
+    ik_apply_ped(ped);
+    __atomic_store_n(&g_ik_busy, 0u, __ATOMIC_RELEASE);
 }
 
 static uint64_t ik_ped_dh_hook(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6)
@@ -821,10 +727,21 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
     float saved_mtx[16];
     if (g_vr_ik_on && g_vr_ik_active && entity && (*(const volatile uint8_t *)((uintptr_t)entity + 0x30u) == 4u))
     {
+        { /* near the player: the arms first, if this frame's are not done yet (a weapon can be drawn before the ped) */
+            const uintptr_t ped = (uintptr_t)*(const volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+            if (ik_heap(ped))
+            {
+                const volatile float *const a = (const volatile float *)((uintptr_t)entity + 0x70u);
+                const volatile float *const b = (const volatile float *)(ped + 0x70u);
+                const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+                if (x * x + y * y + z * z < 4.0f)
+                    ik_maybe_apply_entity((void *)ped);
+            }
+        }
         const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_ACQUIRE);
         if (wn)
         {
-            const ik_wpn_delta wd = g_ik_wpn_ring[wn & 1u];
+            const ik_wpn_delta wd = g_ik_wpn_ring[wn & 3u];
             if (wd.ts && TSC_NS(wd.ts, tsc()) < 80000000ull)
             {
                 const uintptr_t oskel = ik_entity_skeleton((uintptr_t)entity);
@@ -842,6 +759,20 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                     if (isfinite(d2) && d2 < 0.0625f /* 25 cm */)
                     {
                         memcpy(saved_mtx, m, sizeof(saved_mtx));
+                        if (wd.have_axes)
+                        { /* how the gun lies in the hand, for the next solve (within 37 degrees of the fingers) */
+                            ik_grip g = {};
+                            const float top[3] = {-wd.down[0], -wd.down[1], -wd.down[2]};
+                            if (ik_object_axis(m, wd.hand_q, wd.fing, 0.80f, g.barrel))
+                            {
+                                g.have_top = ik_object_axis(m, wd.hand_q, top, 0.70f, g.top) &&
+                                             fabsf(ik_dot3(g.top, g.barrel)) < 0.3f;
+                                g.ts = tsc();
+                                const uint32_t gn = __atomic_load_n(&g_ik_grip_seq, __ATOMIC_RELAXED) + 1u;
+                                g_ik_grip[gn & 1u] = g;
+                                __atomic_store_n(&g_ik_grip_seq, gn, __ATOMIC_RELEASE);
+                            }
+                        }
                         float nm[16];
                         memcpy(nm, m, sizeof(nm));
                         for (int r = 0; r < 3; r++)

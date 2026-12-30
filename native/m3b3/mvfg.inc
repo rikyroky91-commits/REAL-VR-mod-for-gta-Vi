@@ -1269,7 +1269,11 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_head.applied = g_fg_head.on && g_fg_block_vfov > 0.0f;
     if (g_fg_head.applied)
     {
-        pc.hud_mask |= 32u; /* bit 5: HEAD (mvfg.comp head_map) */
+#if G6_VR
+        /* AER reads the motion as the game wrote it, from B's picture into A's (vrstereo.comp), and generates nothing */
+        if (!g_fg_aer_skip_gen)
+#endif
+            pc.hud_mask |= 32u; /* bit 5: HEAD (mvfg.comp head_map) */
         memcpy(pc.q_ab, g_fg_head.q_ab, sizeof(pc.q_ab));
         pc.tan_[1] = tanf(0.5f * g_fg_block_vfov);
         pc.tan_[0] = pc.tan_[1] * (float)FG_RW / (float)FG_RH;
