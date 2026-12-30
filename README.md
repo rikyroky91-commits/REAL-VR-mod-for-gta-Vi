@@ -100,7 +100,7 @@ Do not send payloads while the game is running. If VR does not start, the notifi
 
 ### Your body is the inventory
 
-<p align="center"><img src="docs/img/holsters.png" width="820" alt="Where each weapon is carried"></p>
+<p align="center"><img src="docs/img/holster-map.png" width="820" alt="Where each weapon is carried"></p>
 
 Reach there and close your hand (`L1` or `R1`). Reach for the same place again to put the weapon away. Whichever hand
 draws it, the weapon goes to the right hand, where the game holds it.
