@@ -691,7 +691,7 @@ vec2 baseline()
     return vec2(cos(a), -sin(a));
 }
 // UI OVER THE WORLD (pc.phase bit 6, phase 0: vr.inc, while the UI layer is mapped and the game runs;
-// /data/vivr/ps5-fg-vr-ui-depth-off leaves it out). The game draws its prompts, markers and subtitles into the UI layer
+// /data/truevr/ps5-fg-vr-ui-depth-off leaves it out). The game draws its prompts, markers and subtitles into the UI layer
 // with no depth, so each of their pixels took the depth of whatever was under it, and a nearer edge beside them, moved
 // by its larger disparity, slid over the text in one eye (owner 2026-12-06: "In game contextual UI renders too close to
 // object so edges cover text"). A texel the UI covers - or lies within 16 4K px of it, so the gaps in and between the

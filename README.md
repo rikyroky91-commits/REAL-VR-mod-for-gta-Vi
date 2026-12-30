@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/img/banner.jpg" alt="TRUE VR mod for GTA 6"></p>
 
 <p align="center">
-  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/rikyroky91-commits/REAL-VR-mod-for-gta-Vi?style=for-the-badge&label=Download&color=ff4f8b" alt="Download the latest release"></a>
+  <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/rikyroky91-commits/TRUE-VR-mod-for-GTA-6?style=for-the-badge&label=Download&color=ff4f8b" alt="Download the latest release"></a>
   <img src="https://img.shields.io/badge/Game-PPSA01547_%C2%B7_01.003.001-7b5cff?style=for-the-badge" alt="Game: PPSA01547, version 01.003.001">
   <img src="https://img.shields.io/badge/Firmware-14.42-7b5cff?style=for-the-badge" alt="PS5 firmware 14.42">
   <img src="https://img.shields.io/badge/Tested_on-PS5_Pro_only-ffb35c?style=for-the-badge" alt="Tested on PS5 Pro only">
@@ -76,7 +76,7 @@ Download `vr-enable-eu.elf` and `ps5-vi-vr-eu.elf` from the [latest release](../
 
 1. Close the game.
 2. Send `vr-enable-eu.elf` to the console. It marks the game as a PS VR2 title, after backing up the system's app
-   database to `/data/vivr/ps5-vi-vr/`.
+   database to `/data/truevr/ps5-vi-vr/`.
 
 **Every time you play**
 
@@ -182,7 +182,7 @@ Every setting is in [docs/SETTINGS.md](docs/SETTINGS.md); how it works is in
 
 ## Where it stands
 
-**v2.1.1 passed its tests on a PC, including its shaders on a real GPU, but has not been in a headset yet.** The build
+**v2.1.2 passed its tests on a PC, including its shaders on a real GPU, but has not been in a headset yet.** The build
 in the clips is the one before it. New in this version:
 
 - Near objects: the second outline is gone, and what a hand uncovers comes from what was really there
@@ -190,6 +190,7 @@ in the clips is the one before it. New in this version:
 - An empty holster tries the other pistol slot by itself
 - Resting hands stay on the wheel, and the gun stays in the palm while it is put away
 - First person comes back only once the car moves
+- The mod's folder on the console is now `/data/truevr/`: settings start from their defaults
 
 Built and tested on a PC, not yet confirmed in play: reloading by hand, the two-handed hold, grabbing, blocking and the
 aircraft stick.
@@ -199,7 +200,7 @@ unconfirmed, busy places can judder, and the game can crash now and then. More i
 [known issues](docs/MANUAL.md#known-issues).
 
 **Found a bug?** Open an [issue](../../issues) with your console model, what you did, and `ps5-vr.txt`,
-`ps5-fg-loader.txt` and `ps5-fg-loader-prev.txt` from `/data/vivr/`.
+`ps5-fg-loader.txt` and `ps5-fg-loader-prev.txt` from `/data/truevr/`.
 
 ## Build it
 
@@ -208,9 +209,7 @@ the design is in [VR-DESIGN.md](VR-DESIGN.md).
 
 ## Rights and credits
 
-The code is under [GPL-3.0](LICENSE). It is a derived work of [thenayr/vivr](https://github.com/thenayr/vivr) and
-[Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg); everyone it owes something to is in
-[docs/CREDITS.md](docs/CREDITS.md).
+The code is under [GPL-3.0](LICENSE). The projects it uses are listed in [docs/CREDITS.md](docs/CREDITS.md).
 
 The **TRUE VR** name, logo, icons, artwork and this page's text are not covered by that licence and may not be reused
 without written permission. Anyone redistributing the code, changed or not, must publish the source under the same
@@ -219,3 +218,7 @@ licence, keep the notices and not present it as their own. The terms are in [NOT
 **Unofficial.** Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive or Sony Interactive
 Entertainment. Trademarks and game footage belong to their owners. The mod changes a running game on a modified console:
 it can crash, damage saves or put an account at risk. You use it at your own risk, without warranty.
+
+## Thanks
+
+Thanks to **[thenayr](https://github.com/thenayr/vivr)**, whose open-source VR mod this one is derived from.

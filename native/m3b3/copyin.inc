@@ -4,7 +4,7 @@
  * median, 7.4 ms max, a real frame). Ported from upstream ps5-mvfg a788fb3 ('Latency: the frame copy-in on the GPU'),
  * stripped to the copy itself - NOT upstream's early timing (early.inc) nor its three-core CPU copies.
  *
- * ON by default since c117 (2026-12-07, owner's choice after the console A/B below); /data/vivr/ps5-fg-gpucopy-off
+ * ON by default since c117 (2026-12-07, owner's choice after the console A/B below); /data/truevr/ps5-fg-gpucopy-off
  * (present) = the worker's CPU copy, as before c116. Read live (copyin_poll) and each block decides on its own, so the
  * switch is safe to flip between blocks - the first thing to try if a picture or timing regression appears.
  *
@@ -18,7 +18,7 @@
  * display buffer and the ring image have the same tiled 4K layout, which is why the CPU copy is a plain memcpy, so the
  * shader copies raw 16-byte words - 10-bit (HDR) 2:10:10:10 words included, with no conversion.
  *
- * Ordering (VIVR keeps its existing late-timing copy flag; this does not touch it): the copyin is recorded first in
+ * Ordering (TRUE VR keeps its existing late-timing copy flag; this does not touch it): the copyin is recorded first in
  * the block's command buffer, so ps5vk_ps5_build_inline wraps the whole block - the copyin included - behind the wait
  * for copy_flag >= seq. The worker raises that flag (raise_copy_flag) only after the ring image's last reader is done
  * (present seq-3) and its output set is free (present seq-2), exactly as it gated the CPU copy. The chain runs in the
@@ -30,7 +30,7 @@
 #include "copyin_spv.h"
 
 #define CI_CACHE 8 /* the game's 2 display buffers, 3 ring images, and room for a re-registration */
-#define CI_LOG VIVR_DIR "ps5-worker.txt"
+#define CI_LOG TRUEVR_DIR "ps5-worker.txt"
 
 struct ci_buf
 {
@@ -40,8 +40,8 @@ struct ci_buf
 };
 
 static bool g_ci_ready = false;
-static volatile bool g_ci_on = true; /* default ON (c117): the CPU copy only with /data/vivr/ps5-fg-gpucopy-off */
-#define CI_OFF_FLAG VIVR_DIR "ps5-fg-gpucopy-off"
+static volatile bool g_ci_on = true; /* default ON (c117): the CPU copy only with /data/truevr/ps5-fg-gpucopy-off */
+#define CI_OFF_FLAG TRUEVR_DIR "ps5-fg-gpucopy-off"
 static VkDevice g_ci_device = VK_NULL_HANDLE;
 static VkPipeline g_ci_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_ci_playout = VK_NULL_HANDLE;
@@ -52,7 +52,7 @@ static ci_buf g_ci_bufs[CI_CACHE] = {};
 static uint32_t g_ci_next = 0;
 static uint64_t g_ci_blocks = 0, g_ci_fallbacks = 0, g_ci_buffers_made = 0, g_ci_failures = 0, g_ci_switches = 0;
 
-/* the driver's borrowed-memory entry point (patch_driver_memory_at.py). Weak: VIVR's default (non-zero-copy) build
+/* the driver's borrowed-memory entry point (patch_driver_memory_at.py). Weak: TRUE VR's default (non-zero-copy) build
  * never referenced it before, and a driver without it must still link - then the symbol is null and the CPU copies. */
 extern "C" VkResult ps5vk_ps5_memory_at(VkDevice device, void *address, uint64_t bytes, VkDeviceMemory *out)
     __attribute__((weak));
@@ -165,7 +165,7 @@ static VkBuffer copyin_buffer(uintptr_t addr)
 
 /* one g_buf_bytes copy from src to dst on the GPU, then a barrier; false (nothing recorded) when it cannot be made.
  * The dispatch is counted (g_blk_dispatches) and ends the BLK_COPYIN stage, so vr.inc's GPU clock (while
- * /data/vivr/ps5-fg-vr-timing exists) times it as the block's first stage, like every other. */
+ * /data/truevr/ps5-fg-vr-timing exists) times it as the block's first stage, like every other. */
 static bool ci_copy(VkCommandBuffer cmd, const void *src, void *dst)
 {
     if (!g_ci_ready || !src || !dst || (g_buf_bytes & 15u) != 0)
@@ -229,7 +229,7 @@ static void copyin_poll(void)
 
 static void copyin_counters_append(void)
 {
-    flog(VIVR_DIR "ps5-lsfg-run.txt",
+    flog(TRUEVR_DIR "ps5-lsfg-run.txt",
          "copyin: %s %s | gpu blocks %llu cpu fallbacks %llu failures %llu buffers %llu switches %llu\n",
          g_ci_ready ? "ready" : "UNAVAILABLE", g_ci_on ? "GPU" : "CPU",
          (unsigned long long)g_ci_blocks, (unsigned long long)g_ci_fallbacks, (unsigned long long)g_ci_failures,

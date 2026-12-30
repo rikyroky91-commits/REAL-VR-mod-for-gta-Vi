@@ -11,7 +11,7 @@
  *      calls it only while it draws the world (not in menus or loading, HANDOFF item 53). ~16 calls/s for 5 s in a row
  *      = in the world. Then the slot is put back (mvview checks it holds the original) - the stub stays, unused;
  *   5. m3b3c_main (part_m3b3c.c = m3b3c.c unchanged): load the module into the same pid.
- * Progress: stdout/klog ("ps5-fg:") and /data/vivr/ps5-fg-loader.txt.
+ * Progress: stdout/klog ("ps5-fg:") and /data/truevr/ps5-fg-loader.txt.
  */
 #include <errno.h>
 #include <dirent.h>
@@ -38,8 +38,8 @@
 #include "alloc_shared.h"
 #include "proc_write.h"
 
-#include "../vivr_dir.h"
-#include "../vivr_dirs.inc"
+#include "../truevr_dir.h"
+#include "../truevr_dirs.inc"
 
 int m2inj_main(void);
 extern int m2inj_wait_launch_s; /* m2inj.c: seconds to wait for the launch, < 0 = no limit */
@@ -61,14 +61,14 @@ int m3b3c_main(void);
 #define VA_COUNT 0x0e6e2fe8u
 _Static_assert(0x0e6e2e00u + 0xd8u <= VA_COUNT && VA_COUNT + 8u <= 0x0e6e3000u,
                "the world-wait counter is not between MV_PUB_ADDR and alloc_shared");
-#define LOG_PATH VIVR_DIR "ps5-fg-loader.txt"
-#define LOG_PREV VIVR_DIR "ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
+#define LOG_PATH TRUEVR_DIR "ps5-fg-loader.txt"
+#define LOG_PREV TRUEVR_DIR "ps5-fg-loader-prev.txt" /* the last report, kept when a new one starts (a crash before the module
                                                    * loaded leaves its code-area lines there) */
 /* the auto-launcher (native/auto) writes AUTOARM_FLAG right before it sends this payload with the game closed: then the
  * launch is awaited with no time limit. ARMED_LOCK holds the pid of the payload that is waiting, so a second one (a
  * manual send while the launcher has one armed) refuses instead of hooking the same launch twice. */
-#define AUTOARM_FLAG VIVR_DIR "ps5-fg-autoarm"
-#define ARMED_LOCK VIVR_DIR "ps5-fg-armed.pid"
+#define AUTOARM_FLAG TRUEVR_DIR "ps5-fg-autoarm"
+#define ARMED_LOCK TRUEVR_DIR "ps5-fg-armed.pid"
 #ifndef ONE_60
 #define ONE_60 0 /* build.sh VARIANT=60: the 30->60 Lossless Scaling module (m3b3c.elf 9ee710a7) */
 #endif
@@ -225,16 +225,16 @@ static void sleep_ms(long ms) {
     struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
     nanosleep(&ts, NULL);
 }
-/* A DEBUGGER PAYLOAD (upstream 6a97aa5 + path fix 0566bcc, adapted to VIVR_DIR). Other tools write into the game through
+/* A DEBUGGER PAYLOAD (upstream 6a97aa5 + path fix 0566bcc, adapted to TRUEVR_DIR). Other tools write into the game through
  * ps5debug (port 744) at the moment the game's world appears - the same moment this payload loads frame generation. Both
  * at once closed the game at launch on a PS5 Pro 13.00, 2 of 2: the debugger's memory request into the game failed and
  * the module's shader-compile thread went on at address 0 right after a write(). Sent after frame generation was on it
  * was fine, and so was the same order with frame generation off. So while the debugger's port is taken, frame generation
- * loads DBG_WAIT_S after the world, when such a tool has finished; VIVR_DIR "ps5-fg-nodbgwait" loads it at once. The
+ * loads DBG_WAIT_S after the world, when such a tool has finished; TRUEVR_DIR "ps5-fg-nodbgwait" loads it at once. The
  * port is tested by binding it, not by connecting: the debugger never sees us. */
 #define DBG_PORT 744
 #define DBG_WAIT_S 25
-#define NODBGWAIT_FLAG VIVR_DIR "ps5-fg-nodbgwait"
+#define NODBGWAIT_FLAG TRUEVR_DIR "ps5-fg-nodbgwait"
 static __attribute__((unused)) int debugger_port_taken(void) { /* unused in a CONTROL build (it loads no module) */
     const int s = socket(AF_INET, SOCK_STREAM, 0);
     if (s < 0)
@@ -609,8 +609,8 @@ static void sensors_finish(void) {
 #endif
 
 /* The PSVR2 gate's request and answer (av_gate_service below; vr.inc vr_av_gate) */
-#define AV_REQ VIVR_DIR "ps5-fg-vr-av"
-#define AV_ACK VIVR_DIR "ps5-fg-vr-av-ok"
+#define AV_REQ TRUEVR_DIR "ps5-fg-vr-av"
+#define AV_ACK TRUEVR_DIR "ps5-fg-vr-av-ok"
 #if !ONE_CONTROL
 /* VR step 3 (reg_shared.h VR_VA_CAM_*): the jump into the camera stub. Inert until the module arms the slot, so it goes
  * in for every launch; a site or stub place not as expected leaves the game untouched (head tracking then stays off).
@@ -738,12 +738,12 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
     const uint64_t aim_magic = VR_AIM_OK_MAGIC;
     if (aim_in && wr(pid, base + VR_VA_AIM_OK, &aim_magic, 8) == 0)
         out("head tracking: aim hook in (site %#x -> stub %#lx, slot %#x; the module arms it unless "
-            "/data/vivr/ps5-fg-vr-head-aim says 0)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
+            "/data/truevr/ps5-fg-vr-head-aim says 0)\n", VR_VA_AIM_SITE, (unsigned long)(aim - base), VR_VA_AIM_SLOT);
     else if (aim_ok)
         out("head tracking: could not write the aim site or its marker: aim stays the game's\n");
     const uint64_t look_magic = VR_LOOK_OK_MAGIC;
     if (look_in && wr(pid, base + VR_VA_LOOK_OK, &look_magic, 8) == 0)
-        out("head tracking: look hook in (site %#x -> stub %#lx, slot %#x; armed while /data/vivr/ps5-fg-vr-head-aim "
+        out("head tracking: look hook in (site %#x -> stub %#lx, slot %#x; armed while /data/truevr/ps5-fg-vr-head-aim "
             "says 6)\n", VR_VA_LOOK_SITE, (unsigned long)(look - base), VR_VA_LOOK_SLOT);
     else if (look_ok)
         out("head tracking: could not write the look site or its marker: the look hook stays out\n");
@@ -753,7 +753,7 @@ static void install_cam_hook(pid_t pid, uintptr_t base) {
         return;
     }
     out("head tracking: camera hook in (site %#x -> stub %#lx, slot %#x; the module arms it while "
-        "/data/vivr/ps5-fg-vr-head exists)\n", VR_VA_CAM_SITE, (unsigned long)(stub - base), VR_VA_CAM_SLOT);
+        "/data/truevr/ps5-fg-vr-head exists)\n", VR_VA_CAM_SITE, (unsigned long)(stub - base), VR_VA_CAM_SLOT);
 }
 
 /* The PSVR2 gate (VR-DESIGN.md §6 step 1, "Gate B"): SceSysAvControl.elf (image at VA 0x400000) decides which
@@ -953,7 +953,7 @@ static void av_gate_service(int game_running) {
  * emptied their folder (its time 3 minutes before the new files' at the next room setup). Copied only; nothing is
  * written back (a restore would be a separate step). A set the tracker writes during the copy is not kept */
 #define VR_ROOM_SRC "/system_data/priv/vrtracker2/nobackup"
-#define VR_ROOM_DST VIVR_DIR "ps5-fg-vr-room"
+#define VR_ROOM_DST TRUEVR_DIR "ps5-fg-vr-room"
 static void vr_room_backup(void) {
     static const char *const F[] = {"SceMapDb.bin", "SceBoundaryDb.bin", "SceBoundaryMeta.bin"};
     enum { N = sizeof(F) / sizeof(F[0]) };
@@ -1009,7 +1009,7 @@ static void vr_room_backup(void) {
  * PlayStation VR2" screen (console 2026-12-04, a launch with the headset unplugged). A game not marked as a PS VR2 app
  * (patches.inc gp_vr_launch) is "0" too: Hmd2 refuses it. Written at the launch and every 2 s while the game runs, so
  * plugging it in mid-game still starts VR */
-#define VR_HMD_FILE VIVR_DIR "ps5-fg-vr-hmd"
+#define VR_HMD_FILE TRUEVR_DIR "ps5-fg-vr-hmd"
 static void vr_hmd_note(void) {
     static int last = -1;
     static uint64_t next_ms = 0;
@@ -1060,7 +1060,7 @@ static int switch_is_normal(const char *sw) {
     return 0;
 }
 static void report_switches(void) {
-    DIR *d = opendir(VIVR_DIR_NAME);
+    DIR *d = opendir(TRUEVR_DIR_NAME);
     if (!d)
         return;
     char list[512];
@@ -1079,13 +1079,13 @@ static void report_switches(void) {
     }
     closedir(d);
     if (n)
-        out("NOTE: diagnostic switches are set in " VIVR_DIR_NAME " (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
+        out("NOTE: diagnostic switches are set in " TRUEVR_DIR_NAME " (ps5-fg-*):%s - remove them with setup_console.py --flags clear "
             "<name> unless you mean to test them\n", list);
 }
 
 int main(void) {
     (void)rename(LOG_PATH, LOG_PREV); /* the last report kept aside, this one starts fresh */
-    vivr_dirs(); /* VIVR_DIR and the FM radio's marker (vivr_dirs.inc) */
+    truevr_dirs(); /* TRUEVR_DIR and the FM radio's marker (truevr_dirs.inc) */
     proc_set_name(ONE_PROC_NAME); /* listed (and endable) in a payload manager; how a newer send finds this one */
     signal(SIGPIPE, SIG_IGN); /* a dropped 9021 client must not kill us mid-run */
     (void)unlink(AV_REQ); /* no request from an earlier session */
@@ -1101,7 +1101,7 @@ int main(void) {
 #if ONE_TESTER
     if (!tester_dll_ok()) {
 #if ONE_60
-        why("Lossless Scaling's frame generation needs its Lossless.dll (3.2.2.0) in " VIVR_DIR "ps5-lsfg");
+        why("Lossless Scaling's frame generation needs its Lossless.dll (3.2.2.0) in " TRUEVR_DIR "ps5-lsfg");
         out("Lossless Scaling's frame generation needs it: nothing done.\nps5-fg: done\n");
         return 1;
 #else
@@ -1144,7 +1144,7 @@ int main(void) {
             snprintf(msg, sizeof(msg), "Frame generation: the firmware version could not be read.\nNothing was changed.");
         } else {
             out("This build refuses untested firmware (%#x has no row in fw_profiles.h). Nothing was written into the "
-                "game. To help add it, run fwprobe.elf twice and post both " VIVR_DIR "ps5-fwprobe-*.txt files (README, \"To "
+                "game. To help add it, run fwprobe.elf twice and post both " TRUEVR_DIR "ps5-fwprobe-*.txt files (README, \"To "
                 "add one\").\nps5-fg: done\n", fw);
             snprintf(msg, sizeof(msg), "Frame generation: firmware %x.%02x is not supported by this build.\nNothing was "
                      "changed.", (fw >> 24) & 0xff, (fw >> 16) & 0xff);

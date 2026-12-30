@@ -13,19 +13,19 @@
  * that is not an aircraft (wheel_apply; aircraft are the flight stick's): the angle as the left stick's X, the
  * accelerator as R2, the brake as L2, its buttons passed on. The DualSense keeps working.
  * Force feedback: GTA sends none, so a G29 keeps the stiff centring spring it powers up with. The launcher sets the
- * spring itself over USB (native/auto/wheel_usb.inc, /data/vivr/ps5-fg-wheel-spring). GTA's process cannot: libScePad
+ * spring itself over USB (native/auto/wheel_usb.inc, /data/truevr/ps5-fg-wheel-spring). GTA's process cannot: libScePad
  * refuses it output reports for the wheel's handle (scePadOutputReport -> 0x80920101; TODO.md, driving wheel step 3).
- * /data/vivr/ps5-fg-wheel-off: no wheel. /data/vivr/ps5-fg-wheel: its data logged (changes only) to
- * /data/vivr/ps5-wheel.txt while the file is there. /data/vivr/ps5-fg-wheel-range: how far the wheel turns, lock to
- * lock, for full steering (degrees, 90 .. 1080, default 360). /data/vivr/ps5-fg-wheel-deadzone: where the smallest
+ * /data/truevr/ps5-fg-wheel-off: no wheel. /data/truevr/ps5-fg-wheel: its data logged (changes only) to
+ * /data/truevr/ps5-wheel.txt while the file is there. /data/truevr/ps5-fg-wheel-range: how far the wheel turns, lock to
+ * lock, for full steering (degrees, 90 .. 1080, default 360). /data/truevr/ps5-fg-wheel-deadzone: where the smallest
  * turn starts on the stick, % of its travel (0 .. 50, default 0; owner 2026-12-05: small turns did nothing - GTA's
  * own stick dead zone), the rest of the turn scaled into what is left ---- */
-#define WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-wheel-off"
-#define WHEEL_LOG_FLAG VIVR_DIR "ps5-fg-wheel"
+#define WHEEL_OFF_FLAG TRUEVR_DIR "ps5-fg-wheel-off"
+#define WHEEL_LOG_FLAG TRUEVR_DIR "ps5-fg-wheel"
 #define WHEEL_PAD_STICK 40 /* the DualSense's left stick this far from centre (of 128) keeps its X (wheel_apply) */
-#define WHEEL_LOG VIVR_DIR "ps5-wheel.txt"
-#define WHEEL_RANGE_FLAG VIVR_DIR "ps5-fg-wheel-range"
-#define WHEEL_DEAD_FLAG VIVR_DIR "ps5-fg-wheel-deadzone"
+#define WHEEL_LOG TRUEVR_DIR "ps5-wheel.txt"
+#define WHEEL_RANGE_FLAG TRUEVR_DIR "ps5-fg-wheel-range"
+#define WHEEL_DEAD_FLAG TRUEVR_DIR "ps5-fg-wheel-deadzone"
 #define WHEEL_CLASS 6
 #define WHEEL_RANGE_DEFAULT 360.0f
 extern "C" int32_t scePadDeviceClassGetExtendedInformation(int32_t handle, void *info);
@@ -54,12 +54,12 @@ static bool wheel_wanted(void)
 }
 /* the red dial and + / - (console 2026-12-05, c113g: the pad data's device-unique data, its last byte d[0x77] - 0x04
  * clockwise, 0x02 anticlockwise, 0x01 pressed, + 0x10, - 0x08; each dial click a short pulse, so a quick turn can fall
- * between reads). The dial steps the rumble (/data/vivr/ps5-fg-wheel-rumble) up / down through the menu row's values
+ * between reads). The dial steps the rumble (/data/truevr/ps5-fg-wheel-rumble) up / down through the menu row's values
  * (no switch: the launcher's 30 %), which the launcher shows on the RPM lights (native/auto/wheel_usb.inc); + / - the
  * seated eye height (vr.inc vr_seat_step; owner 2026-12-05 - the spring is the menu's alone now). A press of the dial
  * is the horn (wheel_keys) */
-#define WHEEL_RUMBLE_FLAG VIVR_DIR "ps5-fg-wheel-rumble"
-#define WHEEL_SPRING_FLAG VIVR_DIR "ps5-fg-wheel-spring"
+#define WHEEL_RUMBLE_FLAG TRUEVR_DIR "ps5-fg-wheel-rumble"
+#define WHEEL_SPRING_FLAG TRUEVR_DIR "ps5-fg-wheel-spring"
 /* the dial's press last seen (tsc; the hotas reader thread writes it, the game's pad read uses it) */
 static volatile uint64_t g_wheel_horn_t = 0;
 static void win_toggle(void); /* below, with the radio */
@@ -69,8 +69,8 @@ static void ad_toggle(void);
  * unstable; default OFF): the game crashed twice after a windows-down (owner 2026-12-06, c114b and c114h, SIGBUS, the
  * cause not found). Auto Drive on the L2 button (ad_toggle), only with WHEEL_AUTODRIVE_FLAG, no menu row: its drive
  * task left the car standing (0.0 m in 3 s, c114m) and the player unable to get out until the game was closed */
-#define WHEEL_WINDOWS_FLAG VIVR_DIR "ps5-fg-wheel-windows"
-#define WHEEL_AUTODRIVE_FLAG VIVR_DIR "ps5-fg-wheel-autodrive"
+#define WHEEL_WINDOWS_FLAG TRUEVR_DIR "ps5-fg-wheel-windows"
+#define WHEEL_AUTODRIVE_FLAG TRUEVR_DIR "ps5-fg-wheel-autodrive"
 static volatile bool g_win_on = false, g_ad_on = false; /* wheel_poll */
 /* the vehicle Auto Drive drives (ad_tick), 0 none: wheel_apply keeps the wheel's steering and pedals from the game
  * while it is the player's, until the driver takes over (AD_TAKE of the turn, or a pedal) or the waypoint is gone -
@@ -103,10 +103,10 @@ static void ad_note(unsigned code);
  * 2026-12-06, c114f; its flag, component 18 +0x10 bit 7, was set as by its own native). Only with g_eng_push: the
  * menu's Force push to start (Peripherals; ON = WHEEL_PUSH_OFF_FLAG absent; OFF: an R2 off is GTA's, the gas starts
  * it again) */
-#define WHEEL_PUSH_OFF_FLAG VIVR_DIR "ps5-fg-wheel-push-start-off"
+#define WHEEL_PUSH_OFF_FLAG TRUEVR_DIR "ps5-fg-wheel-push-start-off"
 static volatile bool g_eng_push = true; /* wheel_poll */
 /* the roof probe's switch (roof_tick), read by wheel_poll */
-#define ROOF_PROBE_FLAG VIVR_DIR "ps5-fg-roof-probe"
+#define ROOF_PROBE_FLAG TRUEVR_DIR "ps5-fg-roof-probe"
 static volatile bool g_roof_on = false;
 static volatile uint64_t g_eng_off_veh = 0;
 struct wheel_steps
@@ -588,7 +588,7 @@ static void radio_step(int dir)
  * +0x10, 0x18-byte entries {name hash, text key, icon key ..}) - or "#N name", N the station's place on the wheel from
  * 1, for a station whose key has no line. No file: RADIO_DEFAULT. Neither: "station N". The wheel's keys are logged once a game (the first
  * change), to turn places into keys. Read on each change (the hotas reader thread; a small file) */
-#define RADIO_NAMES VIVR_DIR "ps5-radio-names.txt"
+#define RADIO_NAMES TRUEVR_DIR "ps5-radio-names.txt"
 static char g_radio_name[64];                  /* the hotas reader thread writes it, then g_radio_name_seq */
 static volatile uint32_t g_radio_name_seq = 0; /* vr.inc shows g_radio_name on each change */
 /* the station's text key (the UI table's), 0 none */
@@ -1059,7 +1059,7 @@ static void ad_note_log(void)
 #define ROOF_C16_VA 0x65b8c0ull
 #define ROOF_C26_VA 0xda9cf0ull
 #define ROOF_MS 250u
-#define ROOF_LOG VIVR_DIR "ps5-roof.txt"
+#define ROOF_LOG TRUEVR_DIR "ps5-roof.txt"
 struct roof_snap
 {
     uint64_t veh;
@@ -1127,12 +1127,12 @@ static void roof_note_log(void)
          (unsigned long long)r.veh, r.has16, r.count, r.target, r.aux, (double)r.prog, (double)r.lo, (double)r.hi,
          r.has26, r.c26n, r.c26s);
 }
-/* the radio probe, /data/vivr/ps5-fg-radio-log -> /data/vivr/ps5-radio.txt (read only, the hotas reader thread, 4
+/* the radio probe, /data/truevr/ps5-fg-radio-log -> /data/truevr/ps5-radio.txt (read only, the hotas reader thread, 4
  * times a second): the wheel's stations once, then a line on each change and every 10 s. "strip flag": GTA's
  * slow-time flag (byte 0xadb71ac bit 2; up for the radio strip, the weapon wheel, slow motion) */
 #define RADIO_SLOWTIME_VA 0x0ad0e3dcull /* EU PPSA01547 verified (bit 2 = slow-time / menu wheel flag) */
-#define RADIO_LOG_FLAG VIVR_DIR "ps5-fg-radio-log"
-#define RADIO_LOG VIVR_DIR "ps5-radio.txt"
+#define RADIO_LOG_FLAG TRUEVR_DIR "ps5-fg-radio-log"
+#define RADIO_LOG TRUEVR_DIR "ps5-radio.txt"
 static void radio_probe(void)
 {
     radio_note_log();

@@ -27,7 +27,7 @@ static uint64_t g_now = 1000000000ull; /* tsc = ns here */
 static uint64_t tsc() { return g_now; }
 #define TSC_NS(a, b) ((b) - (a))
 #define NS_TO_TSC(x) (x)
-#define VIVR_DIR "/data/vivr/"
+#define TRUEVR_DIR "/data/truevr/"
 #define VR_LOG "vr"
 static void flog(const char *, const char *f, ...) { if (getenv("V")) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); } }
 #define dlog flog

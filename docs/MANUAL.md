@@ -66,7 +66,7 @@ lights for 2 s. Rumble follows the game's DualSense vibration: if the DualSense 
 off, low battery), the wheel stops too. Pushing the DualSense's left stick past about 30 % overrides the wheel's
 steering.
 
-Radio station names are built in. To change or add one, write `/data/vivr/ps5-radio-names.txt` (lines `#N name` for
+Radio station names are built in. To change or add one, write `/data/truevr/ps5-radio-names.txt` (lines `#N name` for
 place N on the radio wheel; the file replaces the built-in list); a station without a name shows as "station N".
 
 ### Connecting peripherals
@@ -78,7 +78,7 @@ at the top right, with the device's name.
 
 ## Customization
 
-Everything is set from the in-game menu, which writes small files in `/data/vivr/`. In the headset the menu floats in
+Everything is set from the in-game menu, which writes small files in `/data/truevr/`. In the headset the menu floats in
 front of you as a panel with a green **VR** mark. Most rows apply at once; graphics rows apply at the next launch
 (their help line says so).
 
@@ -134,7 +134,7 @@ VR launch and the full graphics table per console and preset are in [SETTINGS.md
 
 ### Your own XML patches
 
-Put patches in the PS Patch System's XML format in `/data/vivr/ps5-fg-patches/` and switch them on under Game patches >
+Put patches in the PS Patch System's XML format in `/data/truevr/ps5-fg-patches/` and switch them on under Game patches >
 Your XML patches. The page also lists the PS Patch System's own entries: those switched on there show
 **ON - PS PATCH** (read-only); the rest can be switched on here.
 
@@ -220,12 +220,12 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
   each part of the area.
 - **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
   TRUE VR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
-  `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.
+  `/data/truevr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.
 - **No VR this time** (a notification): the game lost its PS VR2 mark. Send `vr-enable-eu.elf` again with the game
   closed.
 - **Frame generation loads 25 s after the world** (a notification says so): a debugger payload (ps5debug) is
   running. That wait avoids a crash at launch with tools that write into the game; create
-  `/data/vivr/ps5-fg-nodbgwait` to skip it.
+  `/data/truevr/ps5-fg-nodbgwait` to skip it.
 - **The FM radio mod** (mastersword64's): TRUE VR shows its panel on the TV and passes it the controller there, as
   upstream frame generation does; in VR the panel shows on the TV only. TRUE VR keeps an empty `/data/ps5-lsfg/` folder
   so the radio sees it — leave it there, or the radio writes over TRUE VR's data in the game's memory.
@@ -249,13 +249,13 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
 
 ## Logs
 
-All in `/data/vivr/`. Include them when you report a problem in this repo's [issues](https://github.com/rikyroky91-commits/REAL-VR-mod-for-gta-Vi/issues).
+All in `/data/truevr/`. Include them when you report a problem in this repo's [issues](https://github.com/rikyroky91-commits/TRUE-VR-mod-for-GTA-6/issues).
 
 | File | Contents |
 |---|---|
 | `ps5-fg-loader.txt` | the launch: VR or flat and why, game checks, the patches applied. After the game closes, the launcher arms again and this report moves to **`ps5-fg-loader-prev.txt`**: send both |
 | `ps5-vr.txt` | the VR output: headset start, tracking, timings, `aer:` & `ik:` counters (`ps5-vr-prev.txt`: the launch before) |
-| `ps5-sense.txt` | Sense 6DoF poses, tracking status and buttons (written when `/data/vivr/ps5-fg-sense-log` exists) |
+| `ps5-sense.txt` | Sense 6DoF poses, tracking status and buttons (written when `/data/truevr/ps5-fg-sense-log` exists) |
 | `ps5-worker.txt` | the frame generator, vehicle spawns, Fly like Superman |
 | `ps5-fg-events.txt` | frame pacing anomalies (`ps5-fg-events-prev.txt`: the launch before) |
 | `ps5-fg-auto.txt` | the auto launcher |
@@ -264,9 +264,9 @@ All in `/data/vivr/`. Include them when you report a problem in this repo's [iss
 
 ## Uninstall
 
-- **VR off:** VR headset OFF on the menu's main page (on the TV), or create `/data/vivr/ps5-fg-vr-off`. Frame generation on the TV keeps
+- **VR off:** VR headset OFF on the menu's main page (on the TV), or create `/data/truevr/ps5-fg-vr-off`. Frame generation on the TV keeps
   working.
-- **Clear the PS VR2 bit:** create `/data/vivr/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. The database
-  backup it made is in `/data/vivr/ps5-vi-vr/`.
-- **Remove everything:** delete `/data/vivr/`.
+- **Clear the PS VR2 bit:** create `/data/truevr/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. The database
+  backup it made is in `/data/truevr/ps5-vi-vr/`.
+- **Remove everything:** delete `/data/truevr/`.
 

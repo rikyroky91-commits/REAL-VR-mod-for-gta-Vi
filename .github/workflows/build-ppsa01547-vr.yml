@@ -84,7 +84,7 @@ jobs:
               print(f"OK {path}: {len(b)} bytes, exact_end=True")
           PY
           python3 native/one/scrub.py --check dist-ppsa01547-vr/ps5-vi-vr-eu.elf "$(whoami)"
-          grep -aq '/data/vivr/' dist-ppsa01547-vr/ps5-vi-vr-eu.elf
+          grep -aq '/data/truevr/' dist-ppsa01547-vr/ps5-vi-vr-eu.elf
           (cd dist-ppsa01547-vr && sha256sum *.elf > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload artifact

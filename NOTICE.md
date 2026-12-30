@@ -2,7 +2,8 @@
 
 TRUE VR mod for GTA 6
 Copyright (C) 2026 rikyroky91-commits, for the changes made in this repository.
-Portions copyright (C) their authors: thenayr/vivr, Swordpdf/ps5-mvfg and the projects in [docs/CREDITS.md](docs/CREDITS.md).
+Portions copyright (C) their authors, named at the end of [README.md](README.md#thanks) and in
+[docs/CREDITS.md](docs/CREDITS.md).
 
 ## The code
 

@@ -10,11 +10,11 @@
  *
  * Enabled by default on foot in first person whenever Sense controllers are tracked.
  * Optional flags:
- *   /data/vivr/ps5-fg-vr-ik-off          disable Skeleton IK (live, or menu: More head & ride -> Sense 3D arms)
- *   /data/vivr/ps5-fg-sense-spheres      keep the blue / orange marker spheres while the arms follow (to line them up)
+ *   /data/truevr/ps5-fg-vr-ik-off          disable Skeleton IK (live, or menu: More head & ride -> Sense 3D arms)
+ *   /data/truevr/ps5-fg-sense-spheres      keep the blue / orange marker spheres while the arms follow (to line them up)
  */
 #include "arm_math.h" /* the solver, tested on the host: tests/arm_math_test.cpp */
-#define VR_IK_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-off"
+#define VR_IK_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-ik-off"
 
 /* Disassembly-verified EU PPSA01547 ECS table (0x00010610), DrawHandler vtables & crSkeleton bone hashes */
 #define IK_VA_ECS_TABLE     (GAME_BASE + 0x0e68be20ull)

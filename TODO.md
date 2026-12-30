@@ -2,16 +2,16 @@
 
 ## v0.2.2 (in progress): upstream v0.10's robustness changes + the 2026-12-07 user reports
 
-Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf7729`), adapted to `/data/vivr`:
+Built, not yet run on the console. From upstream (v0.10 TEST, `origin/main` `fbf7729`), adapted to `/data/truevr`:
 - the loader says why it stopped (`why:` lines, a notification for every stop after the launch; `922c712`), plus a
   notice for a game version other than 01.002.001 (`param.json` `contentVersion`, read only when the fingerprint
   differs; `checks.inc`);
 - ps5debug's port 744 taken: frame generation loads 25 s after the world (`6a97aa5`; `ps5-fg-nodbgwait`);
-- the FM radio mod: the bridge (`fbf7729`, `fmradio.inc`, TV only) and a `/data/ps5-lsfg/` (made by `vivr_dirs.inc`)
-  so the radio sees VIVR - unseen, it writes its station at eboot `+0xe7c6000`, our `reg_shared`;
+- the FM radio mod: the bridge (`fbf7729`, `fmradio.inc`, TV only) and a `/data/ps5-lsfg/` (made by `truevr_dirs.inc`)
+  so the radio sees TRUE VR - unseen, it writes its station at eboot `+0xe7c6000`, our `reg_shared`;
 - issue #2 (c120-c123): the diagnostic-switch note lists only real diagnostics; the launcher logs why frame
   generation did not load; the loader keeps the last session's report in `-prev`; nothing in `/data`'s root is moved
-  into `/data/vivr` any more (it took upstream ps5-mvfg's Lossless.dll and switches).
+  into `/data/truevr` any more (it took upstream ps5-mvfg's Lossless.dll and switches).
 - the menu re-reads every row when it opens (`8d4b78c`); long row names stay whole (`759bda8`); the 12.02 row.
 - skip intro logos on by default (owner 2026-12-07; `ps5-fg-patch-skipintro-off`): the row is on the TV only.
 
@@ -43,7 +43,7 @@ classic one).
 
 ## v0.2.0: released 2026-12-06 (`vr-v0.2.0` at `b6c57f1`, c114v; the repo public)
 
-The fresh-install test (2026-12-06, `/data/vivr` from scratch, the owner's old one in `~/ps5-backups/vivr-2026-12-06`):
+The fresh-install test (2026-12-06, `/data/truevr` from scratch, the owner's old one backed up):
 `vr-enable.elf`, the launcher, a first start with the headset (c114r): VR, head tracking on, the disclaimer in the
 headset - as the README says. Its findings became c114q-c114v (VR on by default, the PS VR2 app check at launch, Pro
 headroom with the PS5 preset, blur, comfort, 6DoF, Nearest depth 160, Aim in 3rd person OFF, scope view off).
@@ -86,7 +86,7 @@ The owner's list (2026-12-05, "what i want to finish tomorrow"):
   loader applies no Pro row without live PSSR); its help lines no longer name Pro rows (c111b, `md_page_set`). Not
   run on a base PS5.
 - **Disclaimer on first launch.** Done in c111b / c111c; works (owner 2026-12-06). README "Disclaimer"; the
-  launcher's notification while `/data/vivr/ps5-fg-disclaimer-ok` is absent; the menu opens on its disclaimer page
+  launcher's notification while `/data/truevr/ps5-fg-disclaimer-ok` is absent; the menu opens on its disclaimer page
   (13) until "I understand - continue" is accepted, and by itself once a launch 5 s after the player is in the world -
   at a VR launch once the headset shows the picture (c111c).
 - **Legal: not responsible for anyone's console; no affiliation with Rockstar or associated entities, all rights
@@ -117,7 +117,7 @@ into the DualSense in any vehicle but aircraft. With the wheel plugged in (power
    `wheel_apply`, the pedals are L2 / R2), L3 0x2, R3 0x4, D-pad 0x10..0x80. Options, Share and the red dial / + / -
    not seen. Angle -120 .. +18 in this sweep (no full lock).
 3. Force feedback (the wheel's centring spring) - DONE 2026-12-06 (found c112z, feature c113): the launcher sets it over USB,
-   `native/auto/wheel_usb.inc`; default 20 % (owner: "feels good for now"), `/data/vivr/ps5-fg-wheel-spring`, log
+   `native/auto/wheel_usb.inc`; default 20 % (owner: "feels good for now"), `/data/truevr/ps5-fg-wheel-spring`, log
    `ps5-wheel-usb.txt`. Tested with the switch on PS4 only.
 
    **How.** OmniPad-PS5's way to USB pads on 13.60 (`src/usb_hotplug.c`): FreeBSD usbfs (USB_FS_INIT / OPEN / START /
@@ -218,7 +218,7 @@ To do:
 
 ## Known issue: the PS VR2 room setup backup is lost with the room
 
-The loader copies the room setup (`/system_data/priv/vrtracker2/nobackup`: map, boundary) to `/data/vivr/ps5-fg-vr-room/`
+The loader copies the room setup (`/system_data/priv/vrtracker2/nobackup`: map, boundary) to `/data/truevr/ps5-fg-vr-room/`
 at each start when it changed (`vr_room_backup`, `native/one/ps5fg.c`). Nothing writes it back. After a console crash on
 2026-12-07 the system lost the room. The next start after the tracker held a new set replaced the only copy of the old
 one, so the backup fails exactly when it is needed. The owner ran room setup again.
@@ -233,7 +233,7 @@ one, so the backup fails exactly when it is needed. The owner ran room setup aga
 Upstream main (v0.8..origin/main, "V0.9 TEST") overlaps our work: live render size (#157) vs our size-aware generator
 choice below 1440p (`mvfg.inc` `mvfg_record`); refresh checks (#166) vs our re-measure (`measure_refresh`); its own
 Render resolution row (Upscaling page) vs ours (`ps5-fg-patch-res-*`, VR resolution); presets AUTO / QUALITY /
-PERFORMANCE (HYBRID gone, LSFG out of the presets); upstream moves its logs to a `ps5-framegen-logs/` folder (the merge keeps ours under `/data/vivr/`, not in `/data`'s root). Candidates for VR frame
+PERFORMANCE (HYBRID gone, LSFG out of the presets); upstream moves its logs to a `ps5-framegen-logs/` folder (the merge keeps ours under `/data/truevr/`, not in `/data`'s root). Candidates for VR frame
 time (PSSR at 35 %, its early snapshot, the compile arena): see `docs/upstream-v09-frame-time.md`.
 
 ## Head-turn hitches with foveation off
@@ -335,15 +335,15 @@ Measured 2026-12-04 (`docs/upstream-v09-frame-time.md`, "Console results"): abou
   too; off 2.5 s and on again: still shimmer. So, the owner's call: the haze stays on until the first live switch,
   then off until the next launch, and a VR menu row turns it OFF / ON live for anyone it goes wrong for (c97
   `haze-live`, in at every VR launch: a stub at `0x8f6bdc0` reads the byte `0xe7c5fac` that `vr_haze_poll` sets from
-  the VR patches page's Heat haze row, `/data/vivr/ps5-fg-vr-haze`). Not found: why a reset sometimes leaves the haze wrong
+  the VR patches page's Heat haze row, `/data/truevr/ps5-fg-vr-haze`). Not found: why a reset sometimes leaves the haze wrong
   [INFERENCE: its 480x270 ping-pong targets (`0xbf0d930 + 0x350`) feed the next frame and are re-created on a reset].
   Not the cause: the haze targets' size, the render-size target's cached size (`0xbefffe8 + 0x68`).
 - **Transparent squares in generated frames: fixed in c93** (PSSR 35 %, preset off). With the dynamic minimap open,
   and in cars, the game reuses the motion image's memory after PSSR: at the frame's end it held garbage over the whole
-  render (`/data/vivr/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only
+  render (`/data/truevr/ps5-mv-capture`: ~10k non-finite and ~35k |mv| > 4000 px texels; minimap closed: none), so only
   generated frames showed blocks; the real ones and the TV were clean. Not HUD in view, the RT patches, or foveation.
   The fix is upstream's early snapshot (#164): the motion + depth copy runs in the game's stream right before PSSR.
-  Owner A/B in the headset, minimap open: squares gone with it, back with `/data/vivr/ps5-fg-noearlysnap`, gone again;
+  Owner A/B in the headset, minimap open: squares gone with it, back with `/data/truevr/ps5-fg-noearlysnap`, gone again;
   driving clean.
 - **Flat lights [INFERENCE].** Resolution-dependent effects at 756p: PSSR 40/45/52 % are built in (c86, 52 % in c95)
   and switch live (c87); the owner: 50 % "looks better" than 35 %. **HUD in view at every PSSR value: done in c98**:

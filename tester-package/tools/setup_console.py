@@ -1,19 +1,19 @@
 """One-time console setup for the ps5-fg tester builds, over the console's FTP server:
-  - copies YOUR Lossless.dll (Lossless Scaling 3.2.2.0, from your Steam copy) to /data/vivr/ps5-lsfg/Lossless.dll
+  - copies YOUR Lossless.dll (Lossless Scaling 3.2.2.0, from your Steam copy) to /data/truevr/ps5-lsfg/Lossless.dll
     (checked here first: other versions are refused - the payload checks it again),
-    sets the settings the 40->120 build expects (folders in /data/vivr): ps5-fg-mvfg (its own motion-vector frame
+    sets the settings the 40->120 build expects (folders in /data/truevr): ps5-fg-mvfg (its own motion-vector frame
     generation; without it the 120 build runs Lossless Scaling), ps5-fg-nosuspend (a driver speed switch),
     ps5-fg-flow75 (Lossless Scaling's quality setting). The 30->60 build ignores them.
 
 usage: python setup_console.py <console-ip> <path to Lossless.dll> [--port 2121]
        python setup_console.py <console-ip> --flags list | set NAME | clear NAME
-       python setup_console.py <console-ip> --uninstall     (removes /data/vivr/ and any legacy /data/ps5-* of ours)
+       python setup_console.py <console-ip> --uninstall     (removes /data/truevr/ and any legacy /data/ps5-* of ours)
 """
 import ftplib, io, sys
 
 DLL_SIZE, DLL_FNV = 7521280, 0xF472BFAC9B8E3813
 FLAGS = ["mvfg", "nosuspend", "flow75"]
-VIVR = "/data/vivr"   # everything this project keeps on the console lives here now
+TRUEVR = "/data/truevr"   # everything this project keeps on the console lives here now
 
 args = [x for x in sys.argv[1:]]
 port = 2121
@@ -36,7 +36,7 @@ def connect():
     f.set_pasv(True)
     return f
 
-def data_entries(f, path=VIVR):
+def data_entries(f, path=TRUEVR):
     lines = []
     try:
         f.retrlines("LIST " + path, lines.append)
@@ -77,11 +77,11 @@ if args[1] == "--flags":
             if name in present:
                 print(name + ": already set")
             else:
-                mkd(f, VIVR)
-                mkd(f, VIVR + "/" + name)
+                mkd(f, TRUEVR)
+                mkd(f, TRUEVR + "/" + name)
                 print(name + ": set")
         else:
-            print(f.sendcmd("RMD " + VIVR + "/" + name) if name in present else name + ": was not set")
+            print(f.sendcmd("RMD " + TRUEVR + "/" + name) if name in present else name + ": was not set")
     else:
         sys.exit(__doc__)
     f.quit()
@@ -89,7 +89,7 @@ if args[1] == "--flags":
 
 if args[1] == "--uninstall":
     f = connect()
-    rm_rf(f, VIVR)                           # everything of ours, under /data/vivr
+    rm_rf(f, TRUEVR)                           # everything of ours, under /data/truevr
     for t, n in data_entries(f, "/data"):    # legacy leftovers from before the move
         if not n.startswith("ps5-"):
             continue
@@ -110,14 +110,14 @@ if len(dll) != DLL_SIZE or fnv(dll) != DLL_FNV:
              "Only that version is supported." % (len(dll), fnv(dll), DLL_SIZE, DLL_FNV))
 print("Lossless.dll: Lossless Scaling 3.2.2.0 - OK")
 f = connect()
-mkd(f, VIVR)                           # create /data/vivr (tolerate already-exists)
+mkd(f, TRUEVR)                           # create /data/truevr (tolerate already-exists)
 names = [n for t, n in data_entries(f)]
 if "ps5-lsfg" not in names:
-    mkd(f, VIVR + "/ps5-lsfg")
-f.storbinary("STOR " + VIVR + "/ps5-lsfg/Lossless.dll", io.BytesIO(dll))
-print("copied to " + VIVR + "/ps5-lsfg/Lossless.dll")
+    mkd(f, TRUEVR + "/ps5-lsfg")
+f.storbinary("STOR " + TRUEVR + "/ps5-lsfg/Lossless.dll", io.BytesIO(dll))
+print("copied to " + TRUEVR + "/ps5-lsfg/Lossless.dll")
 for fl in FLAGS:
     n = "ps5-fg-" + fl
-    print(n + ": already set" if n in names else (mkd(f, VIVR + "/" + n), n + ": set")[1])
+    print(n + ": already set" if n in names else (mkd(f, TRUEVR + "/" + n), n + ": set")[1])
 f.quit()
 print("done - see README.md for how to start it")

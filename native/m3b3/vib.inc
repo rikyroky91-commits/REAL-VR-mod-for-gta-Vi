@@ -5,11 +5,11 @@
  * 0..255, large at +0 and small at +1 of its parameter) and scePadSetTriggerEffect (2JgFB2n9oUM, GOT eboot+0xa3ea7a0:
  * the adaptive triggers; the parameter's byte 0 the trigger mask, L2 1 / R2 2), not scePadSetVibrationMode (NIDs from
  * claimore22/ps5rs libScePad.txt; GOT slots from the eboot's .rela.plt, the same way scePadReadState's 0xa3ea780 reads).
- * Both GOT slots point here (installed with menu.inc's pad hook, only when /data/vivr/ps5-fg-vib-log is there at the
+ * Both GOT slots point here (installed with menu.inc's pad hook, only when /data/truevr/ps5-fg-vib-log is there at the
  * game's start - the console went down as the game closed after the first session with them, cause unknown: without
  * the switch the game runs as before them): each call goes to the library unchanged; a change of
  * the vibration's strengths or of the trigger parameter's first 32 bytes goes into a ring the worker writes out
- * (vib_poll, from menu_poll) while /data/vivr/ps5-fg-vib-log is there - to /data/vivr/ps5-vib.txt, with call counts.
+ * (vib_poll, from menu_poll) while /data/truevr/ps5-fg-vib-log is there - to /data/truevr/ps5-vib.txt, with call counts.
  * Nothing is written from the game's thread.
  * Console 2026-12-05 (c113a, a motorcycle ridden and crashed, then a gun fired): scePadSetVibration ~40 calls a second,
  * all 0 / 0 but 13 pulses of 50 (one of 75), 50-100 ms, all while shooting - none while riding or crashing. So the
@@ -36,9 +36,9 @@
 #include <netinet/in.h>
 #define VIB_GOT (GAME_BASE + 0x0a3468a0ull)         /* scePadSetVibration (EU PPSA01547 NID yFVnOdGxvZY) */
 #define TRIG_GOT (GAME_BASE + 0x0a346898ull)        /* scePadSetTriggerEffect (EU PPSA01547 NID 2JgFB2n9oUM) */
-#define VIB_HOOKS_OFF_FLAG VIVR_DIR "ps5-fg-vib-hooks-off" /* read at the game's start */
-#define VIB_LOG_FLAG VIVR_DIR "ps5-fg-vib-log"
-#define VIB_LOG VIVR_DIR "ps5-vib.txt"
+#define VIB_HOOKS_OFF_FLAG TRUEVR_DIR "ps5-fg-vib-hooks-off" /* read at the game's start */
+#define VIB_LOG_FLAG TRUEVR_DIR "ps5-fg-vib-log"
+#define VIB_LOG TRUEVR_DIR "ps5-vib.txt"
 #define VIB_RING 1024
 #define AO2_GOT_SETATTR (GAME_BASE + 0x0a346630ull) /* sceAudioOut2PortSetAttributes (EU PPSA01547 NID 8XTArSPyWHk) */
 #define AO_SLOTS 4
@@ -283,7 +283,7 @@ static void vib_hap_send(void)
     if (s_fd == -2)
     {
         s_fd = socket(AF_INET, SOCK_DGRAM, 0);
-        flog(VIVR_DIR "ps5-worker.txt", "wheel rumble: haptics to the launcher on UDP 127.0.0.1:%d (socket %d)\n",
+        flog(TRUEVR_DIR "ps5-worker.txt", "wheel rumble: haptics to the launcher on UDP 127.0.0.1:%d (socket %d)\n",
              VIB_HAP_PORT, s_fd);
     }
     if (s_fd < 0)
@@ -320,7 +320,7 @@ static void vib_install(void)
     if (!v_ok && !t_ok && !a_ok)
     {
         g_vib_hook_rc = 1;
-        flog(VIVR_DIR "ps5-worker.txt", "vibration: no hooks (no library addresses in the slots)\n");
+        flog(TRUEVR_DIR "ps5-worker.txt", "vibration: no hooks (no library addresses in the slots)\n");
         return;
     }
     if (mprotect((void *)(uintptr_t)page, 0x4000, 0x3) != 0)
@@ -347,7 +347,7 @@ static void vib_install(void)
     }
     mprotect((void *)(uintptr_t)page, 0x4000, 0x1);
     g_vib_hook_rc = (v_ok ? 0 : 4) | (t_ok ? 0 : 8);
-    flog(VIVR_DIR "ps5-worker.txt",
+    flog(TRUEVR_DIR "ps5-worker.txt",
          "vibration: scePadSetVibration %s, scePadSetTriggerEffect %s, sceAudioOut2PortSetAttributes %s\n",
          v_ok ? "hooked" : wanted ? "NOT hooked" : "not hooked (ps5-fg-vib-hooks-off)",
          t_ok ? "hooked" : wanted ? "NOT hooked" : "not hooked (ps5-fg-vib-hooks-off)", a_ok ? "hooked" : "NOT hooked");

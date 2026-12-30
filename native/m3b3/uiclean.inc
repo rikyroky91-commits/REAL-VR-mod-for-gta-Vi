@@ -2,11 +2,11 @@
  * read it (included by loop_label_inline.inc after vr.inc). What the eye pass draws again in view (the HUD's side strips
  * and the subtitles, vrstereo.comp hud_at) and the crosshair the hand's ray replaces used to be covered in the finished
  * eye pictures; the generated ones carried them somewhere else by then, so their shapes stayed (owner 2026-12-30). Only
- * the headset's pictures: the TV shows the game's own buffers. /data/vivr/ps5-fg-vr-uiclean-off (live) leaves it out.
+ * the headset's pictures: the TV shows the game's own buffers. /data/truevr/ps5-fg-vr-uiclean-off (live) leaves it out.
  * The ring images were made without the storage usage; the driver writes one image descriptor for both uses (2D, tiled
  * 64KB_R_X, RGBA8), as it does for the output images. */
 #include "uiclean_spv.h"
-#define UC_OFF_FLAG VIVR_DIR "ps5-fg-vr-uiclean-off"
+#define UC_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-uiclean-off"
 static VkPipeline g_uc_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_uc_layout = VK_NULL_HANDLE;
 static VkDescriptorSet g_uc_set[3] = {};
@@ -16,7 +16,7 @@ static volatile bool g_uc_on = true;
 static uint64_t g_uc_blocks = 0;
 static uint32_t *g_uc_votes = nullptr; /* 4 slots of {pairs, seen}: uiclean.comp's count of the layer's own shapes */
 static VkBuffer g_uc_votes_buf = VK_NULL_HANDLE;
-#define UC_HIDE_OFF_FLAG VIVR_DIR "ps5-fg-vr-uihide-off" /* the UI stays in the game's composite, and is filled in here */
+#define UC_HIDE_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-uihide-off" /* the UI stays in the game's composite, and is filled in here */
 
 /* IS THE GAME'S UI STILL IN ITS PICTURES (dcbprobe.inc uihide)? TRY: the composite's descriptor is blanked, the fill goes on;
  * 20 pictures in a row without the UI's shapes and it is LIVE: no fill, the eye pass draws the layer whole. Shapes seen again

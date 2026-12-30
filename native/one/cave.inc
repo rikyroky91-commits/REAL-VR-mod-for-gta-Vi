@@ -6,7 +6,7 @@
  * refuse ("code cave NOT EMPTY"): game packages with VI-Patch fixes baked in (Blossy's 13.60 Pro: the Weather fix at
  * 0x8f6a400) could not use it at all. */
 #include "cave_layout.h"
-#include "../vivr_dir.h"
+#include "../truevr_dir.h"
 
 unsigned one_reghook_len(void);    /* part_m2inj.c */
 unsigned one_threadblob_len(void); /* part_m3b3c.c */
@@ -85,13 +85,13 @@ static int one_cave_compute(pid_t pid, uintptr_t base) {
         for (int i = 0; i < np; i++)
             extra[ne].va = va[i], extra[ne].len = len[i], ne++;
     }
-    /* test switch /data/vivr/ps5-fg-test-cavemove: the launch hook's usual place counts as taken, so it moves as it does
+    /* test switch /data/truevr/ps5-fg-test-cavemove: the launch hook's usual place counts as taken, so it moves as it does
      * around a baked-in mod - the moved hook can be tried on a console without one */
     {
         struct stat st;
-        if (stat(VIVR_DIR "ps5-fg-test-cavemove", &st) == 0 && ne < CL_MAX_EXTRA) {
+        if (stat(TRUEVR_DIR "ps5-fg-test-cavemove", &st) == 0 && ne < CL_MAX_EXTRA) {
             extra[ne].va = 0x8eca000u, extra[ne].len = 0x40u, ne++;
-            out("code area: TEST " VIVR_DIR "ps5-fg-test-cavemove - the launch hook's usual place counts as taken\n");
+            out("code area: TEST " TRUEVR_DIR "ps5-fg-test-cavemove - the launch hook's usual place counts as taken\n");
         }
     }
     g_cl[0] = (struct cl_piece){"the launch hook (m2inj)", 0x8eca000u, one_reghook_len(), 0};

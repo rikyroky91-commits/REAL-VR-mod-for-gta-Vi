@@ -1,8 +1,7 @@
 # Credits
 
-TRUE VR mod for GTA 6 is a derived work. It builds on, and took references from, these projects and people:
-
-- **[thenayr/vivr](https://github.com/thenayr/vivr)** — the original VIVR (VR for VI) project, PS VR2 stereo pipeline, head tracking, eye-tracked foveation, Sense / HOTAS / G29 support, and in-headset menu.
+TRUE VR mod for GTA 6 is a derived work. It builds on, and took references from, the mod thanked on the
+[front page](../README.md#thanks) and these projects and people:
 
 - **[Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)** — the base: frame generation, the loader, the menu,
   FSR3 and LSFG support, by Swordpdf and the ps5-mvfg contributors. From its pull requests: native 13.60 support
@@ -33,4 +32,4 @@ TRUE VR mod for GTA 6 is a derived work. It builds on, and took references from,
 - **SQLite** (public domain) — in `vr-enable.elf`.
 
 Lossless Scaling's `Lossless.dll` is not included; the TV's optional LSFG generator needs your own copy (Lossless
-Scaling 3.2.2.0) in `/data/vivr/ps5-lsfg/`.
+Scaling 3.2.2.0) in `/data/truevr/ps5-lsfg/`.

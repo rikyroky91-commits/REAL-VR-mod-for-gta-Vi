@@ -171,7 +171,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 
 ## Your own XML patches
 
-- Drop patches in the PS Patch System's XML format into `/data/vivr/ps5-fg-patches/` and switch them on from the menu
+- Drop patches in the PS Patch System's XML format into `/data/truevr/ps5-fg-patches/` and switch them on from the menu
   (Game patches > Your XML patches). No PS Patch System setup is needed.
 - The page also lists the PS Patch System's own entries: ones switched on there show **ON — PS PATCH** (read-only,
   refreshed each time the menu opens), and the rest can be switched on here.
@@ -264,12 +264,12 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
   patches and the VR render resolution only go in at a VR launch, and your own patch choices are left alone.
 - **The bad-launch guard.** If a session loaded frame generation but ended before it ran properly, the launcher says
   so on screen and the next launch runs without it; the one after tries again.
-- **It leaves the console clean.** Everything the mod keeps on the console lives in one folder (`/data/vivr/`); the
+- **It leaves the console clean.** Everything the mod keeps on the console lives in one folder (`/data/truevr/`); the
   first run moves an older install's files into it and touches nothing else. To uninstall, delete the folder. The PS
   VR2 output gate stays open until the next reboot (an earlier write-back on game exit caused crashes and has been
   fixed), and the PS VR2 room setup is backed up at each start.
 - **Logs** record everything: the VR output and timing, the frame generator, frame-pacing anomalies, the loader's
-  launch decision and patch list, the auto launcher, and the flight stick — each in its own file under `/data/vivr/`.
+  launch decision and patch list, the auto launcher, and the flight stick — each in its own file under `/data/truevr/`.
 
 ---
 
@@ -320,7 +320,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 
 ## For tinkerers
 
-Every setting is a file in `/data/vivr/` holding one value; the menu writes the same files. A few of the switches by
+Every setting is a file in `/data/truevr/` holding one value; the menu writes the same files. A few of the switches by
 name: `ps5-fg-vr-off` (VR off), `ps5-fg-vr-head-off` (head tracking off), `ps5-fg-vr-head-aim` / `-head-aim-3p` (how aiming
 follows the head), `ps5-fg-vr-6dof-off`, `ps5-fg-vr-ipd` (3D strength), `ps5-fg-vr-foveate` (foveation),
 `ps5-fg-vr-gaze` (eye-tracking ring), `ps5-fg-vr-hud-off` / `-hud-pull` (HUD in view), `ps5-fg-vr-res` (VR render

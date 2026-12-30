@@ -1,7 +1,7 @@
 # GTA VI in the PSVR2, in 3D (design, 2026-11-30)
 
 Note (2026-12-04): the `/data/ps5-...` paths throughout this document predate the move; everything this project keeps
-on the console now lives under `/data/vivr/` with the same names (see `native/vivr_dir.h`).
+on the console now lives under `/data/truevr/` with the same names (see `native/truevr_dir.h`).
 
 Status (2026-12-01): **the game shows in the PSVR2, in 3D, at true size, smoothly** (90 Hz, the game held to 30 fps,
 2 generated frames and the real one per game frame). Gate B (the VR display layout) is opened by the loader patching

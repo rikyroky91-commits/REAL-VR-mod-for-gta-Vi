@@ -5,7 +5,7 @@
  * Circle goes back a page (closes the menu on the main page). While it is open (and while the shortcut's buttons stay
  * held) the game gets a neutral pad.
  * VR answers (vr.inc vr_say_poll; a development aid): only while the headset shows a tester's question
- * (/data/vivr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES or Circle = NO; otherwise the game
+ * (/data/truevr/ps5-fg-vr-say) and the menu is shut, hold L1 + R1 and press Cross = YES or Circle = NO; otherwise the game
  * gets those presses. Triangle recentres the view at any time (the head's facing becomes straight ahead). The game gets
  * a neutral pad from the chord until L1 / R1 are let go.
  * In VR (G6_VR builds): while the headset shows our pairs the menu shows there too, as a panel in both eyes (vr.inc
@@ -16,20 +16,20 @@
  * Input: the game's scePadReadState GOT slot (eboot+0xa3ea780, libScePad NID YndgXqQVV7c) points to menu_pad_hook,
  * which calls the original and runs the menu on the buttons - on the game's input thread, memory only. The menu only
  * opens while our loop is putting frames on screen (a frame in the last 0.3 s), so it can never be open unseen.
- * Settings: every row is one or more of the /data/vivr/ps5-fg-* switches the module already reads; the worker writes them
+ * Settings: every row is one or more of the /data/truevr/ps5-fg-* switches the module already reads; the worker writes them
  * (menu_poll, from poll_live_switches), so they apply live and stay for the next launch. A row whose switches were set
  * by hand to a mix no value stands for shows OTHER / MIXED and leaves them alone until it is changed.
  * Presets: the Preset row sets the frame-generation and picture rows together (Mode, Generator, Sharpness, Color, Motion
  * blur, HUD, Scene changes, Character guard, LSFG flow scale) - never the overlay, skip intro or the XML patches. Four
  * are built in and worked out for this console and screen (AUTO, SHARP, CLEAN UI, LIGHT); the players' own are .txt
- * files of key=value lines in /data/vivr/ps5-fg-presets/ (listed by the payload at launch in /data/vivr/ps5-fg-preset-list.txt -
+ * files of key=value lines in /data/truevr/ps5-fg-presets/ (listed by the payload at launch in /data/truevr/ps5-fg-preset-list.txt -
  * the module cannot list a folder), and "Save as preset" writes one. The row shows the preset the rows match: CUSTOM
  * when they match none, STOCK at the shipped defaults.
  * Drawing: a low-priority thread renders the menu when something on it changes (md_render, ~20-40 ms) and converts it
  * into the display format (md_convert) in one of two buffers; the present thread blends the finished one into every
  * frame it shows, during the copy show() makes anyway (md_copy_frame: the region's 72 tiles blended, the rest copied).
  * The stats overlay (top left, small text: real / total fps, CPU and GPU temperature, CPU use, GPU clock, fan) is a
- * second picture the same way, drawn into every shown frame while /data/vivr/ps5-fg-stats is on (Game patches: Overlay).
+ * second picture the same way, drawn into every shown frame while /data/truevr/ps5-fg-stats is on (Game patches: Overlay).
  * Memory: ~22 MiB of CPU-mapped memory from the driver's pool, taken at bring-up (menu_alloc_vma, lsfg_test.cpp) - the
  * module's own direct-memory heap gets no chunks late in the game (2026-11-30: 79 tries, 0 chunks); direct memory at the
  * first opening is only the fallback. */
@@ -111,13 +111,13 @@ static void mpad_unlock(void)
 static bool flag_on(const char *name)
 {
     char p[64];
-    snprintf(p, sizeof(p), VIVR_DIR "ps5-fg-%s", name);
+    snprintf(p, sizeof(p), TRUEVR_DIR "ps5-fg-%s", name);
     return sw_on(p); /* loop_label_inline.inc's switch cache: the worker never waits on /data */
 }
 static void flag_set(const char *name, bool on)
 {
     char p[64];
-    snprintf(p, sizeof(p), VIVR_DIR "ps5-fg-%s", name);
+    snprintf(p, sizeof(p), TRUEVR_DIR "ps5-fg-%s", name);
     sw_set(p, on); /* at once in the cache; the housekeeping thread writes it */
 }
 static bool menu_stats_on(void)
@@ -148,14 +148,14 @@ static bool menu_screen_120(void)
 }
 
 /* ---- page 3, the players' own XML patches. The payload lists every entry it found at launch in
- * /data/vivr/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, psp, tab-separated); an
- * entry is switched on by /data/vivr/ps5-fg-xml-<id> and applied at the next launch. An entry of the PS Patch System's file
+ * /data/truevr/ps5-fg-xml-list.txt (native/one/user_patches.inc: id, state, file, name, note, detail, psp, tab-separated); an
+ * entry is switched on by /data/truevr/ps5-fg-xml-<id> and applied at the next launch. An entry of the PS Patch System's file
  * that is switched on in the PS Patch System is its to write: its row shows that, read-only, from the PS Patch System's
  * own switches file (MX_PSP_SETTINGS, the entry's hash from the list), read again each time the menu opens - so the
  * page never shows such a patch as off (owner 2026-12-11: "it's not reading in the live status of patches enabled by
  * ps-patch-system"). The worker reads the list once (menu_read_switches); the pad hook only moves pointers
  * (mx_build_rows, mx_pad). ---- */
-#define MX_LIST VIVR_DIR "ps5-fg-xml-list.txt"
+#define MX_LIST TRUEVR_DIR "ps5-fg-xml-list.txt"
 #define MX_PSP_SETTINGS "/data/user/patches/xml_prospero/!_settings.xml"
 #define MX_MAX 64
 #define MX_FIT 7 /* entries on one screen; more than that: MX_PER a screen and "More patches" */
@@ -197,7 +197,7 @@ static void mx_build_rows(void)
     int r = 0;
     if (!g_mx_n)
         mx_row(r++, "◈", "No XML patches found", 0, MX_NONE,
-               "Put .xml files in " VIVR_DIR "ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
+               "Put .xml files in " TRUEVR_DIR "ps5-fg-patches/ (or use the PS\nPatch System's file), then launch the game again.",
                true);
     const int shown = mx_shown();
     for (int i = 0; i < shown; i++)
@@ -317,7 +317,7 @@ static void mx_load(void)
     g_mx_off = 0;
     mx_psp_apply(mx_psp_read());
     mx_build_rows();
-    flog(VIVR_DIR "ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
+    flog(TRUEVR_DIR "ps5-worker.txt", "menu: %d XML patch entr%s from %s\n", g_mx_n, g_mx_n == 1 ? "y" : "ies",
          got >= 0 ? MX_LIST : "nowhere (no list: the payload writes it at launch)");
 }
 /* the PS Patch System's switches, read again (the worker: at the list's load, and each time the menu opens - the file
@@ -347,10 +347,10 @@ static bool mx_psp_apply(bool have)
     }
     return changed;
 }
-/* the VR patches' rows: their patch groups - each row's AUTO / OFF is /data/vivr/ps5-fg-patch-<id>-off of every id in
+/* the VR patches' rows: their patch groups - each row's AUTO / OFF is /data/truevr/ps5-fg-patch-<id>-off of every id in
  * its group (native/one/patches.inc GP_VR_SET, applied at a VR launch only); a row with a third value (GPU headroom,
  * Volumetrics: a PS5 Pro leaves their patches out by default, patches.inc gp_vr_pro_out) writes
- * /data/vivr/ps5-fg-patch-<id>-on for each. Volumetrics' NORMAL is its OFF (vol-low out), LOW its ON. A group whose
+ * /data/truevr/ps5-fg-patch-<id>-on for each. Volumetrics' NORMAL is its OFF (vol-low out), LOW its ON. A group whose
  * switches differ (one removed by hand: owner 2026-12-06 kept GPU headroom ON without reflections-half) shows MIXED
  * (nvals, shown only) and keeps its switches until a value is picked */
 static const struct
@@ -365,7 +365,7 @@ static const struct
     {IT_VRPVOL, {"vol-low"}},
     {IT_VRPHEAD, {"rtshadows-off", "bvh-low", "shadows-1280", "reflections-half"}},
 };
-/* its first row: this launch VR or flat, as the payload decided it (/data/vivr/ps5-fg-vr-launch.txt: "vr" or "flat", then
+/* its first row: this launch VR or flat, as the payload decided it (/data/truevr/ps5-fg-vr-launch.txt: "vr" or "flat", then
  * why - read by the caller, before the pad lock; nullptr: none). Returns whether it changed */
 static bool vrp_status(const char *buf)
 {
@@ -408,8 +408,8 @@ static void mx_pad(int s, uint32_t pressed)
 #define MP_BUILTIN 4
 #define MP_USER_MAX 10
 #define MP_AUTO_VAL -2 /* a player's "key=auto": what AUTO picks on this console */
-#define MP_DIR VIVR_DIR "ps5-fg-presets"
-#define MP_LIST VIVR_DIR "ps5-fg-preset-list.txt"
+#define MP_DIR TRUEVR_DIR "ps5-fg-presets"
+#define MP_LIST TRUEVR_DIR "ps5-fg-preset-list.txt"
 struct mp_preset
 {
     char name[16];      /* as the row shows it: capitals, digits, spaces, - . % */
@@ -424,7 +424,7 @@ static uint32_t g_mp_save_done = 0;
 static char g_mp_help[2][400];
 static int g_mp_help_i = 0;
 static char g_mp_save_help[240] =
-    "Saves these settings as a .txt file in " VIVR_DIR "ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
+    "Saves these settings as a .txt file in " TRUEVR_DIR "ps5-fg-\npresets/: it joins the Preset row. Share it with others.";
 /* the keys of a preset file, and the values each one takes (in the row's order) */
 struct mp_key
 {
@@ -546,7 +546,7 @@ static const char *mp_make_help(int shown, bool stock)
     else if (shown == 3)
         snprintf(l1, sizeof(l1), "The lightest on the GPU: LSFG at half flow, no sharpening:");
     else if (shown > 3)
-        snprintf(l1, sizeof(l1), "Yours, from " VIVR_DIR "ps5-fg-presets/%s:", g_mp[shown].file);
+        snprintf(l1, sizeof(l1), "Yours, from " TRUEVR_DIR "ps5-fg-presets/%s:", g_mp[shown].file);
     else if (stock)
         snprintf(l1, sizeof(l1), "The shipped defaults: nothing set yet. AUTO is the");
     else
@@ -643,7 +643,7 @@ static bool mp_parse(const char *file, mp_preset &p)
     snprintf(path, sizeof(path), MP_DIR "/%s", file);
     if (menu_read_file(path, buf, sizeof(buf)) < 0)
     {
-        flog(VIVR_DIR "ps5-worker.txt", "presets: %s cannot be opened\n", path);
+        flog(TRUEVR_DIR "ps5-worker.txt", "presets: %s cannot be opened\n", path);
         return false;
     }
     memset(p.v, -1, sizeof(p.v));
@@ -704,7 +704,7 @@ static bool mp_parse(const char *file, mp_preset &p)
             vi = -1;
         if (id < 0 || vi == -1)
         {
-            flog(VIVR_DIR "ps5-worker.txt", "presets: %s line %d: \"%s=%s\" not known - left out\n", file, line_no, key,
+            flog(TRUEVR_DIR "ps5-worker.txt", "presets: %s line %d: \"%s=%s\" not known - left out\n", file, line_no, key,
                  val);
             continue;
         }
@@ -732,7 +732,7 @@ static void mp_load_user(void)
             n++;
     }
     g_mp_n = n;
-    flog(VIVR_DIR "ps5-worker.txt", "presets: %d of yours from %s\n", n - MP_BUILTIN,
+    flog(TRUEVR_DIR "ps5-worker.txt", "presets: %d of yours from %s\n", n - MP_BUILTIN,
          got >= 0 ? MP_LIST : "nowhere (no list: the payload writes it at launch)");
 }
 /* "Save as preset" (the worker): the rows a preset sets, to MP_DIR/my-preset-<n>.txt, and into the list at once */
@@ -741,7 +741,7 @@ static void mp_save(void)
     if (g_mp_n >= MP_BUILTIN + MP_USER_MAX)
     {
         snprintf(g_mp_save_help, sizeof(g_mp_save_help),
-                 "The Preset row is full (%d of yours): take one out of\n" VIVR_DIR "ps5-fg-presets/ first.", MP_USER_MAX);
+                 "The Preset row is full (%d of yours): take one out of\n" TRUEVR_DIR "ps5-fg-presets/ first.", MP_USER_MAX);
         return;
     }
     (void)mkdir(MP_DIR, 0777);
@@ -759,7 +759,7 @@ static void mp_save(void)
     char text[1024];
     int o = snprintf(text, sizeof(text),
                      "# A preset for the frame generation menu (Tuning: Save as preset). The menu lists the .txt files\n"
-                     "# in " VIVR_DIR "ps5-fg-presets/ at launch; \"key=auto\" takes what AUTO picks on the console.\n"
+                     "# in " TRUEVR_DIR "ps5-fg-presets/ at launch; \"key=auto\" takes what AUTO picks on the console.\n"
                      "name=My preset %d\n",
                      num);
     mp_preset &p = g_mp[g_mp_n];
@@ -779,7 +779,7 @@ static void mp_save(void)
     if (!ok)
     {
         snprintf(g_mp_save_help, sizeof(g_mp_save_help), "Could not write %s.\nIs /data writable?", path);
-        flog(VIVR_DIR "ps5-worker.txt", "presets: could not write %s\n", path);
+        flog(TRUEVR_DIR "ps5-worker.txt", "presets: could not write %s\n", path);
         return;
     }
     snprintf(p.file, sizeof(p.file), "%s", file);
@@ -788,9 +788,9 @@ static void mp_save(void)
     mp_set_name(p, name, strlen(name));
     g_mp_pick = g_mp_n;
     g_mp_n = g_mp_n + 1;
-    snprintf(g_mp_save_help, sizeof(g_mp_save_help), "Saved as " VIVR_DIR "ps5-fg-presets/%s: the\nPreset row has it as %s.",
+    snprintf(g_mp_save_help, sizeof(g_mp_save_help), "Saved as " TRUEVR_DIR "ps5-fg-presets/%s: the\nPreset row has it as %s.",
              file, p.name);
-    flog(VIVR_DIR "ps5-worker.txt", "presets: saved %s (%s)\n", path, p.name);
+    flog(TRUEVR_DIR "ps5-worker.txt", "presets: saved %s (%s)\n", path, p.name);
 }
 
 #if G6_VR
@@ -806,7 +806,7 @@ struct mvr_num
     int n;
     float v[12]; /* the row's values, MD_IT's names in order */
 };
-#define MVR_RES_FLAG VIVR_DIR "ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
+#define MVR_RES_FLAG TRUEVR_DIR "ps5-fg-vr-res" /* the VR render resolution (native/one/patches.inc gp_vr_res) */
 static const mvr_num MVR_NUM[] = {
     {IT_VRSHARP, VR_SHARP_FLAG, VR_SHARP_DEFAULT, 4, {0.0f, 0.35f, 0.7f, 1.0f}},
     {IT_VRLIFT, VR_GAMMA_FLAG, VR_GAMMA_DEFAULT, 4, {1.0f, 1.2f, 1.4f, 1.7f}},
@@ -836,10 +836,10 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRPRES, MVR_RES_FLAG, 0.0f, 8, {0.0f, 1440.0f, 1368.0f, 1344.0f, 1296.0f, 1116.0f, 1080.0f, 720.0f}},
     {IT_VRPPSSR, MVR_RES_FLAG, -1.0f, 5, {35.0f, 40.0f, 45.0f, 52.0f, 60.0f}},
     /* the heat haze (the VR patches page), live: 0 = AUTO, the switch removed; 1 OFF, 2 ON (vr.inc vr_haze_poll) */
-    {IT_VRPHAZE, VIVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    {IT_VRPHAZE, TRUEVR_DIR "ps5-fg-vr-haze", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
     /* Pro settings (native/one/patches.inc gp_vr_pro): ray-traced sun shadows OFF (no switch) / LOW "1" / PRO "2" */
-    {IT_VRRTSUN, VIVR_DIR "ps5-fg-vr-rt-sun", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
-    {IT_VRBVH, VIVR_DIR "ps5-fg-vr-bvh", 0.0f, 3, {0.0f, 2.0f, 3.0f}},
+    {IT_VRRTSUN, TRUEVR_DIR "ps5-fg-vr-rt-sun", 0.0f, 3, {0.0f, 1.0f, 2.0f}},
+    {IT_VRBVH, TRUEVR_DIR "ps5-fg-vr-bvh", 0.0f, 3, {0.0f, 2.0f, 3.0f}},
     /* the steering wheel, set by the launcher (native/auto/wheel_usb.inc): no switch = its defaults, 30 % / 20 % */
     {IT_WHRUMBLE, WHEEL_RUMBLE_FLAG, 30.0f, 7, {0.0f, 10.0f, 20.0f, 30.0f, 50.0f, 75.0f, 100.0f}},
     {IT_WHSPRING, WHEEL_SPRING_FLAG, 20.0f, 7, {0.0f, 10.0f, 20.0f, 25.0f, 35.0f, 50.0f, 100.0f}},
@@ -853,7 +853,7 @@ static const struct
 } MVR_ON[] = {{IT_VRFILTER, VR_BILINEAR_FLAG}, {IT_VRGAPS, VR_PLATE_OFF_FLAG}, {IT_VRHEAD, VR_HEAD_OFF_FLAG},
               {IT_VRRAW, VR_HEAD_RAW_FLAG},     {IT_VRGAZE, VR_GAZE_FLAG},
               {IT_VRMOVE, VR_MOVE_BODY_FLAG}, {IT_VRTILT, VR_TILT_OFF_FLAG}, {IT_VRFP, VR_FP_START_OFF_FLAG},
-              {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
+              {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, TRUEVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
               {IT_WHWIN, WHEEL_WINDOWS_FLAG}, {IT_VRAER, VR_AER_FLAG}, {IT_VRIK, VR_IK_OFF_FLAG}};
@@ -1126,7 +1126,7 @@ static void menu_read_values(void)
 #if G6_FSR3
     g_ival[IT_GEN] = flag_on("fsr3") ? (flag_on("hybrid") ? GEN_HYBRID : GEN_FSR3) : flag_on("lsfg") ? GEN_LSFG : GEN_MOTION;
 #else
-    g_ival[IT_GEN] = flag_on("lsfg") ? GEN_LSFG : GEN_MOTION; /* MOTION unless /data/vivr/ps5-fg-lsfg (mvfg.inc) */
+    g_ival[IT_GEN] = flag_on("lsfg") ? GEN_LSFG : GEN_MOTION; /* MOTION unless /data/truevr/ps5-fg-lsfg (mvfg.inc) */
 #endif
     g_ival[IT_RCAS] = flag_on("rcas-high") ? 3 : flag_on("rcas-med") ? 2 : flag_on("rcas-low") ? 1 : 0;
     g_ival[IT_COLOR] = flag_on("color-cinema") ? 3 : flag_on("color-vivid") ? 2 : flag_on("color-subtle") ? 1 : 0;
@@ -1154,7 +1154,7 @@ static void menu_read_values(void)
             }
         g_ival[g.it] = v;
     }
-    /* none: the game's 1440p - but a base PS5 gets 1080p unless /data/vivr/ps5-fg-patch-res-1440 (native/one/patches.inc) */
+    /* none: the game's 1440p - but a base PS5 gets 1080p unless /data/truevr/ps5-fg-patch-res-1440 (native/one/patches.inc) */
     g_ival[IT_RES] = flag_on("patch-res-1296")   ? 1
                      : flag_on("patch-res-1080") ? 2
                      : flag_on("patch-res-720")  ? 3
@@ -1222,7 +1222,7 @@ static void menu_write_switches(void)
     flag_set("stats", (g_ival[IT_OVERLAY] & OVL_STATS) != 0); /* at once (the menu thread follows the value) */
     /* the game patches: the one payload applies them at the next launch (native/one/patches.inc). GPU memory and the
      * close game fix are no menu rows any more: GPU memory goes on by itself where it is needed, the close fix is on
-     * unless /data/vivr/ps5-fg-patch-closefix-off - the menu leaves both switches alone, and PSSR's */
+     * unless /data/truevr/ps5-fg-patch-closefix-off - the menu leaves both switches alone, and PSSR's */
     flag_set("patch-fpscounter", (g_ival[IT_OVERLAY] & OVL_GAME) != 0);
     flag_set("patch-noblur", g_ival[IT_BLUR] == BLUR_OFF);
     flag_set("patch-skipintro-off", g_ival[IT_SKIPINTRO] == 0);
@@ -1282,19 +1282,19 @@ static bool menu_hz_apply(int32_t handle, bool configure, const char *when)
     g_hz_offered = sup > 0 ? 1 : 0; /* the presets: is this a 120 Hz screen */
     if (!configure)
     {
-        flog(VIVR_DIR "ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x (AUTO: not configured)\n",
+        flog(TRUEVR_DIR "ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x (AUTO: not configured)\n",
              when, (int)handle, (unsigned)sup);
         return false;
     }
     if (sup <= 0)
     {
-        flog(VIVR_DIR "ps5-worker.txt",
+        flog(TRUEVR_DIR "ps5-worker.txt",
              "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> not offered (the screen, or ShellCore refuses)\n",
              when, (int)handle, (unsigned)sup);
         return false;
     }
     const int32_t cfg = sceVideoOutConfigureOutput(handle, MENU_OUT_120HZ, nullptr, nullptr, nullptr);
-    flog(VIVR_DIR "ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> ConfigureOutput = %#x%s\n",
+    flog(TRUEVR_DIR "ps5-worker.txt", "120 Hz output (%s): IsOutputSupported(%d, 15) = %#x -> ConfigureOutput = %#x%s\n",
          when, (int)handle, (unsigned)sup, (unsigned)cfg, cfg == 0 ? " (ok)" : "");
     return cfg == 0;
 }
@@ -1314,7 +1314,7 @@ static void menu_hz_bringup(int32_t handle)
     if (want && g_hz_vr_launch)
     {
         want = false;
-        flog(VIVR_DIR "ps5-worker.txt", "120 Hz output (bring-up): a VR launch - the TV keeps its own refresh (at 120 Hz "
+        flog(TRUEVR_DIR "ps5-worker.txt", "120 Hz output (bring-up): a VR launch - the TV keeps its own refresh (at 120 Hz "
                                      "the game ran twice its speed until frame generation's limiter was in)\n");
     }
 #endif
@@ -1408,7 +1408,7 @@ static void spawn_start(uint64_t hash, const char *name, uint64_t now)
     uint32_t model = 0;
     if (!spawn_model(hash, &model))
     {
-        dlog(VIVR_DIR "ps5-worker.txt", "spawn: %s is not one of the game's models (hash %016llx)\n", name,
+        dlog(TRUEVR_DIR "ps5-worker.txt", "spawn: %s is not one of the game's models (hash %016llx)\n", name,
              (unsigned long long)hash);
         return;
     }
@@ -1417,7 +1417,7 @@ static void spawn_start(uint64_t hash, const char *name, uint64_t now)
     ((spawn_request_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_REQUEST))(&g_spawn.req, &g_spawn.model,
                                                                    (void *)(uintptr_t)(GAME_BASE + SPAWN_VA_CTX), 0,
                                                                    9, 1, 0, g_spawn.aux);
-    dlog(VIVR_DIR "ps5-worker.txt", "spawn: %s (model %08x) requested, stream handle %04x\n", name, model, g_spawn.req);
+    dlog(TRUEVR_DIR "ps5-worker.txt", "spawn: %s (model %08x) requested, stream handle %04x\n", name, model, g_spawn.req);
 }
 /* each pad read: the model streamed in yet? then the spawner, and the request released */
 static void spawn_step(uint64_t now)
@@ -1440,7 +1440,7 @@ static void spawn_step(uint64_t now)
     if (slot)
         ((spawn_req_fn)(uintptr_t)(GAME_BASE + SPAWN_VA_RELEASE))(&g_spawn.req);
     g_spawn.active = false;
-    dlog(VIVR_DIR "ps5-worker.txt", "spawn: %s %s after %llu ms (the vehicle's handle %08x)\n", g_spawn.name,
+    dlog(TRUEVR_DIR "ps5-worker.txt", "spawn: %s %s after %llu ms (the vehicle's handle %08x)\n", g_spawn.name,
          ready ? "made" : "NOT made: the model did not stream in", (unsigned long long)ms,
          *(volatile uint32_t *)(uintptr_t)(GAME_BASE + SPAWN_VA_LAST_CHEAT));
 }
@@ -1716,7 +1716,7 @@ static uint64_t g_fly_ped = 0; /* the ped flown, or protected after */
 static uint32_t g_fly_off_ms = 0, g_fly_still_ms = 0, g_fly_down_ms = 0, g_fly_log_ms = 0, g_fly_log_frames = 0,
                 g_fly_on_frames = 0;
 /* ---- FLY TASKS: a diagnostic that logs the player's active task set, to find the task behind the flying flail
- * animation (local://fall-flail.md, task-flytasks, 2026-12-05). Gated on /data/vivr/ps5-fg-fly-tasks (flag_on, the
+ * animation (local://fall-flail.md, task-flytasks, 2026-12-05). Gated on /data/truevr/ps5-fg-fly-tasks (flag_on, the
  * switch cache - zero /data I/O off). Runs on the pad thread (fly_step), at most once a second; a line is written only
  * when the set changes, every 10 s, or on a fly on/off change. The task manager is resolved as the live ps5debug reads
  * found it: the player ped's handle -> a game-map slot -> the ped's brain; M = brain + 0x640, with four tree objects
@@ -1936,9 +1936,9 @@ static void fly_tasks_log(uint64_t ped, float z, bool fly, uint64_t now)
         body[bl] = 0;
         const char *const more = off < o.len ? " >" : "";
         if (part == 0)
-            dlog(VIVR_DIR "ps5-worker.txt", "fly tasks: %s z %.1f %s |%s%s\n", on, (double)z, bodytag, body, more);
+            dlog(TRUEVR_DIR "ps5-worker.txt", "fly tasks: %s z %.1f %s |%s%s\n", on, (double)z, bodytag, body, more);
         else
-            dlog(VIVR_DIR "ps5-worker.txt", "fly tasks+ %s |%s%s\n", on, body, more);
+            dlog(TRUEVR_DIR "ps5-worker.txt", "fly tasks+ %s |%s%s\n", on, body, more);
         if (off >= o.len)
             break;
     }
@@ -1957,27 +1957,27 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     const int mode = g_ival[IT_FLY];
     const bool fly = mode != 0 && g_fly_tick_seen && ped && !seated;
     const float z = ped ? *(volatile float *)(uintptr_t)(ped + 0x78) : 0.0f;
-    fly_tasks_log(ped, z, fly, now); /* the task-set diagnostic, gated on /data/vivr/ps5-fg-fly-tasks (off: a cache read) */
+    fly_tasks_log(ped, z, fly, now); /* the task-set diagnostic, gated on /data/truevr/ps5-fg-fly-tasks (off: a cache read) */
     if (fly && !g_fly_fall_tried)
     {
         g_fly_fall_tried = true;
         int err = 0;
         const char *const why = fly_fall_install(&err);
         if (why)
-            dlog(VIVR_DIR "ps5-worker.txt", "fly: the high-fall ragdoll stays the game's - %s (%#x)\n", why, (unsigned)err);
+            dlog(TRUEVR_DIR "ps5-worker.txt", "fly: the high-fall ragdoll stays the game's - %s (%#x)\n", why, (unsigned)err);
         else
-            dlog(VIVR_DIR "ps5-worker.txt", "fly: no high-fall ragdoll while flying or landing (the fall event's "
+            dlog(TRUEVR_DIR "ps5-worker.txt", "fly: no high-fall ragdoll while flying or landing (the fall event's "
                                             "response through our stub)%s\n", err ? " (a protection not restored)" : "");
     }
     if (g_fly_tick_seen && !g_fly_seen_said)
     {
         g_fly_seen_said = true;
-        dlog(VIVR_DIR "ps5-worker.txt", "fly: the script tick runs (PLAYER_PED_ID chained)\n");
+        dlog(TRUEVR_DIR "ps5-worker.txt", "fly: the script tick runs (PLAYER_PED_ID chained)\n");
     }
     if (mode != 0 && !g_fly_tick_seen && !g_fly_said)
     {
         g_fly_said = true;
-        dlog(VIVR_DIR "ps5-worker.txt",
+        dlog(TRUEVR_DIR "ps5-worker.txt",
              "fly: ON in the menu, but the script tick has not run (the loader's script-tick patch is not in) - no fly\n");
     }
     if (fly && (!g_fly_was || ped != g_fly_ped || mode != g_fly_mode))
@@ -1986,13 +1986,13 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         g_fly_fast = false, g_fly_t = 0, g_fly_ped = ped, g_fly_mode = mode;
         g_fly_log_ms = ms, g_fly_log_frames = g_fly_on_frames = g_fly_frames;
         g_fly_protect = 1;
-        dlog(VIVR_DIR "ps5-worker.txt", "fly: on (%s) at height %.1f m\n", mode == 2 ? "NO CLIP" : "ON", (double)z);
+        dlog(TRUEVR_DIR "ps5-worker.txt", "fly: on (%s) at height %.1f m\n", mode == 2 ? "NO CLIP" : "ON", (double)z);
     }
     else if (!fly && g_fly_was)
     {
         g_fly_on = false;
         g_fly_off_ms = g_fly_still_ms = g_fly_down_ms = ms, g_fly_z = z;
-        dlog(VIVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
+        dlog(TRUEVR_DIR "ps5-worker.txt", "fly: off (%s) at height %.1f m after %u game frames flown\n",
              mode == 0 ? "the menu" : !ped ? "no player" : "seated in a vehicle", (double)z,
              g_fly_frames - g_fly_on_frames);
     }
@@ -2021,7 +2021,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
             if (why)
             {
                 g_fly_protect = 0;
-                dlog(VIVR_DIR "ps5-worker.txt", "fly: fall protection off (%s, at height %.1f m)\n", why, (double)z);
+                dlog(TRUEVR_DIR "ps5-worker.txt", "fly: fall protection off (%s, at height %.1f m)\n", why, (double)z);
             }
         }
         g_fly_no_fall = g_fly_protect != 0;
@@ -2034,7 +2034,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
     if (l3 && !g_fly_l3 && !g_menu_open)
     {
         g_fly_fast = !g_fly_fast;
-        dlog(VIVR_DIR "ps5-worker.txt", "fly: %s\n", g_fly_fast ? "fast" : "normal speed");
+        dlog(TRUEVR_DIR "ps5-worker.txt", "fly: %s\n", g_fly_fast ? "fast" : "normal speed");
     }
     g_fly_l3 = l3;
     float sx = 0.0f, sy = 0.0f, up = 0.0f, tx = 0.0f;
@@ -2079,7 +2079,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
         const uint32_t skips = 0, restarts = 0, rag = 0, rag3 = 0;
 #endif
         const uint32_t kept = g_fly_falls_kept;
-        dlog(VIVR_DIR "ps5-worker.txt",
+        dlog(TRUEVR_DIR "ps5-worker.txt",
              "fly: %u game frames in %u ms, %.1f m/s%s, height %.1f m, %u lifted, head swing held %.0f cm (jumps to "
              "%.1f m: %u camera calls left alone, %u restarts), ragdoll %u frames (%u to third person), %u falls kept "
              "from the ragdoll\n",
@@ -2094,7 +2094,7 @@ static bool fly_step(const uint8_t *d, uint64_t now)
 typedef int32_t (*pad_read_fn)(int32_t, void *);
 static uint64_t g_mbtn_seen[31]; /* each button: the last read it was down at */
 /* the disclaimer (README "Disclaimer"; owner 2026-12-05: "disclaimer on first launch"): the menu opens on its page
- * until it is accepted - /data/vivr/ps5-fg-disclaimer-ok */
+ * until it is accepted - /data/truevr/ps5-fg-disclaimer-ok */
 static int menu_first_page(void)
 {
     return flag_on("disclaimer-ok") ? 0 : MD_DISC_PAGE;
@@ -2428,7 +2428,7 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         return rc;
     uint8_t *d = (uint8_t *)data;
     if (g_pad_on)
-        pad_apply(d); /* padhook.inc: a test tool, off unless /data/vivr/ps5-fg-testpad */
+        pad_apply(d); /* padhook.inc: a test tool, off unless /data/truevr/ps5-fg-testpad */
     const uint32_t own = *(const uint32_t *)d;
     while (__atomic_exchange_n(&g_mpad_lock, 1, __ATOMIC_ACQUIRE)) /* in case the game reads from two threads */
         __asm__ volatile("pause");
@@ -2571,13 +2571,13 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
                 {
                     g_vr_user_3p = false;
                     *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 2ull;
-                    flog(VIVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> FIRST PERSON (mode 2)\n");
+                    flog(TRUEVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> FIRST PERSON (mode 2)\n");
                 }
                 else if (m == 2)
                 {
                     g_vr_user_3p = true;
                     *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = 0x200000000ull;
-                    flog(VIVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> THIRD PERSON (mode 0)\n");
+                    flog(TRUEVR_DIR "ps5-vr.txt", "first person: R3 + D-pad right -> THIRD PERSON (mode 0)\n");
                 }
             }
         }
@@ -2703,7 +2703,7 @@ static void menu_alloc_vma(VmaAllocator allocator)
     const VkResult r = allocator ? vmaCreateBuffer(allocator, &bci, &aci, &buffer, &alloc, &info) : VK_ERROR_UNKNOWN;
     if (r == VK_SUCCESS && info.pMappedData)
         menu_carve(info.pMappedData);
-    flog(VIVR_DIR "ps5-worker.txt", "menu: %llu KiB from the driver's pool -> %d (mapped %p)\n",
+    flog(TRUEVR_DIR "ps5-worker.txt", "menu: %llu KiB from the driver's pool -> %d (mapped %p)\n",
          (unsigned long long)(MENU_MEM_BYTES >> 10), (int)r, info.pMappedData);
 }
 /* the menu thread, only if bring-up had no memory for it: direct memory */
@@ -2799,7 +2799,7 @@ static void stats_cpu_use(const alloc_shared *a, int32_t *rc_out, int32_t *n_out
 /* the readings the auto-launcher writes once a second (native/auto/ps5fg_auto.c): the sensor calls are refused inside
  * the game process (2026-11-30, 13.00: temperatures, clock and power 0x80020002, CPU use 0x8002004e, the fan duty not
  * exported there), and work from a payload process - where PrefBar calls them too */
-#define SENSORS_PATH VIVR_DIR "ps5-fg-sensors.txt"
+#define SENSORS_PATH TRUEVR_DIR "ps5-fg-sensors.txt"
 static bool g_ms_inproc_dead = false; /* the in-game calls were all refused: only the launcher's file */
 static bool stats_from_file(md_stats_view &v)
 {
@@ -2895,7 +2895,7 @@ static void stats_sample(md_stats_view &v)
                                        "is writing %s", SENSORS_PATH);
     }
     if (++g_ms_samples == 3 || g_ms_samples % 600 == 0) /* at the start, then every ~10 min */
-        flog(VIVR_DIR "ps5-worker.txt", "stats: cpu %d C %d %% | gpu %d C %d MHz | fan %d %% | power %d W (%s)\n", v.cpu_c,
+        flog(TRUEVR_DIR "ps5-worker.txt", "stats: cpu %d C %d %% | gpu %d C %d MHz | fan %d %% | power %d W (%s)\n", v.cpu_c,
              v.cpu_pct, v.gpu_c, v.gpu_mhz, v.fan_pct, v.power_w, why);
 }
 
@@ -2932,7 +2932,7 @@ static void *menu_thread(void *arg)
             const bool first = !g_malloc_failed;
             const bool ok = first && menu_alloc();
             if (first) /* one line, not one per opening */
-                flog(VIVR_DIR "ps5-worker.txt", "menu: picture buffers %s\n",
+                flog(TRUEVR_DIR "ps5-worker.txt", "menu: picture buffers %s\n",
                      ok ? "from direct memory" : "NOT allocated (no pool memory at bring-up, no direct memory): menu off");
             if (!ok)
             {
@@ -3003,7 +3003,7 @@ static void *menu_thread(void *arg)
             drawn_change = ch, drawn_stat = st, drawn_hdr = hdr, drawn_pssr = pssr;
             drawn_hotas = (int)(v.hotas | v.wheel << 1);
             if (g_mrenders++ < 3)
-                flog(VIVR_DIR "ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
+                flog(TRUEVR_DIR "ps5-worker.txt", "menu: picture %llu (%s): render %llu ms, convert %llu ms\n",
                      (unsigned long long)g_mrenders, hdr ? "HDR" : "SDR",
                      (unsigned long long)(TSC_NS(t0, t1) / 1000000ull), (unsigned long long)(TSC_NS(t1, t2) / 1000000ull));
         }
@@ -3114,7 +3114,7 @@ static void menu_install(void)
     mpad_lock();
     menu_refresh();
     mpad_unlock();
-    flog(VIVR_DIR "ps5-worker.txt", "menu: presets for a %s (direct memory %lld MiB), 120 Hz screen %s - shows %s\n",
+    flog(TRUEVR_DIR "ps5-worker.txt", "menu: presets for a %s (direct memory %lld MiB), 120 Hz screen %s - shows %s\n",
          g_menu_model == 2 ? "PS5 Pro" : g_menu_model == 1 ? "base PS5" : "console not known",
          (long long)g_menu_dms_mib, g_hz_offered > 0 ? "yes" : g_hz_offered == 0 ? "no" : "not asked yet",
          g_ival[IT_PRESET] < g_mp_n ? g_mp[g_ival[IT_PRESET]].name : "CUSTOM / STOCK");
@@ -3155,7 +3155,7 @@ static void menu_install(void)
             pthread_attr_destroy(&attr);
         }
     }
-    flog(VIVR_DIR "ps5-worker.txt",
+    flog(TRUEVR_DIR "ps5-worker.txt",
          "menu: %s (scePadReadState %#llx, menu thread %d) - hold L1 + R1 and click the touchpad to open it\n",
          g_menu_hook_rc == 0   ? "ready"
          : g_menu_hook_rc == 1 ? "NOT hooked: the pad slot is not a library address"
@@ -3173,7 +3173,7 @@ static void menu_poll(void)
     if (!g_menu_pad_logged && g_menu_install_t && TSC_NS(g_menu_install_t, tsc()) > 20000000000ull)
     {
         g_menu_pad_logged = true; /* one line after 20 s: is the game reading the pad through us? */
-        flog(VIVR_DIR "ps5-worker.txt", "menu: %llu pad reads in the first 20 s\n", (unsigned long long)g_menu_pad_calls);
+        flog(TRUEVR_DIR "ps5-worker.txt", "menu: %llu pad reads in the first 20 s\n", (unsigned long long)g_menu_pad_calls);
     }
     if (open != g_menu_was_open)
     {
@@ -3196,7 +3196,7 @@ static void menu_poll(void)
         {
             const bool psp = mx_psp_read();
             char launch[160];
-            const bool have_launch = menu_read_file(VIVR_DIR "ps5-fg-vr-launch.txt", launch, sizeof(launch)) > 0;
+            const bool have_launch = menu_read_file(TRUEVR_DIR "ps5-fg-vr-launch.txt", launch, sizeof(launch)) > 0;
             mpad_lock();
             if (mx_psp_apply(psp) | vrp_status(have_launch ? launch : nullptr))
             {
@@ -3209,7 +3209,7 @@ static void menu_poll(void)
         for (int i = 0, n = 0; i < g_mnpads && n < (int)sizeof(pads) - 40; i++)
             n += snprintf(pads + n, sizeof(pads) - (size_t)n, " %#x:%llu", (unsigned)g_mpads[i].handle,
                           (unsigned long long)g_mpads[i].reads);
-        flog(VIVR_DIR "ps5-worker.txt",
+        flog(TRUEVR_DIR "ps5-worker.txt",
              "menu: %s (opens %llu, pad reads %llu, masked %llu, pictures %llu, frames %llu; handle:reads%s)\n",
              open ? "opened" : "closed", (unsigned long long)g_menu_opens, (unsigned long long)g_menu_pad_calls,
              (unsigned long long)g_menu_masked, (unsigned long long)g_mrenders, (unsigned long long)g_mblends, pads);
@@ -3222,12 +3222,12 @@ static void menu_poll(void)
     {
         g_hz_applied = menu_hz_wanted() ? 1 : 0;
         if (g_hz_applied && g_hz_vr_launch)
-            flog(VIVR_DIR "ps5-worker.txt",
+            flog(TRUEVR_DIR "ps5-worker.txt",
                  "120 Hz output (menu): not switched - a VR launch keeps the TV's own refresh until the next launch\n");
         else if (g_hz_applied && menu_hz_apply(g_hz_handle, true, "menu"))
             g_hz_remeasure_t = tsc() + NS_TO_TSC(2000000000ull);
         else if (!g_hz_applied)
-            flog(VIVR_DIR "ps5-worker.txt", "120 Hz output: AUTO - the output stays as it is until the next launch\n");
+            flog(TRUEVR_DIR "ps5-worker.txt", "120 Hz output: AUTO - the output stays as it is until the next launch\n");
     }
     if (g_hz_remeasure_t && tsc() >= g_hz_remeasure_t)
     {
@@ -3238,7 +3238,7 @@ static void menu_poll(void)
         if (hz < 100.0)
             measure_refresh(g_hz_handle); /* logs "refresh: ..." */
         else
-            flog(VIVR_DIR "ps5-worker.txt", "refresh: already %.2f Hz - kept, not measured again\n", hz);
+            flog(TRUEVR_DIR "ps5-worker.txt", "refresh: already %.2f Hz - kept, not measured again\n", hz);
     }
     /* the presets follow the output (HDR on / off, the screen's 120 Hz found), and a preset saved */
     const bool hdr = menu_hdr_now(), s120 = menu_screen_120();
@@ -3258,7 +3258,7 @@ static void menu_poll(void)
     g_menu_values_applied = v;
     menu_write_switches();
     const int pr = g_ival[IT_PRESET];
-    flog(VIVR_DIR "ps5-worker.txt",
+    flog(TRUEVR_DIR "ps5-worker.txt",
          "menu: switches written (preset %s | mode %d generator %d sharpness %d color %d | hud %d scenes %d guard %d "
          "flow %d lsfghdr %d | overlay %d noblur %d skipintro %d res %d drawdist %d prolook %d | your XML patches on %d "
          "of %d)\n",

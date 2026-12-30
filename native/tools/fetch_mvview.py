@@ -1,4 +1,4 @@
-"""Fetch the motion-vector view's captures (mvview.inc: /data/vivr/ps5-mv-NN-<seq>.bin + ps5-mv-index.txt) over FTP and
+"""Fetch the motion-vector view's captures (mvview.inc: /data/truevr/ps5-mv-NN-<seq>.bin + ps5-mv-index.txt) over FTP and
 draw them. Each capture is 1280x720 float4 (every 2nd texel of the game's 2560x1440 targets, read on the GPU through
 the game's own descriptors): x, y = the motion vector, z = depth, w = colour luma. Writes, into
 native/m3b3/runs/mvview-<stamp>/:
@@ -23,7 +23,7 @@ import localcfg  # noqa: E402 - console address and local paths: env vars or nat
 import numpy as np
 from PIL import Image, ImageDraw
 
-VIVR = "/data/vivr/"
+TRUEVR = "/data/truevr/"
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--host", default=None, help="the console's address (default: PS5_HOST or native/tools/local.json)")
@@ -38,11 +38,11 @@ f.connect(a.host, 2121, timeout=60)
 f.login()
 f.set_pasv(True)
 lines = []
-f.retrlines("LIST " + VIVR, lines.append)
+f.retrlines("LIST " + TRUEVR, lines.append)
 names = sorted(p[8] for p in (l.split(None, 8) for l in lines) if len(p) == 9 and re.match(r"ps5-mv-\d+-\d+\.bin$", p[8]))
 idx = io.BytesIO()
-f.retrbinary("RETR " + VIVR + "ps5-mv-index.txt", idx.write)
-# only this capture's files: the index lists them ("NN seq S ..."); older runs' files stay in /data/vivr
+f.retrbinary("RETR " + TRUEVR + "ps5-mv-index.txt", idx.write)
+# only this capture's files: the index lists them ("NN seq S ..."); older runs' files stay in /data/truevr
 listed = {f"ps5-mv-{m.group(1)}-{m.group(2)}.bin" for m in re.finditer(r"^(\d+) seq (\d+) ", idx.getvalue().decode(errors="replace"), re.M)}
 names = [n for n in names if n in listed]
 open(os.path.join(out, "index.txt"), "wb").write(idx.getvalue())
@@ -50,7 +50,7 @@ print(idx.getvalue().decode(errors="replace"))
 caps = []
 for name in names:
     buf = io.BytesIO()
-    f.retrbinary("RETR " + VIVR + name, buf.write)
+    f.retrbinary("RETR " + TRUEVR + name, buf.write)
     raw = buf.getvalue()
     if len(raw) != W * H * 16:
         print(f"{name}: {len(raw)} bytes, not {W * H * 16} - skipped")

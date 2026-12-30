@@ -455,7 +455,7 @@ for pid in ("fp-fov-vr", "pssr-45", "haze-live", "blink-off"):
 if OUT != "-":
     x = ['<?xml version="1.0" encoding="utf-8"?>', "<Patch>", "  <TitleID>", "    <ID>PPSA01547</ID>", "  </TitleID>"]
     for pid, name, lines in variants:
-        x.append(f'  <Metadata Title="the game" Name="{name}" Author="vivr-eu" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">')
+        x.append(f'  <Metadata Title="the game" Name="{name}" Author="TRUE VR" PatchVer="1.0" AppVer="01.003.001" AppElf="eboot.bin">')
         x.append("    <PatchList>")
         for addr, o, n in lines:
             x.append(f'      <Line Type="bytes" Address="{addr:#010x}" Value="{n}" />')

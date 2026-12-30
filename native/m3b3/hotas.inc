@@ -9,11 +9,11 @@
  * centre, sprung), the hat as the D-pad bits, the trigger as R1.
  * GTA VI's aircraft (local://hotas-scout.md): left stick pitch / roll, R2 / L2 throttle / brake (helicopter: climb /
  * descend), yaw on holding Square / Circle, R1 shoots.
- * /data/vivr/ps5-fg-hotas-off: no flight stick. /data/vivr/ps5-fg-hotas: its data logged (changes only) to /data/vivr/ps5-hotas.txt
+ * /data/truevr/ps5-fg-hotas-off: no flight stick. /data/truevr/ps5-fg-hotas: its data logged (changes only) to /data/truevr/ps5-hotas.txt
  * while the file is there. Structures: shadPS4 pad.h, sharpemu PadExports.cs ---- */
-#define HOTAS_OFF_FLAG VIVR_DIR "ps5-fg-hotas-off"
-#define HOTAS_LOG_FLAG VIVR_DIR "ps5-fg-hotas"
-#define HOTAS_LOG VIVR_DIR "ps5-hotas.txt"
+#define HOTAS_OFF_FLAG TRUEVR_DIR "ps5-fg-hotas-off"
+#define HOTAS_LOG_FLAG TRUEVR_DIR "ps5-fg-hotas"
+#define HOTAS_LOG TRUEVR_DIR "ps5-hotas.txt"
 #define HOTAS_READ_US 4000u
 #define HOTAS_VA_VEHICLE 0xdcebce0ull /* the local player's vehicle (Kuroosh's vice-mod-menu-ps5 LocalPlayerVeh) */
 /* the vehicle classes (their vtable, + GAME_BASE; the VR log's vehicle: lines, console 2026-12-11) */
@@ -215,7 +215,7 @@ static bool hotas_scan(hotas_slot *sl, int &n)
 static bool wheel_take(int32_t h, const uint8_t *d, const uint8_t *c, int32_t prc);
 static bool wheel_wanted(void);
 static void vib_hap_send(void); /* vib.inc: the game's controller haptics to the launcher (the wheel's rumble) */
-static void radio_probe(void);  /* wheel.inc: the radio's state, read (/data/vivr/ps5-fg-radio-log) */
+static void radio_probe(void);  /* wheel.inc: the radio's state, read (/data/truevr/ps5-fg-radio-log) */
 static void *hotas_thread(void *)
 {
     hotas_slot sl[HOTAS_SLOTS];

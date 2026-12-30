@@ -1,4 +1,4 @@
-/* sense.inc: PS VR2 Sense controllers in VR (M1), on unless /data/vivr/ps5-fg-sense-off.
+/* sense.inc: PS VR2 Sense controllers in VR (M1), on unless /data/truevr/ps5-fg-sense-off.
  *
  * The VR thread (sense_tick, once a refresh after the flip, VR running): opens both controllers for the foreground user
  * (libScePad types 3 = left, 4 = right; Ghost-VR's psvr2.c), registers each with the tracker next to the headset
@@ -10,25 +10,25 @@
  *
  * The Sense controllers have no D-pad, touchpad or PS button the game sees, so:
  *   L3 + R3 held together: the right stick is the D-pad, and the hold is the touchpad - let go soon with no tilt, the
- *     game gets a touchpad tap (the map); held MENU_TP_HOLD_NS, VIVR's menu opens or shuts (menu_pad_hook's own
+ *     game gets a touchpad tap (the map); held MENU_TP_HOLD_NS, TRUE VR's menu opens or shuts (menu_pad_hook's own
  *     touchpad handling). L3 / R3 themselves do not reach the game until both are let go.
  *   the menu open: either stick moves through it as the D-pad.
  *   on foot: the right stick's x is a snap turn (vr.inc vr_snap_step, VR_SNAP_FLAG degrees a step), its y the game's.
  * L2 / R2 are the analog triggers' (on past 55 %, off under 40 %, PS5XR's): the controllers' own bits trip on a light
  * touch. A controller the system holds (top bit: room setup, the PS button's menus) adds nothing.
  *
- * /data/vivr/ps5-fg-sense-log: SENSE_LOG once a second (the game's own read, each controller's state and pose) and the
+ * /data/truevr/ps5-fg-sense-log: SENSE_LOG once a second (the game's own read, each controller's state and pose) and the
  * state's bytes whenever its buttons, touches or connection change (at most SENSE_DUMPS a launch). Tracker calls stay
  * on this thread (vr_head_publish's note: GetResult from GTA's threads raised late flips) and none while head_direct
  * has GTA's camera thread asking the tracker itself. Controllers stay open and registered for the launch once opened
  * (no unregister bound yet). */
-#define SENSE_OFF_FLAG VIVR_DIR "ps5-fg-sense-off"
-#define SENSE_LOG_FLAG VIVR_DIR "ps5-fg-sense-log"
-#define SENSE_LASER_OFF_FLAG VIVR_DIR "ps5-fg-sense-laser-off"
-#define SENSE_WHEEL_OFF_FLAG VIVR_DIR "ps5-fg-sense-wheel-off"
-#define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
-#define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
-#define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres" /* the marker spheres stay while the arms follow */
+#define SENSE_OFF_FLAG TRUEVR_DIR "ps5-fg-sense-off"
+#define SENSE_LOG_FLAG TRUEVR_DIR "ps5-fg-sense-log"
+#define SENSE_LASER_OFF_FLAG TRUEVR_DIR "ps5-fg-sense-laser-off"
+#define SENSE_WHEEL_OFF_FLAG TRUEVR_DIR "ps5-fg-sense-wheel-off"
+#define SENSE_GESTURES_OFF_FLAG TRUEVR_DIR "ps5-fg-sense-gestures-off"
+#define SENSE_HAPTICS_OFF_FLAG TRUEVR_DIR "ps5-fg-sense-haptics-off"
+#define SENSE_SPHERES_FLAG TRUEVR_DIR "ps5-fg-sense-spheres" /* the marker spheres stay while the arms follow */
 /* THE GRIPS ARE THE HANDS (2026-12-30), as in Resident Evil 4's and Alyx's VR: a held grip closes that hand on what is
  * there - a holster, the wheel, the magazine, the gun's fore-end, or nothing, a fist - and is not L1 / R1 to the game
  * (its cover and holster on foot, its drive-by shot in a car: a fist used to take cover, a hand off the wheel fired).
@@ -59,8 +59,8 @@
 #define SENSE_PUNCH_OPEN_MPS 1.9f  /* an open hand: a little more than a fist, a reach is not a slap */
 #define SENSE_PUNCH_MAX_MPS 11.0f  /* faster is the tracking finding the hand elsewhere, not an arm */
 #define SENSE_PUNCH_REARM_MPS 0.7f /* the hand must slow to this before it punches again */
-#define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
-#define SENSE_LOG VIVR_DIR "ps5-sense.txt"
+#define SENSE_CROUCH_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-crouch-off"
+#define SENSE_LOG TRUEVR_DIR "ps5-sense.txt"
 #define SENSE_DUMPS 400u
 #define SB_L2 0x100u
 #define SB_R2 0x200u
@@ -208,7 +208,7 @@ static volatile uint32_t g_sense_ds_reads = 0, g_sense_folds = 0;
 /* the controllers' poses (M3), asked of the tracker every refresh for the time the head's render pose is predicted for
  * (vr_head_publish's VR_RENDER_AHEAD_US), kept SENSE_POSE_RING deep: each eye pair takes the pose of its own display
  * time from them (vr_record_pair -> sense_hands_fill), so the controllers move every refresh, not every game frame */
-#define SENSE_HANDS_OFF_FLAG VIVR_DIR "ps5-fg-sense-hands-off"
+#define SENSE_HANDS_OFF_FLAG TRUEVR_DIR "ps5-fg-sense-hands-off"
 #define SENSE_POSE_RING 16u
 struct sense_pose_snap
 {

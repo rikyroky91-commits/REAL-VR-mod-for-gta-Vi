@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V2.1.1" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V2.1.2" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -43,7 +43,7 @@
 #define G6_VR 1 /* the same: the preview shows the VR rows */
 #endif
 
-/* ---- the items: each one maps to /data/vivr/ps5-fg-* switches (menu.inc). Three pages of them - the main page, Tuning and
+/* ---- the items: each one maps to /data/truevr/ps5-fg-* switches (menu.inc). Three pages of them - the main page, Tuning and
  * Game patches, each showing only the rows that apply now (md_build_pages) - and a fourth with the players' own XML
  * patches (built at run time, menu.inc). Circle goes back a page, or closes the menu on the main page. ---- */
 enum
@@ -115,7 +115,7 @@ enum
     IT_SPAWNCAR,  /* the same (SPAWN_CAR) */
     IT_SPAWNBIKE, /* the same (SPAWN_BIKE) */
     IT_VRPATCHES, /* -> the VR patches page (10): the payload's VR set (native/one/patches.inc GP_VR_SET) */
-    IT_VRPSTATUS, /* VR patches: this launch VR or flat (g_md_vrp_status, from /data/vivr/ps5-fg-vr-launch.txt) */
+    IT_VRPSTATUS, /* VR patches: this launch VR or flat (g_md_vrp_status, from /data/truevr/ps5-fg-vr-launch.txt) */
     IT_VRPFP,     /* AUTO / OFF: patch-<id>-off of its group (menu.inc VRP_GROUPS) */
     IT_VRPCLEAR,
     IT_VRPEXPO,
@@ -123,33 +123,33 @@ enum
     IT_VRPHEAD,
     IT_VRPUPS,  /* the VR upscaler, TAA / PSSR (a PS5 Pro): which of the next two rows the page shows (menu.inc
                  * mvr_upscaler_picked) */
-    IT_VRPRES,  /* the VR render resolution with TAA: /data/vivr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
+    IT_VRPRES,  /* the VR render resolution with TAA: /data/truevr/ps5-fg-vr-res (menu.inc MVR_NUM; native/one/patches.inc
                  * gp_vr_res) */
     IT_VRPPSSR, /* the same switch with PSSR: 35 / 40 / 45 / 52 / 60 % */
-    IT_VRPHAZE, /* the heat haze, live: /data/vivr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
+    IT_VRPHAZE, /* the heat haze, live: /data/truevr/ps5-fg-vr-haze (menu.inc MVR_NUM; vr.inc vr_haze_poll) */
     IT_FLY,      /* fly like Superman (menu.inc fly_step / fly_tick): memory only, off at every start */
     IT_VRGFX,     /* -> the VR graphics page (11), from VR settings off the headset; in it, Graphics goes there */
     IT_VRGPRESET, /* VR graphics: PERFORMANCE / BALANCED / QUALITY / EXTREME, from its rows (menu.inc mvr_gpreset) */
     IT_VRPROSET,  /* -> the Pro settings page (12): a PS5 Pro, with PSSR */
-    IT_VRPROTIER, /* Pro settings: the game's Pro preset, /data/vivr/ps5-fg-vr-pro-tier (native/one/patches.inc gp_vr_pro) */
-    IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/vivr/ps5-fg-vr-rt-sun "1" / "2" */
-    IT_VRBVH,     /* BVH quality LOW / BASE / PRO (0 / 2 / 3): /data/vivr/ps5-fg-vr-bvh (none = 0) */
+    IT_VRPROTIER, /* Pro settings: the game's Pro preset, /data/truevr/ps5-fg-vr-pro-tier (native/one/patches.inc gp_vr_pro) */
+    IT_VRRTSUN,   /* ray-traced sun shadows OFF / LOW / PRO: /data/truevr/ps5-fg-vr-rt-sun "1" / "2" */
+    IT_VRBVH,     /* BVH quality LOW / BASE / PRO (0 / 2 / 3): /data/truevr/ps5-fg-vr-bvh (none = 0) */
     IT_VRGRESET,  /* VR graphics: Reset to defaults (menu.inc mvr_graphics_reset) */
     IT_VRPVOL,    /* volumetrics AUTO / NORMAL / LOW: the VR set's vol-low, out of GPU headroom (menu.inc VRP_GROUPS) */
     IT_DISC1,     /* the disclaimer page (13): shown at the menu's first opening until accepted (menu.inc) */
     IT_DISC2,
     IT_DISC3,
-    IT_DISCOK,    /* its accept row: /data/vivr/ps5-fg-disclaimer-ok */
+    IT_DISCOK,    /* its accept row: /data/truevr/ps5-fg-disclaimer-ok */
     IT_VRPHONE,   /* the view eased back while the phone is out: vr.inc VR_PHONE_BACK_FLAG */
     IT_VRAIMPG,   /* -> the VR aim page (MD_AIM_PAGE) */
-    IT_WHRUMBLE,  /* the steering wheel's rumble %: /data/vivr/ps5-fg-wheel-rumble (native/auto/wheel_usb.inc) */
-    IT_WHSPRING,  /* its centring spring %: /data/vivr/ps5-fg-wheel-spring (the same) */
-    IT_WHDEAD,    /* where its smallest turn starts on the stick %: /data/vivr/ps5-fg-wheel-deadzone (wheel.inc) */
+    IT_WHRUMBLE,  /* the steering wheel's rumble %: /data/truevr/ps5-fg-wheel-rumble (native/auto/wheel_usb.inc) */
+    IT_WHSPRING,  /* its centring spring %: /data/truevr/ps5-fg-wheel-spring (the same) */
+    IT_WHDEAD,    /* where its smallest turn starts on the stick %: /data/truevr/ps5-fg-wheel-deadzone (wheel.inc) */
     IT_PERIPH,    /* -> the peripherals page (MD_PERIPH_PAGE): the wheel's rows */
-    IT_WHPUSH,    /* force push to start ON / OFF: /data/vivr/ps5-fg-wheel-push-start-off (wheel.inc g_eng_push) */
-    IT_WHWIN,     /* windows on L3 OFF / ON, unstable: /data/vivr/ps5-fg-wheel-windows (wheel.inc g_win_on) */
-    IT_VRAER,     /* Phase 2: Z3D / AER 3D (/data/vivr/ps5-fg-vr-aer-on) */
-    IT_VRIK,      /* Phase 3: Sense 3D arms Skeleton IK (/data/vivr/ps5-fg-vr-ik-off) */
+    IT_WHPUSH,    /* force push to start ON / OFF: /data/truevr/ps5-fg-wheel-push-start-off (wheel.inc g_eng_push) */
+    IT_WHWIN,     /* windows on L3 OFF / ON, unstable: /data/truevr/ps5-fg-wheel-windows (wheel.inc g_win_on) */
+    IT_VRAER,     /* Phase 2: Z3D / AER 3D (/data/truevr/ps5-fg-vr-aer-on) */
+    IT_VRIK,      /* Phase 3: Sense 3D arms Skeleton IK (/data/truevr/ps5-fg-vr-ik-off) */
     IT_COUNT
 };
 /* the rows' values (a row's last name, past the ones a press steps through, is shown only: switches set by hand that
@@ -253,7 +253,7 @@ static const md_item MD_IT[IT_COUNT] = {
     {"☀", "PS5 Pro look", 2, {"OFF", "ON"},
      "Ray-traced sun shadows on the TV (VR: Pro settings).\nMore GPU time in busy places.", false, true},
     {"◈", "Your XML patches", 0, {},
-     "Your own patches in the PS Patch System's XML format,\nfrom " VIVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
+     "Your own patches in the PS Patch System's XML format,\nfrom " TRUEVR_DIR "ps5-fg-patches/ or its xml_prospero folder."},
     {"◉", "VR headset", 2, {"OFF", "ON"},
      "ON: the game starts in your PS VR2 when it is on.\nOFF: always on the TV.", false, true},
     {"◈", "VR picture", 0, {}, "Dark areas, HDR white, the edge fade, the eye\nresolution and the HUD in view."},
@@ -546,7 +546,7 @@ static void md_build_pages(const md_state &s)
         tuning[n++] = IT_LSFGHDR;
     tuning[n++] = IT_SAVE;
     const bool vr = G6_VR && s.v[IT_VR] != 0 && !s.no_headset;
-    /* the VR render resolution row of the Upscaler's list (both are /data/vivr/ps5-fg-vr-res: menu.inc MVR_NUM) */
+    /* the VR render resolution row of the Upscaler's list (both are /data/truevr/ps5-fg-vr-res: menu.inc MVR_NUM) */
     const int vr_res = s.pro && s.v[IT_VRPUPS] == 1 ? IT_VRPPSSR : IT_VRPRES;
     int patches[MD_MAX_ITEMS] = {IT_OVERLAY, IT_BLUR, IT_SKIPINTRO}, np = 3;
     int gfx[MD_MAX_ITEMS], ng = 0;

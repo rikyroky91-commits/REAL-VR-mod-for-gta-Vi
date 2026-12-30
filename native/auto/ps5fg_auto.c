@@ -10,7 +10,7 @@
  *      payload sees the flag and waits for the launch with no time limit (m2inj), hooks it, and loads the module once
  *      the game is in the world;
  *   3. while the game runs: when the payload reports the module loaded, GUARD is created; when the module's run log
- *      (/data/vivr/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
+ *      (/data/truevr/ps5-lsfg-run.txt, rewritten by both the 120 and the 30 -> 60 module) shows HEALTHY_GEN generated
  *      frames, GUARD is removed again;
  *   4. when the game closes, the next cycle starts.
  * One launcher at a time (AUTO_LOCK); one armed payload at a time (the payload's own lock, ps5fg.c ARMED_LOCK). */
@@ -35,21 +35,21 @@
 #include <ps5/kernel.h>
 #include <ps5/klog.h>
 
-#include "../vivr_dir.h"
-#include "../vivr_dirs.inc"
+#include "../truevr_dir.h"
+#include "../truevr_dirs.inc"
 
 #define TITLE_ID "PPSA38500"
 #define AUTHID_DEBUGGER UINT64_C(0x4800000000010003)
-#define LOG_PATH VIVR_DIR "ps5-fg-auto.txt"
-#define AUTO_LOCK VIVR_DIR "ps5-fg-auto.pid"
-#define AUTOARM_FLAG VIVR_DIR "ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
-#define LOADER_LOG VIVR_DIR "ps5-fg-loader.txt"  /* the payload's report */
-#define LOADER_PREV VIVR_DIR "ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
-#define RUN_LOG VIVR_DIR "ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
-#define GUARD VIVR_DIR "ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
-#define AUTO_STOP VIVR_DIR "ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
-#define ARMED_LOCK VIVR_DIR "ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
-/* an older launcher (VIVR before c106, or upstream ps5-mvfg up to v0.8: the same names) keeps its lock and stop file in
+#define LOG_PATH TRUEVR_DIR "ps5-fg-auto.txt"
+#define AUTO_LOCK TRUEVR_DIR "ps5-fg-auto.pid"
+#define AUTOARM_FLAG TRUEVR_DIR "ps5-fg-autoarm"   /* read and removed by the payload (ps5fg.c) */
+#define LOADER_LOG TRUEVR_DIR "ps5-fg-loader.txt"  /* the payload's report */
+#define LOADER_PREV TRUEVR_DIR "ps5-fg-loader-prev.txt" /* the last session's report, kept when the launcher arms again */
+#define RUN_LOG TRUEVR_DIR "ps5-lsfg-run.txt"      /* the module's counters: "flips=N gen=N ..." on the first line */
+#define GUARD TRUEVR_DIR "ps5-fg-guard"            /* frame generation loaded, not yet seen running properly */
+#define AUTO_STOP TRUEVR_DIR "ps5-fg-auto-stop"     /* a newer launcher asks this one to exit */
+#define ARMED_LOCK TRUEVR_DIR "ps5-fg-armed.pid"   /* the payload that waits for the launch (ps5fg.c) */
+/* an older launcher (TRUE VR before c106, or upstream ps5-mvfg up to v0.8: the same names) keeps its lock and stop file in
  * /data's root, so the handover (take_auto_lock) checks both places and ends it by name as well. */
 #define AUTO_LOCK_OLD "/data/ps5-fg-auto.pid"
 #define AUTO_STOP_OLD "/data/ps5-fg-auto-stop"
@@ -366,7 +366,7 @@ static void *sensors_thread(void *arg) {
 }
 
 int main(void) {
-    vivr_dirs(); /* VIVR_DIR and the FM radio's marker (vivr_dirs.inc) */
+    truevr_dirs(); /* TRUEVR_DIR and the FM radio's marker (truevr_dirs.inc) */
     proc_set_name(AUTO_PROC_NAME); /* listed (and endable) in a payload manager; how a newer launcher finds this one */
     signal(SIGPIPE, SIG_IGN); /* the sender of this payload may disconnect at any time */
     raise_rights();
@@ -388,7 +388,7 @@ int main(void) {
     fflush(stdout);
     notify("TRUE VR is running.\nStart the game whenever you like.");
     /* the disclaimer (README), until it is accepted in the in-game menu (owner 2026-12-05: "disclaimer on first launch") */
-    if (!exists(VIVR_DIR "ps5-fg-disclaimer-ok"))
+    if (!exists(TRUEVR_DIR "ps5-fg-disclaimer-ok"))
         notify("TRUE VR is an unofficial fan mod, not affiliated with Rockstar Games, Take-Two or Sony.\n"
                "Use at your own risk: the authors are not responsible for your console, saves or account.");
     for (unsigned cycle = 1;; cycle++) {
@@ -451,7 +451,7 @@ int main(void) {
                 if (reason[0])
                     snprintf(msg, sizeof(msg), "TRUE VR: frame generation could not arm -\n%s.", reason);
                 else
-                    snprintf(msg, sizeof(msg), "TRUE VR: frame generation could not arm.\nSee " VIVR_DIR
+                    snprintf(msg, sizeof(msg), "TRUE VR: frame generation could not arm.\nSee " TRUEVR_DIR
                              "ps5-fg-loader.txt.");
                 notify(msg);
             }
@@ -468,7 +468,7 @@ int main(void) {
             if (loaded && !healthy) {
                 /* generation switched off in the menu (gens0): no generated frames is expected, so judge the session
                  * by real frames - the module still counts them, and a bring-up crash still leaves the guard */
-                const int gen_off = exists(VIVR_DIR "ps5-fg-gens0");
+                const int gen_off = exists(TRUEVR_DIR "ps5-fg-gens0");
                 const long n = gen_off ? run_flips() : run_generated();
                 if (n >= HEALTHY_GEN) {
                     healthy = 1;

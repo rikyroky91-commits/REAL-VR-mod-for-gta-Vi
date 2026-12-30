@@ -1,5 +1,5 @@
 /* vr.inc - GTA VI in the PSVR2, in 3D from the game's depth (VR-DESIGN.md §6). Included by loop_label_inline.inc
- * with G6_VR=1; idle until /data/vivr/ps5-fg-vr exists.
+ * with G6_VR=1; idle until /data/truevr/ps5-fg-vr exists.
  *
  * The headset path is HLA-PSVR2's (GPL-3.0, ps5xr/runtime/src/psvr2.c) as ported in gta6-dump/vr/vrpresent.c:
  *   load libSceHmd2 (sysmodule 0x12a) + libSceVrTracker2 (0x12b), bind the matching firmware's exports by offset
@@ -19,17 +19,17 @@
  * and the VR thread shows the oldest at every refresh.
  * EnableVrMode needs the AV service patched (vr_av_gate: the loader does it on request).
  *
- * Live switches: /data/vivr/ps5-fg-vr (file: on; its content = the window's half-width tangent, or `auto`: the game's
- * own field of view, so everything shows at its true size), /data/vivr/ps5-fg-vr-ipd (the eye baseline in mm, default
- * 63; 0 = flat), /data/vivr/ps5-fg-vr-near (the largest disparity in eye px, default 150: lower flattens what is nearer
- * than ~0.35 m and narrows the smeared background beside it), /data/vivr/ps5-fg-vr-sharp (sharpening, 0 .. 1, default
- * 1.0), /data/vivr/ps5-fg-vr-head (file: the game camera follows the head, step 3; the facing when it appears is
- * straight ahead), /data/vivr/ps5-fg-vr-steady (the stereo depth steadied over frames: this frame's share, default 0.05;
- * 1 = each frame's own), /data/vivr/ps5-fg-vr-grab (file: a crop of each eye of the next frames on show, vr_grab_frame).
+ * Live switches: /data/truevr/ps5-fg-vr (file: on; its content = the window's half-width tangent, or `auto`: the game's
+ * own field of view, so everything shows at its true size), /data/truevr/ps5-fg-vr-ipd (the eye baseline in mm, default
+ * 63; 0 = flat), /data/truevr/ps5-fg-vr-near (the largest disparity in eye px, default 150: lower flattens what is nearer
+ * than ~0.35 m and narrows the smeared background beside it), /data/truevr/ps5-fg-vr-sharp (sharpening, 0 .. 1, default
+ * 1.0), /data/truevr/ps5-fg-vr-head (file: the game camera follows the head, step 3; the facing when it appears is
+ * straight ahead), /data/truevr/ps5-fg-vr-steady (the stereo depth steadied over frames: this frame's share, default 0.05;
+ * 1 = each frame's own), /data/truevr/ps5-fg-vr-grab (file: a crop of each eye of the next frames on show, vr_grab_frame).
  * Read when the output starts
- * (toggle the VR flag to apply): /data/vivr/ps5-fg-vr-hz (120, else 90 Hz), /data/vivr/ps5-fg-vr-fps (the game's frame rate
- * while the headset shows it, default the refresh / 3), /data/vivr/ps5-fg-vr-swaprb (red/blue swapped in the eye
- * descriptors). Log: /data/vivr/ps5-vr.txt. */
+ * (toggle the VR flag to apply): /data/truevr/ps5-fg-vr-hz (120, else 90 Hz), /data/truevr/ps5-fg-vr-fps (the game's frame rate
+ * while the headset shows it, default the refresh / 3), /data/truevr/ps5-fg-vr-swaprb (red/blue swapped in the eye
+ * descriptors). Log: /data/truevr/ps5-vr.txt. */
 
 #include <math.h>
 #include <stdlib.h>
@@ -41,72 +41,72 @@ extern "C" int32_t sceKernelAvailableDirectMemorySize(int64_t, int64_t, uint64_t
 extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, size_t);
 /* the screen size while VR is on (vr_poll_flag); no file = "auto". VR itself is on unless VR_OFF_FLAG exists (owner
  * 2026-12-06: a first launch with the headset goes straight into VR) */
-#define VR_FLAG VIVR_DIR "ps5-fg-vr"
-#define VR_OFF_FLAG VIVR_DIR "ps5-fg-vr-off"
-#define VR_SWAPRB_FLAG VIVR_DIR "ps5-fg-vr-swaprb"
-#define VR_8BIT_FLAG VIVR_DIR "ps5-fg-vr-8bit" /* eye layers 8:8:8:8 instead of 2:10:10:10 (Hmd2's panel); read when the output starts */
-#define VR_IPD_FLAG VIVR_DIR "ps5-fg-vr-ipd" /* the eye baseline in mm, live; 0 = flat */
+#define VR_FLAG TRUEVR_DIR "ps5-fg-vr"
+#define VR_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-off"
+#define VR_SWAPRB_FLAG TRUEVR_DIR "ps5-fg-vr-swaprb"
+#define VR_8BIT_FLAG TRUEVR_DIR "ps5-fg-vr-8bit" /* eye layers 8:8:8:8 instead of 2:10:10:10 (Hmd2's panel); read when the output starts */
+#define VR_IPD_FLAG TRUEVR_DIR "ps5-fg-vr-ipd" /* the eye baseline in mm, live; 0 = flat */
 #define VR_IPD_DEFAULT 58.0f /* full natural 3D depth (paired with tanh soft-knee cap) */
-#define VR_SHARP_FLAG VIVR_DIR "ps5-fg-vr-sharp" /* contrast-adaptive sharpening of the eye pairs, 0 .. 1, live */
+#define VR_SHARP_FLAG TRUEVR_DIR "ps5-fg-vr-sharp" /* contrast-adaptive sharpening of the eye pairs, 0 .. 1, live */
 #define VR_SHARP_DEFAULT 0.35f
-#define VR_WHITE_FLAG VIVR_DIR "ps5-fg-vr-white" /* HDR output: the nits shown as the headset's white, live */
+#define VR_WHITE_FLAG TRUEVR_DIR "ps5-fg-vr-white" /* HDR output: the nits shown as the headset's white, live */
 #define VR_WHITE_DEFAULT 200.0f
-#define VR_GAMMA_FLAG VIVR_DIR "ps5-fg-vr-brightness" /* (ps5-fg-vr-gamma until 2026-12-30: a saved 1.7 washed the colours out) the eye images' gamma: > 1 lifts dark areas (dusk), 1 .. 2.5, live */
+#define VR_GAMMA_FLAG TRUEVR_DIR "ps5-fg-vr-brightness" /* (ps5-fg-vr-gamma until 2026-12-30: a saved 1.7 washed the colours out) the eye images' gamma: > 1 lifts dark areas (dusk), 1 .. 2.5, live */
 #define VR_GAMMA_DEFAULT 1.0f
 /* lens-matched eye images (Hmd2's lookup tables, vr_warp_fill): 0 (rectilinear) .. 1.5. Whether Hmd2 gets the tables
  * is read when the output starts (the VR flag off/on: 0 then leaves them out); the strength is live. Console
  * 2026-12-05 at 1.35x eyes: 1.0 "can't tell", 1.3 "sharper" than rectilinear; past 1.3 the middle passes both the
  * panel's ~22 px/degree and GTA's 4K picture's (~21 at 84 degrees), and 20-50 degrees out loses */
-#define VR_WARP_FLAG VIVR_DIR "ps5-fg-vr-warp"
+#define VR_WARP_FLAG TRUEVR_DIR "ps5-fg-vr-warp"
 #define VR_WARP_DEFAULT 1.3f
 #define VR_WARP_TAB 16384u /* floats a table (Hmd2 wants at least the eye's width or height) */
-#define VR_BILINEAR_FLAG VIVR_DIR "ps5-fg-vr-bilinear" /* exists: the frame read bilinear (else Catmull-Rom), live */
-#define VR_CAP_FLAG VIVR_DIR "ps5-fg-vr-near" /* the largest disparity, eye px, live (ps5-fg-vr-cap until v36: another curve) */
+#define VR_BILINEAR_FLAG TRUEVR_DIR "ps5-fg-vr-bilinear" /* exists: the frame read bilinear (else Catmull-Rom), live */
+#define VR_CAP_FLAG TRUEVR_DIR "ps5-fg-vr-near" /* the largest disparity, eye px, live (ps5-fg-vr-cap until v36: another curve) */
 /* in scale-1 eye px: nearer than k / cap shows at that one depth. 64 flattened a scooter's handlebars and the arms
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
  * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
 #define VR_CAP_DEFAULT 150.0f /* true depth down to ~0.31 m. At 56 (until 2026-12-30) everything nearer than ~0.6 m sat at one depth:
                               * the hands, the gun, a dashboard (owner: "super piatta") */
-#define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
+#define VR_STEADY_FLAG TRUEVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
-#define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
+#define VR_HOLD_FLAG TRUEVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
 #define VR_HOLD_DEFAULT 0u /* 0 = no multi-frame depth trailing behind moving objects */
-#define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
+#define VR_GRAB_FLAG TRUEVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
-#define VR_LOG VIVR_DIR "ps5-vr.txt"
-#define VR_LOG_PREV VIVR_DIR "ps5-vr-prev.txt" /* the launch before's VR_LOG (set aside at the module's start) */
+#define VR_LOG TRUEVR_DIR "ps5-vr.txt"
+#define VR_LOG_PREV TRUEVR_DIR "ps5-vr-prev.txt" /* the launch before's VR_LOG (set aside at the module's start) */
 #define VR_TAN_DEFAULT 1.1f /* 95 degrees wide; not yet compared in real VR mode */
 #define VR_MODE_90HZ UINT64_C(0x2000c)
 #define VR_MODE_120HZ UINT64_C(0x2000f)
-#define VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz" /* the headset's refresh: 120, else 90; read when the output starts */
-#define VR_FPS_FLAG VIVR_DIR "ps5-fg-vr-fps" /* the game's frame rate in VR mode (default refresh / 3); read then too */
+#define VR_HZ_FLAG TRUEVR_DIR "ps5-fg-vr-hz" /* the headset's refresh: 120, else 90; read when the output starts */
+#define VR_FPS_FLAG TRUEVR_DIR "ps5-fg-vr-fps" /* the game's frame rate in VR mode (default refresh / 3); read then too */
 /* THE 3D (2026-12-30). Steady (the default again): one camera between the eyes, both eyes from its picture and depth, a
  * frame made for every other refresh. AER (v33 - v36's default) draws one eye a frame: each eye had a new picture 22.5
  * times a second and a moved one in between, over one upscaler history shared by two viewpoints, so every near edge
  * changed 22 times a second - "e' tutto un tremolio" (owner, 2026-12-30). It is this switch now */
-#define VR_AER_FLAG VIVR_DIR "ps5-fg-vr-aer-on"
-#define VR_AER_RESET_HIST_FLAG VIVR_DIR "ps5-fg-vr-aer-reset-hist" /* A/B opt-in: force PSSR/TAA reset in AER */
-#define VR_AER_FPS_FLAG VIVR_DIR "ps5-fg-vr-aer-fps" /* the game's rate in AER (default hz / 2: every eye image shows for the same two refreshes; at full hz the game missed some and the eyes took uneven turns) */
-#define VR_IK_SEAT_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-seat-off" /* in a vehicle the game's own animation keeps the arms */
-#define VR_AER_MID_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-mid-off" /* AER: no pair between two game frames; each shows twice (v34) */
-#define VR_AER_MV_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-mv-off" /* AER: the older eye by the camera's move alone, moving things left where they were */
-#define VR_HEAD_OFF_FLAG VIVR_DIR "ps5-fg-vr-head-off" /* step 3: the game camera follows the head (vr_cam_hook) unless it exists (on by default since v0.2.0), live */
-#define VR_HEAD_LAG_FLAG VIVR_DIR "ps5-fg-vr-head-lag" /* step 3: submit the pose this many camera calls before the tag's (negative: after), live */
-#define VR_HEAD_RAW_FLAG VIVR_DIR "ps5-fg-vr-head-raw" /* step 3: generated frames interpolate the head's turn too, live */
-#define VR_FREEZE_FLAG VIVR_DIR "ps5-fg-vr-freeze" /* the headset keeps one pair: Hmd2's correction alone moves it, live */
-#define VR_HEAD_DIRECT_FLAG VIVR_DIR "ps5-fg-vr-head-direct" /* step 3: GTA's camera thread asks the tracker itself, live */
-#define VR_HEAD_AIM_FLAG VIVR_DIR "ps5-fg-vr-head-aim" /* step 3b: the camera system's own frame turns: aim follows the head, live */
+#define VR_AER_FLAG TRUEVR_DIR "ps5-fg-vr-aer-on"
+#define VR_AER_RESET_HIST_FLAG TRUEVR_DIR "ps5-fg-vr-aer-reset-hist" /* A/B opt-in: force PSSR/TAA reset in AER */
+#define VR_AER_FPS_FLAG TRUEVR_DIR "ps5-fg-vr-aer-fps" /* the game's rate in AER (default hz / 2: every eye image shows for the same two refreshes; at full hz the game missed some and the eyes took uneven turns) */
+#define VR_IK_SEAT_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-ik-seat-off" /* in a vehicle the game's own animation keeps the arms */
+#define VR_AER_MID_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-aer-mid-off" /* AER: no pair between two game frames; each shows twice (v34) */
+#define VR_AER_MV_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-aer-mv-off" /* AER: the older eye by the camera's move alone, moving things left where they were */
+#define VR_HEAD_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-head-off" /* step 3: the game camera follows the head (vr_cam_hook) unless it exists (on by default since v0.2.0), live */
+#define VR_HEAD_LAG_FLAG TRUEVR_DIR "ps5-fg-vr-head-lag" /* step 3: submit the pose this many camera calls before the tag's (negative: after), live */
+#define VR_HEAD_RAW_FLAG TRUEVR_DIR "ps5-fg-vr-head-raw" /* step 3: generated frames interpolate the head's turn too, live */
+#define VR_FREEZE_FLAG TRUEVR_DIR "ps5-fg-vr-freeze" /* the headset keeps one pair: Hmd2's correction alone moves it, live */
+#define VR_HEAD_DIRECT_FLAG TRUEVR_DIR "ps5-fg-vr-head-direct" /* step 3: GTA's camera thread asks the tracker itself, live */
+#define VR_HEAD_AIM_FLAG TRUEVR_DIR "ps5-fg-vr-head-aim" /* step 3b: the camera system's own frame turns: aim follows the head, live */
 /* the aim mode in third person (the view-mode controller, vr_fp_ctrl, says third): absent = as VR_HEAD_AIM_FLAG; "0" =
  * no aim (only the picture turns: the head tracking of before aim modes), "2" = AIM, "6" = GUN. Live (console
  * 2026-12-10: the owner likes GUN in first person and the plain head tracking in third) */
-#define VR_HEAD_AIM_3P_FLAG VIVR_DIR "ps5-fg-vr-head-aim-3p"
-#define VR_HEAD_DEAD_FLAG VIVR_DIR "ps5-fg-vr-head-dead" /* step 3: degrees the head moves before the game camera does, live */
+#define VR_HEAD_AIM_3P_FLAG TRUEVR_DIR "ps5-fg-vr-head-aim-3p"
+#define VR_HEAD_DEAD_FLAG TRUEVR_DIR "ps5-fg-vr-head-dead" /* step 3: degrees the head moves before the game camera does, live */
 /* AIMING EYE: while L2 is held in first person, the game's own picture goes to one eye unshifted and the other eye takes
  * the whole disparity (vrstereo.comp eye_share), so a gun's sights and red dots line up with the target in that eye, as
  * in shooting with the dominant eye (owner 2026-12-11: "the sights and gun double ... the red dot sights don't align").
  * Absent = right, "left", "both" = off (each eye half, as always). Live */
-#define VR_AIM_EYE_FLAG VIVR_DIR "ps5-fg-vr-aim-eye"
+#define VR_AIM_EYE_FLAG TRUEVR_DIR "ps5-fg-vr-aim-eye"
 #define VR_AIM_EYE_EASE_NS 150000000ull /* the shift moves over to the aiming eye in this long, and back */
 static volatile int g_vr_aim_eye = 0;        /* 1 = right, -1 = left, 0 = both (default: symmetric stereo) */
 static volatile bool g_vr_view_fp = false;   /* the game's view is first person (vr_poll_flag, [vr_fp_ctrl + 0x98] == 2) */
@@ -115,7 +115,7 @@ static volatile uint64_t g_vr_ads_until = 0; /* tsc: L2 held until about then (m
  * VR_AIM_EYE_EASE_NS's ease. GTA puts the sights a few cm from the camera: in the headset at the face, the gun huge and
  * the depth at its extreme; leaning back 10-20 cm while aiming "felt better than the default" (owner 2026-12-11).
  * cm, 0 = off. Live */
-#define VR_AIM_BACK_FLAG VIVR_DIR "ps5-fg-vr-aim-back"
+#define VR_AIM_BACK_FLAG TRUEVR_DIR "ps5-fg-vr-aim-back"
 #define VR_AIM_BACK_DEFAULT 0.0f
 static volatile float g_vr_aim_back = VR_AIM_BACK_DEFAULT * 0.01f; /* metres */
 /* SCOPE VIEW: in first person, while the game's field of view is under VR_SCOPE_FOV_DEG (a scope: the FOV patch's
@@ -124,7 +124,7 @@ static volatile float g_vr_aim_back = VR_AIM_BACK_DEFAULT * 0.01f; /* metres */
  * in front of you. 15: GTA's own first-person aiming zooms to ~21 (console 2026-12-11) and must stay out; a scope's
  * own value is not measured yet (the `scope:` line). VR_SCOPE_FLAG present = on; absent = off (true size, small: the
  * default since v0.2.0, owner 2026-12-06). Live */
-#define VR_SCOPE_FLAG VIVR_DIR "ps5-fg-vr-scope"
+#define VR_SCOPE_FLAG TRUEVR_DIR "ps5-fg-vr-scope"
 #define VR_SCOPE_FOV_DEG 15.0f
 #define VR_SCOPE_SCALE 0.8f
 static volatile bool g_vr_scope = true;
@@ -132,7 +132,7 @@ static volatile bool g_vr_scope = true;
  * only then, and the FOV patch's wrapper raises the game's to it. GTA zooms its first-person aiming to ~21 degrees:
  * at true size in the headset a narrow tunnel ("the FOV is way too narrow", owner 2026-12-11). 70 = no zoom (as the
  * FOV patch had it before the wrapper). Not with Aim zoom (the game's own zoom, magnified). Live */
-#define VR_AIM_FOV_FLAG VIVR_DIR "ps5-fg-vr-aim-fov"
+#define VR_AIM_FOV_FLAG TRUEVR_DIR "ps5-fg-vr-aim-fov"
 #define VR_AIM_FOV_DEFAULT 60.0f
 static volatile float g_vr_aim_fov = VR_AIM_FOV_DEFAULT;
 static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first person, on foot (vr_record_begin) */
@@ -145,50 +145,50 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * the queue), so they trail the head ("if I wiggle my head I see them moving around a lot", console 2026-12-05; inside
  * them Hmd2 corrects each frame from the pose it was drawn with). Asking 50 ms ahead made the frames worse and felt
  * laggier; a 3 degree fade was liked (6 less) */
-#define VR_EDGE_FADE_FLAG VIVR_DIR "ps5-fg-vr-edge-fade"
+#define VR_EDGE_FADE_FLAG TRUEVR_DIR "ps5-fg-vr-edge-fade"
 #define VR_EDGE_FADE_DEFAULT 3.0f
-#define VR_TIMING_FLAG VIVR_DIR "ps5-fg-vr-timing" /* exists: a `timing:` line a second (vr_timing_log), live */
-#define VR_PHASE_FLAG VIVR_DIR "ps5-fg-vr-phase" /* us after the VR port's vblank each frame begins, live */
+#define VR_TIMING_FLAG TRUEVR_DIR "ps5-fg-vr-timing" /* exists: a `timing:` line a second (vr_timing_log), live */
+#define VR_PHASE_FLAG TRUEVR_DIR "ps5-fg-vr-phase" /* us after the VR port's vblank each frame begins, live */
 /* exists: the eye-tracking probe (vr_gaze_poll) - Hmd2's gaze on, a `gaze:` line a second and a green ring in the
  * headset where the eyes point, live */
-#define VR_GAZE_FLAG VIVR_DIR "ps5-fg-vr-gaze"
+#define VR_GAZE_FLAG TRUEVR_DIR "ps5-fg-vr-gaze"
 /* degrees added to the gaze before it is used (right +, up +), live: the ring sat a few degrees above where the eyes
  * looked (console 2026-12-08) */
-#define VR_GAZE_DX_FLAG VIVR_DIR "ps5-fg-vr-gaze-dx"
-#define VR_GAZE_DY_FLAG VIVR_DIR "ps5-fg-vr-gaze-dy"
+#define VR_GAZE_DX_FLAG TRUEVR_DIR "ps5-fg-vr-gaze-dx"
+#define VR_GAZE_DY_FLAG TRUEVR_DIR "ps5-fg-vr-gaze-dy"
 /* degrees around where the eyes look that the eye pass draws at full quality (Catmull-Rom + sharpening); past it, 4
  * degrees of blend, then bilinear and unsharpened. Absent = VR_FOVEATE_DEFAULT, 0 = off (everywhere full). Eye
  * tracking runs while it is on (the ring only with VR_GAZE_FLAG); a lost gaze holds ~0.1 s, then the middle of the
  * view, so it saves GPU time without a calibrated tracker. Live */
-#define VR_FOVEATE_FLAG VIVR_DIR "ps5-fg-vr-foveate"
+#define VR_FOVEATE_FLAG TRUEVR_DIR "ps5-fg-vr-foveate"
 /* on by default (2026-12-04): off, the eye pass costs ~1.3 ms more a block than at 10° (warp 4.26 vs 2.92 ms, PSSR
  * 52 %), and panning ran the game's frame into our block 39 times in 21 s against once at 5° (docs/vr-tests.md). 10°,
  * not the owner's 5°: an uncalibrated tracker's circle can miss the gaze (VR-DESIGN.md, foveation 20° vs 5°) */
 #define VR_FOVEATE_DEFAULT 15.0f /* 10 until 2026-12-30: the coarse rim showed ("sgranata") */
 /* exists: the foveation stays in the middle of the view and the headset's eye tracking is off (Hmd2's gaze stream
  * stopped, the gaze ring with it; menu VR eyes > Foveation type STATIONARY; owner 2026-12-06). Live */
-#define VR_FOVEATE_FIXED_FLAG VIVR_DIR "ps5-fg-vr-foveate-fixed"
+#define VR_FOVEATE_FIXED_FLAG TRUEVR_DIR "ps5-fg-vr-foveate-fixed"
 /* exists: the periphery past the foveation's circle is tinted red (vrstereo.comp flags bit 7), to see that it follows
  * the eyes. Live */
-#define VR_FOVEATE_SHOW_FLAG VIVR_DIR "ps5-fg-vr-foveate-show"
+#define VR_FOVEATE_SHOW_FLAG TRUEVR_DIR "ps5-fg-vr-foveate-show"
 /* exists: the eyes' baseline stays level when the head tilts (vrstereo.comp baseline(); the menu's Tilt stereo OFF).
  * Live */
-#define VR_TILT_OFF_FLAG VIVR_DIR "ps5-fg-vr-tilt-off"
-#define VR_FP_START_OFF_FLAG VIVR_DIR "ps5-fg-vr-fp-start-off" /* exists: no first person at the start (vr_fp_tick) */
-#define VR_HUD_OFF_FLAG VIVR_DIR "ps5-fg-vr-hud-off" /* exists: the HUD is not pulled into view (vrstereo.comp hud_at) */
+#define VR_TILT_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-tilt-off"
+#define VR_FP_START_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-fp-start-off" /* exists: no first person at the start (vr_fp_tick) */
+#define VR_HUD_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-hud-off" /* exists: the HUD is not pulled into view (vrstereo.comp hud_at) */
 /* exists with 1: edge-guided depth (vrstereo.comp disparity, pc.phase bit 5: outlines follow the 4K picture's colour
  * edges, not the render grid); absent or 0: each eye pixel's depth its nearest depth texel's. Off by default: it costs
  * 0.57 ms a block at 1296p (3.58 vs 3.01 ms warp, the club) and 0.69 at PSSR 35 % (3.75 vs 3.06, the beach club), for
  * "slightly better" at 1296p and no better at PSSR 35 %, still jaggy there (owner, 2026-12-04). Live */
-#define VR_EDGE_GUIDE_FLAG VIVR_DIR "ps5-fg-vr-edge-guide"
+#define VR_EDGE_GUIDE_FLAG TRUEVR_DIR "ps5-fg-vr-edge-guide"
 /* UI over the world in front (vrstereo.comp ui_disparity, pc.phase bit 6 of the mark pass; owner 2026-12-06: "In game
  * contextual UI renders too close to object so edges cover text"): present = the UI takes the depth of whatever is
  * under it, as before. Needs the UI layer mapped (ps5-fg-uidesc.txt or a built-in descriptor). Live */
-#define VR_UI_DEPTH_OFF_FLAG VIVR_DIR "ps5-fg-vr-ui-depth-off"
-#define VR_UI_DEPTH_SHOW_FLAG VIVR_DIR "ps5-fg-vr-ui-depth-show" /* present: the UI tinted green (pc.phase bit 7). Live */
+#define VR_UI_DEPTH_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-ui-depth-off"
+#define VR_UI_DEPTH_SHOW_FLAG TRUEVR_DIR "ps5-fg-vr-ui-depth-show" /* present: the UI tinted green (pc.phase bit 7). Live */
 /* how far in the HUD is drawn (vrstereo.comp hud_at): the strips' outer edges at this share of the nose-side tangent,
  * 0.3 .. 0.95; absent = 0.55 (menu NEAR; owner 2026-12-10 asked for it nearer than the first 0.85, now EDGE). Live */
-#define VR_HUD_PULL_FLAG VIVR_DIR "ps5-fg-vr-hud-pull"
+#define VR_HUD_PULL_FLAG TRUEVR_DIR "ps5-fg-vr-hud-pull"
 #define VR_HUD_PULL_DEFAULT 0.45f
 /* AIMING'S VIEW (owner 2026-12-06: holding L2 "narrows my FOV ... we only see the black border box zoom instead"; read
  * live: the game's view 81 -> 60, the Aim field of view, and the window with it, the picture at true size. c111m's
@@ -200,9 +200,9 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
  * the game's either way. VR_VA_FOV_ZOOM is "First person FOV (VR 70)" 2.0's word to let the game's own zoom (about 21
  * degrees) through: never written, so 0. VR_VA_FOV_UNZOOMED: that patch's unzoomed field of view (degrees tall; 0 =
  * not first person). Both game .bss the game leaves alone (reg_shared.h) */
-#define VR_AIM_ZOOM_FLAG VIVR_DIR "ps5-fg-vr-aim-zoom"
+#define VR_AIM_ZOOM_FLAG TRUEVR_DIR "ps5-fg-vr-aim-zoom"
 #define VR_VA_FOV_FP 0x0e6e2f68u  /* float: live first-person VR FOV floor (degrees tall, make_xml_eu.py FOV0) */
-#define VR_FP_FOV_FLAG VIVR_DIR "ps5-fg-vr-fp-fov"
+#define VR_FP_FOV_FLAG TRUEVR_DIR "ps5-fg-vr-fp-fov"
 #define VR_FP_FOV_DEFAULT 92.0f  /* 92 deg vertical = 78% PS VR2 height, 123 deg horiz (+18 deg turn margin), sharp PSSR 52% */
 #define VR_VA_FOV_ZOOM 0x0e6e2f70u
 #define VR_VA_FOV_UNZOOMED 0x0e6e2f74u
@@ -214,7 +214,7 @@ static volatile bool g_vr_aim_zoom = false; /* VR_AIM_ZOOM_FLAG */
 static float g_vr_aim_keep_deg = 0.0f; /* the drawn view's height in first person before L2 (vr_record_begin), degrees */
 /* the least field of view (degrees tall) outside first person (vr_cam_hook): third person and cut scenes drawn wider,
  * to fill more of the headset. Absent = VR_MIN_FOV_DEFAULT; 0 = the game's own. Live */
-#define VR_MIN_FOV_FLAG VIVR_DIR "ps5-fg-vr-min-fov"
+#define VR_MIN_FOV_FLAG TRUEVR_DIR "ps5-fg-vr-min-fov"
 #define VR_MIN_FOV_DEFAULT 80.0f
 static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
 /* THE CAMERA'S TURN out of the generator's motion (vr_block_head): the whole turn of the drawn camera between a block's
@@ -223,7 +223,7 @@ static volatile float g_vr_min_fov = VR_MIN_FOV_DEFAULT;
  * A stick turn was interpolated by its motion vectors - 100+ px a frame at 30 fps - and smeared where the head's,
  * taken out, did not (owner 2026-12-11). 0 = off, 1 = first person (default; a third-person camera orbits, its
  * position moves too), 2 = every view. Live */
-#define VR_TURN_FLAG VIVR_DIR "ps5-fg-vr-turn"
+#define VR_TURN_FLAG TRUEVR_DIR "ps5-fg-vr-turn"
 static volatile uint32_t g_vr_turn_mode = 1;
 /* TWO WHEELS: on a motorbike, scooter or bicycle GTA's first-person camera sits low (owner 2026-12-11: "far too low",
  * the flat game with a first-person mod too). In first person while the player's vehicle is a two-wheeler
@@ -231,10 +231,10 @@ static volatile uint32_t g_vr_turn_mode = 1;
  * CARS (any other vehicle but an aircraft - cars, vans, boats): VR_CAR_RAISE_FLAG the same (-30 .. 40, default 0).
  * Both are the menu's defaults; the wheel's + / - move this ride's eyes by VR_RIDE_STEP_CM on top, nothing saved, gone
  * when the player gets out (vr_seat_step, vr_say_poll; owner 2026-12-05) */
-#define VR_BIKE_RAISE_FLAG VIVR_DIR "ps5-fg-vr-bike-raise"
+#define VR_BIKE_RAISE_FLAG TRUEVR_DIR "ps5-fg-vr-bike-raise"
 #define VR_BIKE_RAISE_DEFAULT 20.0f
 static volatile float g_vr_bike_raise = VR_BIKE_RAISE_DEFAULT * 0.01f; /* metres */
-#define VR_CAR_RAISE_FLAG VIVR_DIR "ps5-fg-vr-car-raise"
+#define VR_CAR_RAISE_FLAG TRUEVR_DIR "ps5-fg-vr-car-raise"
 static volatile float g_vr_car_raise = 0.0f; /* metres */
 #define VR_RIDE_STEP_CM 2.0f
 static volatile float g_vr_ride_adj = 0.0f;  /* metres: this ride's + / - */
@@ -244,8 +244,8 @@ static volatile uint32_t g_vr_ride_note = 0; /* vr_say_poll's note: count << 16 
  * turned back by the head's yaw, menu.inc menu_pad_hook). Live */
 /* default ON (head-directed walking in GUN mode): absent = run where the head looks; VR_MOVE_BODY_FLAG present =
  * run where the body faces (left stick turned back by head yaw, menu.inc menu_pad_hook). Live */
-#define VR_MOVE_HEAD_FLAG VIVR_DIR "ps5-fg-vr-move-head"
-#define VR_MOVE_BODY_FLAG VIVR_DIR "ps5-fg-vr-move-body"
+#define VR_MOVE_HEAD_FLAG TRUEVR_DIR "ps5-fg-vr-move-head"
+#define VR_MOVE_BODY_FLAG TRUEVR_DIR "ps5-fg-vr-move-body"
 static volatile bool g_vr_move_head = true;
 /* on by default (VR_PITCH_HOLD_OFF_FLAG turns it off), with aim off and in look mode: the game's own levelling of the
  * camera's pitch is taken back each frame (console 2026-12-09: running, the view "tries to move my vision back to
@@ -253,8 +253,8 @@ static volatile bool g_vr_move_head = true;
  * frame's pitch less the frame before's and the pitch the look input sent (stick + head) - and the look hook adds it
  * back the next frame; only pulls under 15 degrees a frame away from the pitch's limits, so cuts and aim snaps pass.
  * VR_PITCH_HOLD_FLAG's text: the share taken back, 0.1 .. 1 (absent or empty 1). Live */
-#define VR_PITCH_HOLD_FLAG VIVR_DIR "ps5-fg-vr-pitch-hold"
-#define VR_PITCH_HOLD_OFF_FLAG VIVR_DIR "ps5-fg-vr-pitch-hold-off"
+#define VR_PITCH_HOLD_FLAG TRUEVR_DIR "ps5-fg-vr-pitch-hold"
+#define VR_PITCH_HOLD_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-pitch-hold-off"
 static volatile float g_vr_pitch_hold = 1.0f; /* the share taken back, 0 = off */
 static float g_vr_ph_corr = 0.0f, g_vr_ph_sent = 0.0f, g_vr_ph_prev = 0.0f, g_vr_ph_last_e = 0.0f; /* game thread */
 static volatile float g_vr_ph_skip_max = 0.0f; /* the largest pull let through (radians), since the last log line */
@@ -276,14 +276,14 @@ static float g_vr_yw_sent = 0.0f; /* the yaw the look input sends this frame (st
  * controller (a vehicle) or switching by hand hands it back. Measured with aim OFF, SMOOTH and GUN, not in AIM (the
  * look input carries no frame there, vr_look_hook). On by default since v0.2.0 (owner 2026-12-06: a fresh install had it off); VR_COMFORT_OFF_FLAG turns it
  * off. VR_COMFORT_FLAG's text: the threshold in degrees/s (no file or empty: VR_COMFORT_DEFAULT). Live */
-#define VR_COMFORT_FLAG VIVR_DIR "ps5-fg-vr-comfort-3p"
-#define VR_COMFORT_OFF_FLAG VIVR_DIR "ps5-fg-vr-comfort-3p-off"
+#define VR_COMFORT_FLAG TRUEVR_DIR "ps5-fg-vr-comfort-3p"
+#define VR_COMFORT_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-comfort-3p-off"
 #define VR_COMFORT_DEFAULT 150.0f
 static volatile float g_vr_comfort_thr = 0.0f; /* radians/s; 0 = off */
 /* getting out of a car: first person this long after Triangle in the seat, then third for the rest of the exit (owner
  * 2026-12-06: "add a slight delay when getting out of cars, so i stay in first person a bit longer"). Seconds, 0 .. 4;
  * on foot before then: the whole exit in first person. Live */
-#define VR_CAR_EXIT_DELAY_FLAG VIVR_DIR "ps5-fg-vr-car-exit-delay"
+#define VR_CAR_EXIT_DELAY_FLAG TRUEVR_DIR "ps5-fg-vr-car-exit-delay"
 #define VR_CAR_EXIT_DELAY_DEFAULT 1.0f
 static volatile float g_vr_car_exit_delay = VR_CAR_EXIT_DELAY_DEFAULT;
 static float g_vr_cf_yaw = 0.0f, g_vr_cf_pitch = 0.0f; /* game thread */
@@ -318,8 +318,8 @@ static float vr_fly_turn_step(uint32_t now)
  * smearing a 30-degree jump it cannot take out (vr_block_head stops at 29) and the game drops its own history.
  * VR_SNAP_FLAG: degrees a step (default 30; 0: the Sense right stick turns smoothly as the DualSense's);
  * VR_SNAP_NOCUT_FLAG: no cut mark (an A/B). The DualSense's right stick always turns smoothly */
-#define VR_SNAP_FLAG VIVR_DIR "ps5-fg-vr-snap"
-#define VR_SNAP_NOCUT_FLAG VIVR_DIR "ps5-fg-vr-snap-nocut"
+#define VR_SNAP_FLAG TRUEVR_DIR "ps5-fg-vr-snap"
+#define VR_SNAP_NOCUT_FLAG TRUEVR_DIR "ps5-fg-vr-snap-nocut"
 #define VR_SNAP_DEFAULT 30.0f
 #define VR_SNAP_CUT 0xcu       /* the camera frame's cut bits (+0xa4; docs/game-patches.md blink-off: tested & 0xc) */
 #define VR_SNAP_STALE_NS 250000000ull /* a step not taken this soon (no look hook: head tracking off) is dropped */
@@ -360,7 +360,7 @@ static bool g_vr_fov_patch = false; /* the "First person FOV (VR 70)" patch (fp-
 #define VR_EYES 7 /* eye-pair slots, one per frame in turn: 7 keep a queued frame's slot (vr_enqueue_block) */
 #define VR_HMD2_RESERVE (UINT64_C(160) << 20) /* left free by the eye buffer: Hmd2's 32 + 1 + 96 MiB at output start */
 #define VR_NBUF (VR_EYE_BASE + VR_EYES)
-#define VR_EYE_SCALE_FLAG VIVR_DIR "ps5-fg-vr-eye-scale" /* eye image resolution, 1.0 .. 1.5 (bigger = sharper); read once at stereo init */
+#define VR_EYE_SCALE_FLAG TRUEVR_DIR "ps5-fg-vr-eye-scale" /* eye image resolution, 1.0 .. 1.5 (bigger = sharper); read once at stereo init */
 #define VR_EYE_SCALE_DEFAULT 1.0f /* EU PPSA01547 default 100% (1.40 overloaded GPU frame time / frame gen) */
 
 extern "C" int32_t sceSysmoduleLoadModule(uint16_t id);
@@ -373,7 +373,7 @@ extern "C" int sceKernelGetCurrentCpu(void);
 static float vr_read_number(const char *path, float dflt, float lo, float hi); /* below */
 /* the tracker's two threads and the VR thread (256 the highest .. 767), read at init. 700 (HLA's) left the tracker
  * behind GTA's threads on its cores, and Hmd2's reprojection (256) waits for its pose each refresh */
-#define VR_PRIO_FLAG VIVR_DIR "ps5-fg-vr-prio"
+#define VR_PRIO_FLAG TRUEVR_DIR "ps5-fg-vr-prio"
 #define VR_PRIO_DEFAULT 256
 extern "C" int32_t sceVideoOutOpen(int32_t user, int32_t bus, int32_t index, const void *param);
 extern "C" int32_t sceVideoOutClose(int32_t handle);
@@ -478,7 +478,7 @@ static volatile uint32_t g_vr_hz = 90u;    /* the headset's refresh */
  * ran at 90 of 90 (console 2026-12-30, 137 s of play). ps5-fg-vr-fps 45 brings it back */
 #define VR_GAME_FPS(hz) ((float)(hz) / 3.0f)
 static volatile uint64_t g_vr_game_period = 0;
-#define VR_GAME_PHASE_FLAG VIVR_DIR "ps5-fg-vr-game-phase" /* us after a VR vblank the game's frames are due, live */
+#define VR_GAME_PHASE_FLAG TRUEVR_DIR "ps5-fg-vr-game-phase" /* us after a VR vblank the game's frames are due, live */
 #define VR_GAME_PHASE_US 7000u /* with VR_REP_LEAD_US: 6000-8000 left Hmd2 the fewest catch-ups, 10000 twice as many */
 #define VR_REP_LEAD_US 7000u   /* Hmd2's lead before each scan-out (vr_init, +0x30): its most, HLA's 3000 too short */
 /* the VR port's last vblank in tsc and its period (vr_thread, each refresh), and where on that grid the game's frames
@@ -512,7 +512,7 @@ static volatile float g_vr_tan_scale = 1.0f; /* `auto <scale>`: the window's siz
  * VR_MENU_LEAVE blocks with new frames. 0.3 .. 1 (1 = off), live. Paused, the picture is also flat (k = 0): the frame
  * is the flipped one with the menu in it, and the depth is the last world frame's (or what GTA reuses its memory for),
  * which split the menu into two images */
-#define VR_MENU_SCALE_FLAG VIVR_DIR "ps5-fg-vr-menu-scale"
+#define VR_MENU_SCALE_FLAG TRUEVR_DIR "ps5-fg-vr-menu-scale"
 #define VR_MENU_SCALE_DEFAULT 0.48f
 #define VR_MENU_ENTER 6u /* ~0.2 s: a hitch or a camera cut does not resize the window */
 #define VR_MENU_LEAVE 3u
@@ -613,7 +613,7 @@ struct vr_stereo_push
 };
 static VkPipeline g_vr_st_pipe = VK_NULL_HANDLE;
 /* what is behind the near things (bgplate.comp): two plates of 1920x1080 texels, 8 bytes each */
-#define VR_PLATE_OFF_FLAG VIVR_DIR "ps5-fg-vr-plate-off"
+#define VR_PLATE_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-plate-off"
 #define VR_PLATE_BYTES (2u * 1920u * 1080u * 8u)
 static VkPipeline g_vr_plate_pipe = VK_NULL_HANDLE;
 static VkBuffer g_vr_plate = VK_NULL_HANDLE;
@@ -635,14 +635,14 @@ static VkDescriptorSet g_vr_st_real[3] = {};   /* [frame count % 3] */
  * them other memory here: "colored square pixels"). With a VR resolution PSSR 35 / 40 / 45 / 52 % (pssr-NN in that
  * file: PSSR kept, TileHeap 4700 MiB) the game makes the layer at one address a scale, whatever the launch's scale and
  * the switches before (VR_UI_PSSR); the PSSR-off address there drew other memory after the radio wheel ("a ton of
- * colored pixels where the UI blocks go"). /data/vivr/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads it) overrides them
+ * colored pixels where the UI blocks go"). /data/truevr/ps5-fg-uidesc.txt (8 hex words, as PR #138 reads it) overrides them
  * at the launch, and is the only way on other setups. The GPU must never read unmapped memory: the layer's range is
  * queried every poll, and the HUD is drawn only while all of it is mapped. (2026-12-10: the display alpha as the mark
  * instead, upstream's rule for base consoles, passed the whole strips on this Pro.) */
 extern "C" int64_t sceKernelGetDirectMemorySize(void); /* libkernel: tells a Pro from a base PS5 */
 extern "C" int sceKernelQueryMemoryProtection(void *addr, void **start, void **end, uint32_t *prot) __attribute__((weak));
-#define VR_UIDESC_FILE VIVR_DIR "ps5-fg-uidesc.txt"
-#define VR_GAME_PATCHES_FILE VIVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
+#define VR_UIDESC_FILE TRUEVR_DIR "ps5-fg-uidesc.txt"
+#define VR_GAME_PATCHES_FILE TRUEVR_DIR "ps5-fg-game-patches.txt" /* native/one/patches.inc gp_write_state */
 static uint32_t g_vr_ui_words[8] = {0xfbdfda00u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu,
                                     0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe1d8u};
 static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
@@ -691,7 +691,7 @@ static bool vr_ui_range_mapped(uint64_t base)
     }
     return at >= end;
 }
-/* /data/vivr/ps5-fg-uidesc.txt's 8 hex words, if it holds a 3840x2160 RGBA8 descriptor like ours (words 2 and 3) */
+/* /data/truevr/ps5-fg-uidesc.txt's 8 hex words, if it holds a 3840x2160 RGBA8 descriptor like ours (words 2 and 3) */
 static bool vr_ui_read_file(uint32_t w[8])
 {
     FILE *const f = fopen(VR_UIDESC_FILE, "r");
@@ -814,8 +814,8 @@ static bool g_vr_warp_on = false;      /* the eye layers were registered with th
  * game gets those presses) go to VR_ANSWERS_LOG as "<unix time> YES|NO", remove the file (the question is answered)
  * and show as "YES - sent" */
 #include "menu_font.h"
-#define VR_SAY_FLAG VIVR_DIR "ps5-fg-vr-say"
-#define VR_ANSWERS_LOG VIVR_DIR "ps5-fg-vr-answers.txt"
+#define VR_SAY_FLAG TRUEVR_DIR "ps5-fg-vr-say"
+#define VR_ANSWERS_LOG TRUEVR_DIR "ps5-fg-vr-answers.txt"
 #define VR_SAY_W 1024u
 #define VR_SAY_LINES 6
 #define VR_SAY_H 360u /* VR_SAY_LINES lines of 54 + the padding */
@@ -2184,8 +2184,8 @@ extern "C" __attribute__((used)) void vr_look_hook(float *helper)
  * The held position is the render pose's, so Hmd2 corrects the rest.
  * The camera moves where the aim hook turns it, at the publisher (vr_6dof_publish), and the published frame with its
  * copies: moved only in the camera function, NPCs' hair stayed with the view (console 2026-12-10: on with it) */
-#define VR_6DOF_FLAG VIVR_DIR "ps5-fg-vr-6dof" /* its text: the scale (no file or empty: 1) */
-#define VR_6DOF_OFF_FLAG VIVR_DIR "ps5-fg-vr-6dof-off"
+#define VR_6DOF_FLAG TRUEVR_DIR "ps5-fg-vr-6dof" /* its text: the scale (no file or empty: 1) */
+#define VR_6DOF_OFF_FLAG TRUEVR_DIR "ps5-fg-vr-6dof-off"
 #define VR_6DOF_DEAD 0.01f
 static volatile float g_vr_6dof = 0.0f;     /* the scale, 0 = off (the flag poll sets it) */
 static float g_vr_6dof_ref[3];             /* the head's position at the last recentre (the tracker's metres) */
@@ -2202,7 +2202,7 @@ static float g_vr_head_y = 0.0f; /* the headset's height in the tracker's space 
  * VR_6DOF_PHONE_FLAG picks, live; absent = 1 (console 2026-12-06: the phone stays in the hand; NPCs' hair near you
  * drifts off their heads as you lean meanwhile - accepted for now), 0 = as everywhere else, 3 / 4 = 1 / 2 all the
  * time (a test). The drawn view ends where it would have either way */
-#define VR_6DOF_PHONE_FLAG VIVR_DIR "ps5-fg-vr-6dof-phone"
+#define VR_6DOF_PHONE_FLAG TRUEVR_DIR "ps5-fg-vr-6dof-phone"
 static volatile int g_vr_6dof_phone = 1;
 static volatile bool g_vr_phone_fov = false;
 /* the phone's field of view is the game's base 54 x 1.296 (the First person FOV patch) = 70, the patch's floor; on
@@ -2230,7 +2230,7 @@ static inline bool vr_phone_state_up(void)
 /* cm the drawn view eases back along the view while the phone is out (vr_cam_offset), so the phone GTA holds close
  * before its camera sits farther from the eyes (owner 2026-12-06: "pull the head back a couple inches when phone
  * comes out"). Only with VR_6DOF_PHONE_FLAG 1 or 2: at the publisher the phone would go back with it. 0 = off. Live */
-#define VR_PHONE_BACK_FLAG VIVR_DIR "ps5-fg-vr-phone-back"
+#define VR_PHONE_BACK_FLAG TRUEVR_DIR "ps5-fg-vr-phone-back"
 #define VR_PHONE_BACK_DEFAULT 5.0f
 static volatile float g_vr_phone_back = VR_PHONE_BACK_DEFAULT * 0.01f; /* metres */
 static int vr_6dof_late(void)
@@ -2334,7 +2334,7 @@ static bool vr_6dof_hold(vr_pose *head)
  * moves it farther and follows, the radius behind); once the root moves the camera is the game's again. Moved as the
  * head's offset is (vr_cam_offset): the published frame and its copies. Once per game frame (VR_CAM_TIME_MS) at the
  * publisher, where the frame is the game's own; the camera calls after it in that frame take the same move */
-#define VR_IDLE_HOLD_FLAG VIVR_DIR "ps5-fg-vr-idle-hold" /* the dead zone's radius in metres; 0 = off */
+#define VR_IDLE_HOLD_FLAG TRUEVR_DIR "ps5-fg-vr-idle-hold" /* the dead zone's radius in metres; 0 = off */
 #define VR_IDLE_HOLD_DEFAULT 0.02f
 #define VR_IDLE_MOVE_MPS 0.15f /* the root faster than this: walking, driving - the game's position as it is */
 #define VR_VA_PLAYER_PED 0x0dbf8000ull /* EU PPSA01547 verified (2771 refs) */
@@ -3977,7 +3977,7 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
  * ago): word 28, the metres along the right hand's ray to where it met the world. Then the hands of this pair, and
  * whether the game's own crosshair, which stands where the head looks, comes out of the picture (uiclean.inc) - the ray's dot is the
  * sight (owner 2026-12-30). A scope keeps its reticle; ps5-fg-sense-reticle keeps them all */
-#define SENSE_RETICLE_FLAG VIVR_DIR "ps5-fg-sense-reticle"
+#define SENSE_RETICLE_FLAG TRUEVR_DIR "ps5-fg-sense-reticle"
 static volatile bool g_vr_reticle_keep = false;
 static void vr_hands_slot(uint32_t *hw, const vr_pose &pose, uint64_t at_us)
 {
@@ -4586,8 +4586,8 @@ static void vr_output_stop(void)
  * (the loader leaves the service patched until a reboot: no write into its running code at the game's close, the
  * likely cause of the console crashes on exits); the loader answers in VR_AV_ACK ("1" / "0", "x" refused). True when
  * it confirmed in time. */
-#define VR_AV_REQ VIVR_DIR "ps5-fg-vr-av"
-#define VR_AV_ACK VIVR_DIR "ps5-fg-vr-av-ok"
+#define VR_AV_REQ TRUEVR_DIR "ps5-fg-vr-av"
+#define VR_AV_ACK TRUEVR_DIR "ps5-fg-vr-av-ok"
 
 static bool vr_av_gate(bool restore)
 {
@@ -6042,14 +6042,14 @@ static void vr_fp_tick(uint64_t now)
 static bool vr_hmd_present(void)
 {
     char h[4];
-    return !(sw_text(VIVR_DIR "ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0');
+    return !(sw_text(TRUEVR_DIR "ps5-fg-vr-hmd", h, sizeof(h)) > 0 && h[0] == '0');
 }
 
 /* LIVE PSSR SCALE (the VR resolution row between PSSR values, a PS5 Pro). The built-in pssr-NN (patches/make_xml.py
  * pssr_scale) sends PSSR's render-size function through a stub that takes the scale from the float at
  * VR_VA_PSSR_APPLIED (0: the launch's), and copies VR_VA_PSSR_WANT into it only while the game runs its device reset
  * (VR_IN_RESET), where it re-makes its render targets from the new size: queries before it keep the targets' size
- * (upstream's upscale_live.inc rule). Here: /data/vivr/ps5-fg-vr-res changed to a PSSR value at most the launch's (the
+ * (upstream's upscale_live.inc rule). Here: /data/truevr/ps5-fg-vr-res changed to a PSSR value at most the launch's (the
  * boot-time targets are the launch's size) writes WANT and sets the game's reset request byte, as its own setter
  * 0x852f9a0 does, only with the renderer up, no reset pending or running and PSSR the active upscaler (kind 5);
  * again every 3 s while APPLIED differs, 8 times at most. The UI layer moves with the scale (upstream #183): HUD in
@@ -6066,7 +6066,7 @@ static_assert(VR_VA_HAZE_OFF >= 0x0e6e2ed8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR
 #define VR_IN_RESET (GAME_BASE + 0x0e2da3c1ull)      /* byte: 1 while a reset runs (EU PPSA01547) */
 #define VR_RENDERER_UP (GAME_BASE + 0x0e2a080cull)   /* byte: 1 when renderer is up (EU PPSA01547) */
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb32ed38ull) /* EU PPSA01547 verified: 5 PSSR, 6 fallback */
-/* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
+/* a Pro's VR render resolution with no /data/truevr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
  * the menu's PSSR row, menu.inc mvr_dflt) */
 #define VR_PSSR_DEFAULT 45
 static void vr_pssr_live_poll(void)
@@ -6080,7 +6080,7 @@ static void vr_pssr_live_poll(void)
     /* no switch: a Pro's default (a PSSR launch is a Pro's), so the menu's pick back to it, which removes the switch,
      * switches back live */
     const int pssr_dflt = VR_PSSR_DEFAULT;
-    int p = (int)(vr_read_number(VIVR_DIR "ps5-fg-vr-res", (float)pssr_dflt, 0.0f, 2000.0f) + 0.5f);
+    int p = (int)(vr_read_number(TRUEVR_DIR "ps5-fg-vr-res", (float)pssr_dflt, 0.0f, 2000.0f) + 0.5f);
     if (p == 50)
         p = 52; /* a flag the former 50 % rung saved (native/one/patches.inc gp_vr_res) */
     if (vr_pssr_rung(p) && p != s_want)
@@ -6160,7 +6160,7 @@ static void vr_pssr_live_poll(void)
  * again did not clear that; console 2026-12-04). Since v0.2.2 the heat-haze reset fix (haze_reset.inc; #194) zeroes the
  * haze input after every reset, which clears that shimmer, so AUTO now keeps the haze ON - unless that fix is switched
  * off (ps5-fg-haze-reset-off -> g_hz_off), when AUTO falls back to c97's off-after-the-first-switch. */
-#define VR_HAZE_FLAG VIVR_DIR "ps5-fg-vr-haze"
+#define VR_HAZE_FLAG TRUEVR_DIR "ps5-fg-vr-haze"
 static void vr_haze_poll(void)
 {
     if (!g_vr_haze_live)
@@ -6247,7 +6247,7 @@ static bool vr_poll_flag(void)
         g_vr_aer_active = aer && vr_active() && !g_vr_paused && g_vr_ipd_mm > 0.0f;
     }
     {
-        const bool ik = !sw_on(VIVR_DIR "ps5-fg-vr-ik-off");
+        const bool ik = !sw_on(TRUEVR_DIR "ps5-fg-vr-ik-off");
         g_vr_ik_seat = !sw_on(VR_IK_SEAT_OFF_FLAG);
         if (ik != g_vr_ik_on)
         {
@@ -6594,7 +6594,7 @@ static void vr_hdr_hint(void)
     const uint64_t t = tsc();
     if (!s_since)
         s_since = t;
-    if (sw_on(VIVR_DIR "ps5-fg-hdr") || sw_on(VIVR_DIR "ps5-fg-sdr"))
+    if (sw_on(TRUEVR_DIR "ps5-fg-hdr") || sw_on(TRUEVR_DIR "ps5-fg-sdr"))
         return;
     if (!g_fg_hdr)
         s_hdr_since = 0;
@@ -6788,6 +6788,6 @@ static void vr_start(void)
             rc_create = pthread_create(&th, &attr, vr_thread, nullptr);
         pthread_attr_destroy(&attr);
     }
-    flog(VIVR_DIR "ps5-worker.txt", "vr: thread setstack %d create %d (idle while %s or no headset)\n", rc_set, rc_create,
+    flog(TRUEVR_DIR "ps5-worker.txt", "vr: thread setstack %d create %d (idle while %s or no headset)\n", rc_set, rc_create,
          VR_OFF_FLAG);
 }

@@ -23,7 +23,7 @@ Add addresses that other work can reuse to [What the game holds where](#what-the
 
 ## Patch index
 
-Game patch id (`/data/vivr/ps5-fg-patch-<id>`) to its section.
+Game patch id (`/data/truevr/ps5-fg-patch-<id>`) to its section.
 
 - `fps-unlock`, `fps-full`, `fps-40` — [Frame rate and flip rate](#frame-rate-and-flip-rate-fps-unlock-fps-full-fps-40)
 - `pssr-off` — [PSSR off](#pssr-off-pssr-off)
@@ -221,15 +221,15 @@ its own PSSR size. Upstream 0d8af16 (bsk193), who tied both to PSSR 35 %.
 **Patch.**
 
 - `pssr_jitter`: two 1-byte lines — 0x66e6a18 and 0x66e72fd, `1f` → `7f`. Applied by the payload wherever PSSR is
-  live on a Pro, any kept scale (no GPU cost). `/data/vivr/ps5-fg-patch-pssr-jitter-off` keeps it out.
+  live on a Pro, any kept scale (no GPU cost). `/data/truevr/ps5-fg-patch-pssr-jitter-off` keeps it out.
 - `pssr_lodbias`: two 8-byte lines — 0x66e6359 and 0x66e7b1e, the `vaddss` NOPed (`0f1f840000000000`). Applied only at
   the low kept scales whose big upscale oversharpens (PSSR 35 / 40 %; 45 % marginal, left off; 52 % off, as upstream
-  drops it at 50). `/data/vivr/ps5-fg-patch-pssr-lodbias-on` forces it at 45 / 52 %, `-pssr-lodbias-off` keeps it out.
+  drops it at 50). `/data/truevr/ps5-fg-patch-pssr-lodbias-on` forces it at 45 / 52 %, `-pssr-lodbias-off` keeps it out.
 - Both sites straddle the scale site 0x66e6bc5 and its stub (`pssr_scale`) but do not overlap them, so the loader's
   per-launch patch list applies all three without a collision warning. Policy in `native/one/patches.inc` (the
   `pssr-jitter` / `pssr-lodbias` block near `pssr_pct`); not menu rows of their own.
 
-**Third-party.** Upstream 0d8af16 (bsk193), ported to VIVR's kept-PSSR scales. This repo checks the original bytes
+**Third-party.** Upstream 0d8af16 (bsk193), ported to TRUE VR's kept-PSSR scales. This repo checks the original bytes
 against the eboot and drives the patches by the launch's PSSR scale (nayr).
 
 **Status:** ported from upstream; not separately benchmarked on the console (upstream reports fewer flickering dots at
@@ -304,7 +304,7 @@ on the TV). Not in the VR set. Risk: none recorded.
 **Evidence.** One flag byte — Eizovoid's patch, byte as published in the PS Patch System XML (e458564, 2026-11-30).
 
 **Patch.** `close_fix`, one line: 0x69743b2 `20` -> `01`. No cave. Not a VR-set / menu row since v0.7; on by default
-unless `/data/vivr/ps5-fg-patch-closefix-off` (`native/one/patches.inc`). Risk: none recorded.
+unless `/data/truevr/ps5-fg-patch-closefix-off` (`native/one/patches.inc`). Risk: none recorded.
 
 **Status:** console (PS5 Pro 13.00): close fix applied at launch (e458564).
 
@@ -521,7 +521,7 @@ they made no measurable difference to head-turn hitches (`native/one/patches.inc
 **Patch.** As above, no cave. VR set. Menu rows: `vol-low` is VR patches > Volumetrics (`VRP_GROUPS` `IT_VRPVOL`, AUTO /
 NORMAL / LOW); the other four are VR patches > GPU headroom (`VRP_GROUPS` `IT_VRPHEAD`, AUTO / OFF / ON). A PS5 Pro
 leaves the GPU-headroom four (and `vol-low`) out of a VR launch by default (`gp_vr_pro_out`), unless
-`/data/vivr/ps5-fg-patch-<id>-on` (the row's ON), because the PS5 preset already lacks most of what they cut, and "No
+`/data/truevr/ps5-fg-patch-<id>-on` (the row's ON), because the PS5 preset already lacks most of what they cut, and "No
 RT shadows" does not touch the Pro preset's RT sun or local shadows (`VR-DESIGN.md`). Risk: lower image quality for
 little measured gain on a Pro.
 
@@ -544,7 +544,7 @@ them).
 
 **Patch.** `heat_haze_live`, two lines: 0x66a98f0 jumps to a 22-byte stub at 0x936bdc0; the stub answers "no haze
 layer" while the .bss byte HAZE_OFF (0xebc5fac) is 1, else runs the test's moved `vmovss` and returns. Cave: 0x936bdc0.
-`vr.inc` `vr_haze_poll` sets the byte each poll from `/data/vivr/ps5-fg-vr-haze`: absent = AUTO (1 after this launch's
+`vr.inc` `vr_haze_poll` sets the byte each poll from `/data/truevr/ps5-fg-vr-haze`: absent = AUTO (1 after this launch's
 first live switch), 1 = OFF, 2 = ON. On by itself at a VR launch. Menu: VR patches > Heat haze (`IT_VRPHAZE`, AUTO /
 OFF / ON, live — not a `VRP_GROUPS` group row). On its own (byte 0) it changes nothing. Risk: a live switch can still
 leave the haze wrong until AUTO turns it off.
@@ -569,7 +569,7 @@ a native context once a game frame (6b36d67, 2026-12-04; `TODO.md`). The velocit
 voidgrain's vice-suite for 01.002.001 (no code taken).
 
 **Patch.** `script_tick`, two lines: 0x707c1d0 jumps to the 39-byte stub at 0x936be00. Cave: 0x936be00. On by itself at
-every launch unless `/data/vivr/ps5-fg-patch-script-tick-off` (`native/one/patches.inc`); no menu row of its own. On
+every launch unless `/data/truevr/ps5-fg-patch-script-tick-off` (`native/one/patches.inc`); no menu row of its own. On
 its own (slot 0) it changes nothing. Risk: a native run off a script thread crashes the game — `menu_install` arms the
 slot only when the stub is in.
 

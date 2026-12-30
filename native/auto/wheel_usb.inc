@@ -13,10 +13,10 @@
  * (fe 0d k k s 00 00, then 14 to switch it on; f5 = off), whose stiffness comes in steps: 10 % -> 0, 20 % -> 1,
  * 25 % -> 2, 35 % -> 3. With the switch on PS5 the wheel declares a DualSense-like output report (id 2, 47 bytes);
  * the same packet goes out there, untested.
- * /data/vivr/ps5-fg-wheel-spring: the strength in % (0 = off, at most 100; no file = 20), only while the game says the
+ * /data/truevr/ps5-fg-wheel-spring: the strength in % (0 = off, at most 100; no file = 20), only while the game says the
  * player sits in a car (bit 31 of the haptics packet's last word, below; on foot, in an aircraft or with no game the
  * spring is off and the wheel limp). Sent when that changes, when the wheel is found, at each change and every 30 s.
- * /data/vivr/ps5-fg-wheel-off leaves the wheel alone. Log /data/vivr/ps5-wheel-usb.txt
+ * /data/truevr/ps5-fg-wheel-off leaves the wheel alone. Log /data/truevr/ps5-wheel-usb.txt
  * THE RUMBLE (c113e): GTA drives the DualSense's haptics as audio; the module sends that stream's loudest sample per
  * ~4 ms here over UDP 127.0.0.1:WUSB_HAP_PORT (native/m3b3/vib.inc vib_hap_send). An envelope of it (instant attack, a
  * 60 ms release: WUSB_DECAY a step) times ps5-fg-wheel-rumble's % (0 = off, no file = WUSB_RUMBLE_DEFAULT) is played as a
@@ -30,16 +30,16 @@
 #include <dev/usb/usbdi.h>
 #include <dev/usb/usbhid.h>
 
-#define WUSB_SPRING_FLAG VIVR_DIR "ps5-fg-wheel-spring"
-#define WUSB_OFF_FLAG VIVR_DIR "ps5-fg-wheel-off"
-#define WUSB_LOG VIVR_DIR "ps5-wheel-usb.txt"
+#define WUSB_SPRING_FLAG TRUEVR_DIR "ps5-fg-wheel-spring"
+#define WUSB_OFF_FLAG TRUEVR_DIR "ps5-fg-wheel-off"
+#define WUSB_LOG TRUEVR_DIR "ps5-wheel-usb.txt"
 #define WUSB_SPRING_DEFAULT 20u
 #define WUSB_VENDOR 0x046d  /* Logitech */
 #define WUSB_PRODUCT 0xc260 /* G29 Driving Force Racing Wheel, PS4 / PS5 position */
 #define WUSB_PREFIX 0x30    /* byte 0 of every command packet */
 #define WUSB_TIMEOUT_MS 200
 #define WUSB_RESEND_S 30
-#define WUSB_RUMBLE_FLAG VIVR_DIR "ps5-fg-wheel-rumble"
+#define WUSB_RUMBLE_FLAG TRUEVR_DIR "ps5-fg-wheel-rumble"
 #define WUSB_RUMBLE_DEFAULT 30u
 #define WUSB_HAP_PORT 47291  /* native/m3b3/vib.inc VIB_HAP_PORT */
 #define WUSB_TICK_US 5000u   /* the loop's step */

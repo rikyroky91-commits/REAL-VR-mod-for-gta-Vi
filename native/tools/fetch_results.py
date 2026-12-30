@@ -1,4 +1,4 @@
-"""Fetch one run's result files from the Pro's /data/vivr over FTP (passive mode) into native/m3b3/runs/
+"""Fetch one run's result files from the Pro's /data/truevr over FTP (passive mode) into native/m3b3/runs/
 as <label>-<name>, and print the short text ones. The prebuilt driver's files (DRIVER_NAMES) come from /data.
 usage: python -I fetch_results.py <label> [--host <console-ip>]
 e.g.   python -I native/tools/fetch_results.py replica-20261127-2230
@@ -11,7 +11,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
 
-VIVR = "/data/vivr/"
+TRUEVR = "/data/truevr/"
 DRIVER = "/data/"  # prebuilt driver, stays in /data root
 
 label = sys.argv[1]
@@ -33,7 +33,7 @@ f.set_pasv(True)
 for name in NAMES:
     buf = io.BytesIO()
     try:
-        f.retrbinary("RETR " + (DRIVER if name in DRIVER_NAMES else VIVR) + name, buf.write)
+        f.retrbinary("RETR " + (DRIVER if name in DRIVER_NAMES else TRUEVR) + name, buf.write)
     except ftplib.all_errors as e:
         print(f"{name}: not fetched ({e})")
         continue

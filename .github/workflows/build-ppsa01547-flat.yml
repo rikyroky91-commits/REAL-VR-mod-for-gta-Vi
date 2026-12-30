@@ -67,7 +67,7 @@ jobs:
           print(f"OK {sys.argv[1]}: {len(b)} bytes, exact_end=True")
           PY
           python3 native/one/scrub.py --check dist-ppsa01547-flat/ps5-fg-tester.elf "$(whoami)"
-          grep -aq '/data/vivr/' dist-ppsa01547-flat/ps5-fg-tester.elf
+          grep -aq '/data/truevr/' dist-ppsa01547-flat/ps5-fg-tester.elf
           (cd dist-ppsa01547-flat && sha256sum ps5-fg-tester.elf > SHA256SUMS && cat SHA256SUMS)
 
       - name: Upload artifact

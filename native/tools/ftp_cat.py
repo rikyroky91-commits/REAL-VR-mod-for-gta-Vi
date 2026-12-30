@@ -1,4 +1,4 @@
-"""Print a text file from the console's /data/vivr over FTP (read-only), optionally only lines matching a regex or the
+"""Print a text file from the console's /data/truevr over FTP (read-only), optionally only lines matching a regex or the
 last N. The prebuilt driver's files (ps5-lsfg-dbg.txt, ps5-lsfg-agc.txt, ps5-isa*, ps5-devmem.txt, ps5-hang*) are
 read from /data, where it still writes them.
 usage: python -I ftp_cat.py ps5-worker.txt [--grep REGEX] [--tail N] [--host <console-ip>]
@@ -11,7 +11,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # localcfg is next to this script (-I leaves it off sys.path)
 import localcfg  # noqa: E402 - console address and local paths: env vars or native/tools/local.json (not in git)
 
-VIVR = "/data/vivr/"
+TRUEVR = "/data/truevr/"
 DRIVER = "/data/"  # prebuilt driver, stays in /data root
 DRIVER_PREFIXES = ("ps5-lsfg-dbg", "ps5-lsfg-agc", "ps5-isa", "ps5-devmem", "ps5-hang")
 
@@ -27,8 +27,8 @@ f.connect(a.host, 2121, timeout=30)
 f.login()
 f.set_pasv(True)
 buf = io.BytesIO()
-name = a.name.lstrip("/").replace("data/", "").replace("vivr/", "")
-f.retrbinary("RETR " + (DRIVER if name.startswith(DRIVER_PREFIXES) else VIVR) + name, buf.write)
+name = a.name.lstrip("/").replace("data/", "").replace("truevr/", "")
+f.retrbinary("RETR " + (DRIVER if name.startswith(DRIVER_PREFIXES) else TRUEVR) + name, buf.write)
 f.quit()
 lines = buf.getvalue().decode("utf-8", "replace").splitlines()
 if a.grep:
