@@ -21,7 +21,7 @@
  *
  * Live switches: /data/vivr/ps5-fg-vr (file: on; its content = the window's half-width tangent, or `auto`: the game's
  * own field of view, so everything shows at its true size), /data/vivr/ps5-fg-vr-ipd (the eye baseline in mm, default
- * 63; 0 = flat), /data/vivr/ps5-fg-vr-near (the largest disparity in eye px, default 128: lower flattens what is nearer
+ * 63; 0 = flat), /data/vivr/ps5-fg-vr-near (the largest disparity in eye px, default 150: lower flattens what is nearer
  * than ~0.35 m and narrows the smeared background beside it), /data/vivr/ps5-fg-vr-sharp (sharpening, 0 .. 1, default
  * 1.0), /data/vivr/ps5-fg-vr-head (file: the game camera follows the head, step 3; the facing when it appears is
  * straight ahead), /data/vivr/ps5-fg-vr-steady (the stereo depth steadied over frames: this frame's share, default 0.05;
@@ -66,7 +66,8 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
  * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
-#define VR_CAP_DEFAULT 56.0f /* true depth down to ~0.85 m, then closing on this: the hands and the gun keep theirs nearly, their gaps stay narrow */
+#define VR_CAP_DEFAULT 150.0f /* true depth down to ~0.31 m. At 56 (until 2026-12-30) everything nearer than ~0.6 m sat at one depth:
+                              * the hands, the gun, a dashboard (owner: "super piatta") */
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */

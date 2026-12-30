@@ -383,8 +383,8 @@ float depth_at(ivec2 r)
 }
 
 // the disparity in eye pixels of depth texel r (0: none).
-// True up to 0.7 of the cap (the world past ~0.85 m), then closing on the cap: near things - the hands, the gun, a
-// dashboard - keep an order and most of their depth, and the gaps beside them stay narrow. Monotonic (atomicMax).
+// True up to 0.7 of the cap (at the default 150: past ~0.31 m, the hands and the gun with it), then closing on the cap:
+// what is nearer keeps an order. Monotonic (atomicMax).
 float texel_disparity(ivec2 r)
 {
     const float z = depth_at(r);
@@ -606,9 +606,9 @@ float ui_disparity(ivec2 r, float d)
     const float e2s = float(SRC_W) / float(ew()), reach = max(eye_share(0), eye_share(1));
     const vec2 bl = baseline() * e2s; // 4K px per eye px along the baseline
     float best = d;
-    for (int j = 1; j <= 6; ++j)
+    for (int j = 1; j <= 12; ++j)
     {
-        const float m = pc.cap * float(j) / 6.0; // eye px either side
+        const float m = pc.cap * float(j) / 12.0; // eye px either side
         const float da = texel_disparity(texel_at(f + m * bl)), db = texel_disparity(texel_at(f - m * bl));
         if (reach * da >= m)
             best = max(best, da);
@@ -804,7 +804,7 @@ void main()
                         else
                         {
                             float a = dm < pdm ? mm : pm, b = dm < pdm ? pm : mm;
-                            for (int i = 0; i < 6; ++i)
+                            for (int i = 0; i < 7; ++i)
                             {
                                 const float c = 0.5 * (a + b);
                                 if (disparity(q0 + (c - ex) * dv) > cut)
