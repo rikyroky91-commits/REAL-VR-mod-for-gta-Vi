@@ -317,6 +317,15 @@ float hud_pull()
     const float pull = pull_c != 0u ? float(pull_c) * 0.01 : 0.85;
     return pc.tw > pull * min(pc.in_l, pc.in_r) ? pull : 0.0;
 }
+// something of the game's that reaches up out of the bottom strip (the phone's screen, a minigame): no subtitle - it stays
+// where the game draws it, whole (uiclean.comp asks the same)
+bool ui_widget()
+{
+    for (int i = 0; i < 16; ++i)
+        if (textureLod(ui, vec2(790.0 + 140.0 * float(i), 1690.0) / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.05)
+            return true;
+    return false;
+}
 vec4 hud_at(vec2 f, float th, int e)
 {
     const float pull = hud_pull();
@@ -349,7 +358,10 @@ vec4 hud_at(vec2 f, float th, int e)
     {
         const vec2 gb = (vec2(tx_b, ty_b) / vec2(pc.tw, th) + 1.0) * vec2(0.5 * float(SRC_W), 0.5 * float(SRC_H));
         if (gb.x >= HUD_STRIP_L && gb.x < float(SRC_W) - HUD_STRIP_R)
-            return textureLod(ui, gb / vec2(float(SRC_W), float(SRC_H)), 0.0);
+        {
+            const vec4 bs = textureLod(ui, gb / vec2(float(SRC_W), float(SRC_H)), 0.0);
+            return bs.a > 0.0 && ui_widget() ? vec4(0.0) : bs;
+        }
     }
     return vec4(0.0);
 }
@@ -521,6 +533,12 @@ vec4 catmull_rom(vec2 q)
 // mean of 4 bilinear taps over its footprint, as one tap would shimmer; else Catmull-Rom (bit 4): bilinear blurred the
 // frame once more before Hmd2's own resampling, and lens matching enlarges the middle. fw (fovea): 0 = bilinear only,
 // between 0 and 1 the two mixed
+// Catmull-Rom's four weights at fraction f
+vec4 cubic(float f)
+{
+    const float a = f * f, b = a * f;
+    return vec4(-0.5 * b + a - 0.5 * f, 1.5 * b - 2.5 * a + 1.0, -1.5 * b + 2.0 * a + 0.5 * f, 0.5 * b - 0.5 * a);
+}
 vec4 frame_fine(vec2 q, vec2 spp, float fw)
 {
     if (max(spp.x, spp.y) > 1.5)
@@ -528,8 +546,27 @@ vec4 frame_fine(vec2 q, vec2 spp, float fw)
         const vec2 d = 0.25 * spp;
         return 0.25 * (frame_at(q - d) + frame_at(q + vec2(d.x, -d.y)) + frame_at(q + vec2(-d.x, d.y)) + frame_at(q + d));
     }
-    if ((pc.flags & 17u) != 16u || fw <= 0.0) // HDR words are unpacked by hand: bilinear
+    if ((pc.flags & 16u) == 0u || fw <= 0.0)
         return frame_at(q);
+    if ((pc.flags & 1u) != 0u)
+    { // HDR words, unpacked by hand: the same filter from its 16 texels. Bilinear until 2026-12-30 - and GTA's HDR is
+      // what the headset gets, so the sharp reads were never on ("poco definita")
+        const vec2 g = q - 0.5;
+        const ivec2 i = ivec2(floor(g));
+        const vec2 f = g - vec2(i);
+        const vec4 wx = cubic(f.x), wy = cubic(f.y);
+        vec4 s = vec4(0.0), lo = vec4(1.0), hi = vec4(0.0);
+        for (int k = 0; k < 16; ++k)
+        {
+            const ivec2 d = ivec2(k & 3, k >> 2);
+            const vec4 t = fetch(i + d - 1);
+            s += wx[d.x] * wy[d.y] * t;
+            if ((d.x == 1 || d.x == 2) && (d.y == 1 || d.y == 2))
+                lo = min(lo, t), hi = max(hi, t);
+        }
+        const vec4 r = clamp(s, lo - 0.25 * (hi - lo), hi + 0.25 * (hi - lo)); // no rings round bright edges
+        return vec4(mix(frame_at(q).rgb, clamp(r.rgb, 0.0, 1.0), min(fw, 1.0)), 1.0);
+    }
     return fw >= 1.0 ? catmull_rom(q) : mix(frame_at(q), catmull_rom(q), fw);
 }
 

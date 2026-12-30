@@ -10,10 +10,12 @@
 static VkPipeline g_uc_pipe = VK_NULL_HANDLE;
 static VkPipelineLayout g_uc_layout = VK_NULL_HANDLE;
 static VkDescriptorSet g_uc_set[3] = {};
+static VkBuffer g_uc_marks = VK_NULL_HANDLE;
+#define UC_MARKS_BYTES (960u * 540u * 4u)
 static volatile bool g_uc_on = true;
 static uint64_t g_uc_blocks = 0;
 
-static void uiclean_init(VkDevice device)
+static void uiclean_init(VkDevice device, VmaAllocator allocator)
 {
     g_uc_on = !sw_on(UC_OFF_FLAG);
     if (!g_vr_ui_view || !g_backend || !g_fg_sampler)
@@ -26,21 +28,25 @@ static void uiclean_init(VkDevice device)
     smi.pCode = g_uiclean_spv;
     VkShaderModule module = VK_NULL_HANDLE;
     VkResult r = vkCreateShaderModule(device, &smi, nullptr, &module);
-    VkDescriptorSetLayoutBinding b[2] = {};
-    for (uint32_t i = 0; i < 2; i++)
+    if (r == VK_SUCCESS && !(g_uc_marks = fg_buffer(allocator, UC_MARKS_BYTES, false, nullptr)))
+        r = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    VkDescriptorSetLayoutBinding b[3] = {};
+    for (uint32_t i = 0; i < 3; i++)
     {
         b[i].binding = i;
-        b[i].descriptorType = i == 0 ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE : VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
+        b[i].descriptorType = i == 0   ? VK_DESCRIPTOR_TYPE_STORAGE_IMAGE
+                              : i == 1 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER
+                                       : VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
         b[i].descriptorCount = 1;
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 2;
+    lci.bindingCount = 3;
     lci.pBindings = b;
     VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
     if (r == VK_SUCCESS)
         r = vkCreateDescriptorSetLayout(device, &lci, nullptr, &dsl);
-    VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 20};
+    VkPushConstantRange pcr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 28};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
     pci.setLayoutCount = 1;
     pci.pSetLayouts = &dsl;
@@ -58,10 +64,12 @@ static void uiclean_init(VkDevice device)
     VkPipeline pipe = VK_NULL_HANDLE;
     if (r == VK_SUCCESS)
         r = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpi, nullptr, &pipe);
-    VkDescriptorPoolSize ps[2] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3}, {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3}};
+    VkDescriptorPoolSize ps[3] = {{VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 3},
+                                  {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 3},
+                                  {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 3}};
     VkDescriptorPoolCreateInfo dpi = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
     dpi.maxSets = 3;
-    dpi.poolSizeCount = 2;
+    dpi.poolSizeCount = 3;
     dpi.pPoolSizes = ps;
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (r == VK_SUCCESS)
@@ -79,6 +87,7 @@ static void uiclean_init(VkDevice device)
         w.begin(g_uc_set[i]);
         w.image(VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, g_backend->FrameView((uint64_t)i));
         w.image(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, g_vr_ui_view, g_fg_sampler);
+        w.buffer(g_uc_marks, UC_MARKS_BYTES);
         w.commit(device);
     }
     if (module != VK_NULL_HANDLE)
@@ -99,26 +108,32 @@ static void uiclean_record(VkCommandBuffer cmd, int ring)
     struct
     {
         int32_t x, y, w, h;
-        uint32_t hdr;
-    } rc[4] = {{0, 0, 720, 2160, 0}, {2960, 0, 880, 2160, 0}, {720, 1700, 2240, 460, 0}, {1720, 880, 400, 400, 0}};
-    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_uc_pipe);
-    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_uc_layout, 0, 1, &g_uc_set[ring], 0, nullptr);
-    for (uint32_t i = 0; i < 4u; i++)
-    {
-        if (i < 3u ? !g_vr_uc_hud : !g_vr_uc_reticle)
-            continue;
-        rc[i].hdr = g_fg_hdr ? 1u : 0u;
-        vkCmdPushConstants(cmd, g_uc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, 20, &rc[i]);
-        vkCmdDispatch(cmd, ((uint32_t)rc[i].w + 31u) / 32u, ((uint32_t)rc[i].h + 31u) / 32u, 1); /* 8x8 threads, 4x4 px each */
-        g_blk_dispatches++;
-    }
+        uint32_t hdr, seq, mode;
+    } rc[4] = {{0, 0, 720, 2160}, {2960, 0, 880, 2160}, {720, 1700, 2240, 460}, {1720, 880, 400, 400}};
+    const uint32_t seq = (uint32_t)(++g_uc_blocks) + 8u; /* the marks start as zeroes or as nothing in particular */
     VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-    mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0,
-                         nullptr, 0, nullptr);
+    mb.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_uc_pipe);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_uc_layout, 0, 1, &g_uc_set[ring], 0, nullptr);
+    for (uint32_t pass = 0; pass < 2u; pass++)
+    {
+        for (uint32_t i = 0; i < 4u; i++)
+        {
+            if (i < 3u ? !g_vr_uc_hud : !g_vr_uc_reticle)
+                continue;
+            rc[i].hdr = g_fg_hdr ? 1u : 0u;
+            rc[i].seq = seq;
+            rc[i].mode = pass | (i << 4);
+            vkCmdPushConstants(cmd, g_uc_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(rc[i]), &rc[i]);
+            vkCmdDispatch(cmd, ((uint32_t)rc[i].w + 31u) / 32u, ((uint32_t)rc[i].h + 31u) / 32u, 1); /* 8x8 threads, 4x4 px each */
+            g_blk_dispatches++;
+        }
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 1, &mb, 0,
+                             nullptr, 0, nullptr);
+    }
     blk_stage(BLK_COPYIN);
-    if (++g_uc_blocks == 1u)
+    if (g_uc_blocks == 1u)
         flog(VR_LOG, "ui clean: the first block (HUD %d, crosshair %d, %s)\n", g_vr_uc_hud ? 1 : 0, g_vr_uc_reticle ? 1 : 0,
              g_fg_hdr ? "10-bit" : "8-bit");
 }

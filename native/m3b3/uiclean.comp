@@ -3,27 +3,27 @@
 // crosshair and the HUD along with the world behind them, so covering them afterwards left their shapes in every other
 // eye picture (owner 2026-12-30: "le maschere si vedono troppo come il reticolo vecchio"). Only where the eye pass draws
 // the HUD again in view, or the hand's ray aims in place of the crosshair. One thread a 4x4 block of the rectangle.
-// The UI layer can be a frame newer than the picture, so what it covers is grown by a few px and filled from the
-// picture around it, not blended back out.
+// Pass 0 marks the 4x4 px blocks the UI covers, pass 1 fills them. A block counts as covered through the block after
+// too: the layer can be read a frame away from the picture, and what it no longer covered stayed in the picture as
+// stripes, half letters and pieces of the map (console 2026-12-30). The fill is one smooth surface over the whole gap,
+// worked out at the blocks' corners, not each pixel's nearest neighbour (that drew combs all over the minimap's place).
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(push_constant) uniform PC
 {
     ivec2 at, size; // the rectangle, 4K px
     uint hdr;       // 1: the image holds packed 2:10:10:10 words in its RGBA8 bytes
+    uint seq;       // counts the generator's blocks
+    uint mode;      // 0 = mark, 1 = fill; bits 4-5: the rectangle, 2 = the subtitles', 3 = the crosshair's
 } pc;
 layout(set = 0, binding = 0, rgba8) uniform image2D img; // the ring image
 layout(set = 0, binding = 1) uniform sampler2D ui;       // the game's UI layer, premultiplied
+layout(std430, set = 0, binding = 2) buffer Marks { uint seen[]; } marks; // a word a block: the last seq it was covered in
 const ivec2 SZ = ivec2(3840, 2160);
 
 float cover(vec2 p)
 {
     const vec4 c = textureLod(ui, p / vec2(SZ), 0.0);
     return max(c.a, max(c.r, max(c.g, c.b)));
-}
-bool covered(vec2 p, float r)
-{
-    return max(cover(p), max(max(cover(p + vec2(r, 0.0)), cover(p - vec2(r, 0.0))),
-                             max(cover(p + vec2(0.0, r)), cover(p - vec2(0.0, r))))) > 0.02;
 }
 // a pause menu, the map or a wheel (vrstereo.comp ui_menu): left as it is
 bool ui_menu()
@@ -55,45 +55,94 @@ void store(ivec2 p, vec3 c)
     imageStore(img, p, vec4(float(w & 255u), float((w >> 8u) & 255u), float((w >> 16u) & 255u), float(w >> 24u)) / 255.0);
 }
 
+// what the rectangle holds is not the HUD, but something the player needs where the game draws it: a phone's screen or a
+// minigame reaching up out of the subtitles' strip (vrstereo.comp ui_widget asks the same), or anything round the middle
+// larger than a crosshair (console 2026-12-30: breaking into a car)
+bool widget()
+{
+    const uint kind = pc.mode >> 4u;
+    if (kind == 2u)
+        for (int i = 0; i < 16; ++i)
+            if (textureLod(ui, vec2(790.0 + 140.0 * float(i), 1690.0) / vec2(SZ), 0.0).a > 0.05)
+                return true;
+    if (kind == 3u)
+        for (int i = 0; i < 24; ++i)
+        {
+            const float a = float(i) * 0.2617994;
+            if (textureLod(ui, (vec2(1920.0, 1080.0) + 150.0 * vec2(cos(a), sin(a))) / vec2(SZ), 0.0).a > 0.05)
+                return true;
+        }
+    return false;
+}
+int block_of(ivec2 p) { return (p.y >> 2) * (SZ.x >> 2) + (p.x >> 2); }
+bool hidden(ivec2 p) { return pc.seq - marks.seen[block_of(p)] <= 1u; }
+// the smooth surface over a gap at p: 12 ways out to the first free picture, each counting by its nearness
+vec4 patch_at(vec2 p)
+{
+    vec3 sum = vec3(0.0);
+    float n = 0.0;
+    for (int k = 0; k < 12; ++k)
+    {
+        const float a = (float(k) + 0.5) * 0.5235988;
+        const vec2 d = vec2(cos(a), sin(a));
+        float r = 4.0, in_r = 0.0;
+        for (int j = 0; j < 16; ++j, in_r = r, r = r * 1.3 + 1.0)
+        {
+            vec2 q = p + d * r;
+            if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, vec2(SZ))))
+                break;
+            if (hidden(ivec2(q)))
+                continue;
+            for (int b = 0; b < 4; ++b) // the gap's very edge: steps alone drew bands
+            {
+                const float mid = 0.5 * (in_r + r);
+                if (hidden(ivec2(p + d * mid)))
+                    in_r = mid;
+                else
+                    r = mid;
+            }
+            q = p + d * r;
+            const vec2 q2 = clamp(q + d * 7.0, vec2(0.0), vec2(SZ) - 1.0);
+            const vec3 c = hidden(ivec2(q2)) ? load(ivec2(q)) : 0.5 * (load(ivec2(q)) + load(ivec2(q2)));
+            const float w = 1.0 / (r * r + 4.0);
+            sum += w * c;
+            n += w;
+            break;
+        }
+    }
+    return vec4(sum, n);
+}
+
 void main()
 {
     const ivec2 b = pc.at + ivec2(gl_GlobalInvocationID.xy) * 4;
     if (any(greaterThanEqual(b, min(pc.at + pc.size, SZ))))
         return;
-    // the block and 6 px around it: 16 bilinear reads, 4 px apart
-    float any_ui = 0.0;
-    for (int i = 0; i < 16; ++i)
-        any_ui = max(any_ui, cover(vec2(b) + 2.0 + 4.0 * (vec2(float(i & 3), float(i >> 2)) - 1.5)));
-    if (any_ui <= 0.004 || ui_menu())
+    if ((pc.mode & 1u) == 0u)
+    {
+        // the block and 6 px around it: 16 bilinear reads, 4 px apart
+        float any_ui = 0.0;
+        for (int i = 0; i < 16; ++i)
+            any_ui = max(any_ui, cover(vec2(b) + 2.0 + 4.0 * (vec2(float(i & 3), float(i >> 2)) - 1.5)));
+        if (any_ui > 0.01 && !ui_menu() && !widget())
+            marks.seen[block_of(b)] = pc.seq;
+        return;
+    }
+    if (!hidden(b))
+        return;
+    vec4 c[4];
+    float least = 1.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        c[i] = patch_at(vec2(b) + 4.0 * vec2(float(i & 1), float(i >> 1)));
+        least = min(least, c[i].w);
+        c[i].rgb /= max(c[i].w, 1e-9);
+    }
+    if (least <= 0.0)
         return;
     for (int i = 0; i < 16; ++i)
     {
-        const ivec2 p = b + ivec2(i & 3, i >> 2);
-        if (!covered(vec2(p) + 0.5, 4.0))
-            continue;
-        // 8 ways out, the nearest free picture on each; the near ones count most, so a thin stroke takes the texture
-        // beside it and a wide box a smooth blend of its surroundings
-        vec3 sum = vec3(0.0);
-        float n = 0.0;
-        for (int k = 0; k < 8; ++k)
-        {
-            const float a = float(k) * 0.7853982;
-            const vec2 d = vec2(cos(a), sin(a));
-            float r = 7.0;
-            for (int j = 0; j < 10; ++j, r *= 1.5)
-            {
-                const vec2 q = vec2(p) + 0.5 + d * r;
-                if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, vec2(SZ))))
-                    break;
-                if (covered(q, 6.0))
-                    continue;
-                const float w = 1.0 / (r * r * r);
-                sum += w * load(ivec2(q));
-                n += w;
-                break;
-            }
-        }
-        if (n > 0.0)
-            store(p, sum / n);
+        const vec2 f = (vec2(float(i & 3), float(i >> 2)) + 0.5) * 0.25;
+        store(b + ivec2(i & 3, i >> 2), mix(mix(c[0].rgb, c[1].rgb, f.x), mix(c[2].rgb, c[3].rgb, f.x), f.y));
     }
 }

@@ -51,12 +51,12 @@
 #define SENSE_KEY_USE SB_TRIANGLE
 #define SENSE_KEY_DUCK SB_CIRCLE
 /* punches: metres a second away from the chest, the head's own move and turn taken out */
-#define SENSE_PUNCH_MPS 1.9f
-#define SENSE_PUNCH_HEAVY_MPS 3.6f
+#define SENSE_PUNCH_MPS 1.5f
+#define SENSE_PUNCH_HEAVY_MPS 3.2f
 #define SENSE_TAP_NS 220000000ull /* a grip let go sooner was a press of the button */
 #define SENSE_WHEEL_FULL 1.08f    /* radians of the wheel for the whole stick, 62 degrees */
 #define SENSE_WHEEL_R 0.17f       /* m: the rim from its hub, for one hand */
-#define SENSE_PUNCH_OPEN_MPS 2.3f  /* an open hand: a little more than a fist, a reach is not a slap */
+#define SENSE_PUNCH_OPEN_MPS 1.9f  /* an open hand: a little more than a fist, a reach is not a slap */
 #define SENSE_PUNCH_MAX_MPS 11.0f  /* faster is the tracking finding the hand elsewhere, not an arm */
 #define SENSE_PUNCH_REARM_MPS 0.7f /* the hand must slow to this before it punches again */
 #define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
@@ -88,7 +88,9 @@ extern "C" int32_t scePadVrControllerReadState(int32_t handle, void *data);
 static volatile bool g_sense_menu_open = false;
 static volatile int g_sense_armed = -1;        /* ik.inc: 1 the right hand holds a weapon, 0 it does not, -1 not known */
 static volatile uint32_t g_sense_did[6] = {}; /* for the log: punches left, right; grabs; the wheel by grips, by open hands; reloads */
+static volatile float g_sense_top[2] = {}; /* for the log: the fastest each hand went since the last line, m/s */
 static volatile float g_sense_at[2][3] = {}; /* for the log: the hands from the eyes, right / up / ahead (-) */
+static volatile bool g_sense_support = false;  /* for the log: the left hand holds the gun too */
 static volatile bool g_sense_mag = false;      /* a magazine in the left hand: it is not the gun's second hand */
 
 /* Lock-free one-shot haptic pulse queue per hand (drained on VR thread in sense_tick). */
@@ -177,6 +179,7 @@ struct sense_pose_snap
     bool ok[2];  /* tracked */
     float pos[2][3], quat[2][4];
     float vel[2][3]; /* the hands' less the head's, tracker space, m/s, smoothed over ~2 refreshes */
+    float pk[2][3];  /* the fastest of the last 90 ms */
     float head_vy;   /* the head's own, up */
 };
 static sense_pose_snap g_sense_p[SENSE_POSE_RING];
@@ -464,7 +467,13 @@ static void sense_tick(void)
             vr_pose hd;
             const bool have_head = vr_head_published(&hd);
             const float dt = s_at && at > s_at ? (float)(at - s_at) * 1e-6f : 0.0f;
+            /* two passes within one refresh (the thread catching up after a missed one): the second says nothing new. It
+             * used to zero the speeds, and with 40 missed refreshes a second no hand ever got to a punch's (console
+             * 2026-12-30: 0 punches in 7 minutes) */
+            const bool again = s_at && at >= s_at && dt < 0.004f;
             const bool dt_ok = dt >= 0.004f && dt <= 0.08f, hv_ok = dt_ok && have_head && s_had_head;
+            if (!again)
+            {
             for (int i = 0; i < 3; i++)
                 s_hv[i] = hv_ok ? 0.5f * s_hv[i] + 0.5f * (hd.pos[i] - s_head[i]) / dt : 0.0f;
             for (int k = 0; k < 2; k++)
@@ -472,14 +481,28 @@ static void sense_tick(void)
                     s_vel[k][i] = dt_ok && ps.ok[k] && s_had[k]
                                       ? 0.5f * s_vel[k][i] + 0.5f * ((ps.pos[k][i] - s_pos[k][i]) / dt - s_hv[i])
                                       : 0.0f;
-            memcpy(ps.vel, s_vel, sizeof(ps.vel));
-            ps.head_vy = s_hv[1];
             memcpy(s_pos, ps.pos, sizeof(s_pos));
             s_had[0] = ps.ok[0], s_had[1] = ps.ok[1];
             if (have_head)
                 memcpy(s_head, hd.pos, sizeof(s_head));
             s_had_head = have_head;
             s_at = at;
+            }
+            memcpy(ps.vel, s_vel, sizeof(ps.vel));
+            ps.head_vy = s_hv[1];
+            /* the fastest of the last 90 ms */
+            static float s_pk[2][3];
+            static float s_pk_l[2];
+            static uint64_t s_pk_t[2];
+            for (int k = 0; k < 2; k++)
+            {
+                const float l = sqrtf(s_vel[k][0] * s_vel[k][0] + s_vel[k][1] * s_vel[k][1] + s_vel[k][2] * s_vel[k][2]);
+                if (!ps.ok[k] || l >= s_pk_l[k] || at - s_pk_t[k] > 90000u)
+                    memcpy(s_pk[k], s_vel[k], 12), s_pk_l[k] = l, s_pk_t[k] = at;
+                if (l > g_sense_top[k])
+                    g_sense_top[k] = l;
+            }
+            memcpy(ps.pk, s_pk, sizeof(ps.pk));
         }
         const uint32_t pq = __atomic_load_n(&g_sense_pseq, __ATOMIC_RELAXED) + 1u;
         g_sense_p[pq % SENSE_POSE_RING] = ps;
@@ -1058,8 +1081,12 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 sb |= SB_L1;
         }
         /* Pumping both arms with the stick forward is running, not boxing */
-        const bool pumping = s.ok[0] && s.stick[0][1] < 55 && aim.ok[0] && aim.ok[1] &&
+        static uint64_t s_pump = 0;
+        const bool pumps = s.ok[0] && s.stick[0][1] < 55 && aim.ok[0] && aim.ok[1] &&
                              (aim.vel[0][1] * aim.vel[1][1] < -0.25f || aim.vel[0][2] * aim.vel[1][2] < -0.25f);
+        if (pumps)
+            s_pump = now_tsc; /* the arms pass each other's still points within a stride: it goes on through them */
+        const bool pumping = pumps || (s_pump && s.ok[0] && s.stick[0][1] < 55 && TSC_NS(s_pump, now_tsc) < 400000000ull);
         /* A closed hand with nothing in it is a fist: its trigger is not the game's (R2 there grabs the opponent, L2 aims) */
         if (g_sense_armed == 0)
             sb &= ~((l1_held ? SB_L2 : 0u) | (r1_held ? SB_R2 : 0u));
@@ -1075,15 +1102,16 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 continue;
             }
             const float r[3] = {aim.c[k][0], aim.c[k][1] + 0.28f, aim.c[k][2] - 0.05f}; /* from the chest */
-            const float *const v = aim.vel[k];
+            const float *const v = aim.pk[k], *const vn = aim.vel[k];
             const float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
             const float sp = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            const float sp_now = sqrtf(vn[0] * vn[0] + vn[1] * vn[1] + vn[2] * vn[2]);
             const float out = rl > 0.05f ? (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]) / rl : 0.0f;
             if (sp > SENSE_PUNCH_MAX_MPS)
                 s_lost[k] = now_tsc;
             if (s_lost[k] && TSC_NS(s_lost[k], now_tsc) < 120000000ull)
                 continue; /* just found again: its speed is a jump's */
-            if (sp < SENSE_PUNCH_REARM_MPS)
+            if (sp_now < SENSE_PUNCH_REARM_MPS)
                 s_punch_ready[k] = true;
             /* a punch is pressed as it sets off, before its full speed shows: that comes within the next 100 ms, and
              * holds the button on for a heavy one */
@@ -1099,8 +1127,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             }
             const bool fist = k ? r1_held : l1_held;
             if ((fist || !(k && g_sense_armed == 1)) && s_punch_ready[k] && !pumping && !(g_sense_armed != 0 && s_trig[1]) &&
-                (fist || !s_trig[0]) && !s_mag && s_grab != k && !(aim.two_handed && g_sense_armed == 1) && now_tsc >= s_cd_melee &&
-                out > (fist ? SENSE_PUNCH_MPS : SENSE_PUNCH_OPEN_MPS) && rl > 0.30f && aim.c[k][2] < -0.18f)
+                (fist || !s_trig[0]) && !s_mag && s_grab != k && !(aim.two_handed && g_sense_armed == 1) && !g_sense_prop && now_tsc >= s_cd_melee &&
+                out > (fist ? SENSE_PUNCH_MPS : SENSE_PUNCH_OPEN_MPS) && rl > 0.26f && aim.c[k][2] < -0.14f)
             {
                 s_punch_ready[k] = false;
                 s_punch_hand = k;
@@ -1255,6 +1283,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
 #define SENSE_POINTER_M 0.15f
 #define SENSE_POINTER_R 0.006f
 #define SENSE_POINTER_DOWN 15.0f /* degrees: raw -z points that much above where the hand points (owner 2026-12-07) */
+static bool sense_bore(float rua[3]); /* ik.inc: the held gun's muzzle from the palm - right, up, ahead (m) */
 static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
 {
     memset(w, 0, VR_HANDS_SLOT_WORDS * 4u);
@@ -1319,6 +1348,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         memcpy(sa.pt[k], pos, 12);
         memcpy(sa.qt[k], q, 16);
         sense_qrot(ci, b.vel[k], sa.vel[k]);
+        sense_qrot(ci, b.pk[k], sa.pk[k]);
     }
     sa.head_vy = b.head_vy;
     /* Latest button/trigger snapshot for two-handed grip & laser color. */
@@ -1341,7 +1371,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         const float d[3] = {hc[0][0] - hc[1][0], hc[0][1] - hc[1][1], hc[0][2] - hc[1][2]};
         const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         const float fwd = d[0] * hdir[1][0] + d[1] * hdir[1][1] + d[2] * hdir[1][2];
-        s_two = dist >= 0.10f && dist <= (s_two ? 0.75f : 0.55f) && fwd > (s_two ? 0.04f : 0.08f);
+        s_two = dist >= (s_two ? 0.12f : 0.18f) && dist <= (s_two ? 0.75f : 0.55f) && fwd > (s_two ? 0.10f : 0.15f); /* a long gun's; nearer it is a pistol's (below) */
         if (s_two)
         {
             sa.two_handed = true;
@@ -1350,6 +1380,21 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
             raw_aim[2] = d[2] / dist;
         }
     }
+    /* the left hand at the gun, closed or not, as a player holds a pistol: beside or under the right one, where "ahead of
+     * it" above never is. The arm takes the game's own hold of the gun (ik.inc); the barrel still follows the right hand */
+    static bool s_sup = false;
+    if (sa.ok[0] && sa.ok[1] && g_sense_armed == 1 && !g_sense_prop && !g_sense_mag && !g_sense_menu_open && !vr_seated())
+    {
+        const float d[3] = {hc[0][0] - hc[1][0], hc[0][1] - hc[1][1], hc[0][2] - hc[1][2]};
+        const float along = d[0] * hdir[1][0] + d[1] * hdir[1][1] + d[2] * hdir[1][2];
+        const float off2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along;
+        const float side = s_sup ? 0.19f : 0.14f;
+        s_sup = off2 < side * side && along > (s_sup ? -0.12f : -0.08f) && along < (s_sup ? 0.24f : 0.18f);
+    }
+    else
+        s_sup = false;
+    sa.support = s_sup || sa.two_handed;
+    g_sense_support = sa.support;
     /* smoothed in the tracker's space: in the head's (until v33) the ray trailed every turn of the head */
     sense_qrot(render.quat, raw_aim, raw_aim_t);
     /* Exponential smoothing on right aim direction (stronger damping when two-handed or cheek-welded). */
@@ -1359,7 +1404,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     {
         const bool cheek_weld = !g_sense_menu_open && !vr_seated() && hc[1][2] > -0.24f && hc[1][1] > -0.18f &&
                                 fabsf(hc[1][0]) < 0.22f;
-        const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed ? 0.24f : (cheek_weld ? 0.22f : 0.38f));
+        const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed || sa.support ? 0.24f : (cheek_weld ? 0.22f : 0.38f));
         float sd[3] = {s_smooth_dir[0] + alpha * (raw_aim_t[0] - s_smooth_dir[0]),
                        s_smooth_dir[1] + alpha * (raw_aim_t[1] - s_smooth_dir[1]),
                        s_smooth_dir[2] + alpha * (raw_aim_t[2] - s_smooth_dir[2])};
@@ -1377,6 +1422,39 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     }
     else
         s_smooth_init = false;
+    /* THE RAY LEAVES THE GUN'S BARREL (owner 2026-12-30: it came out of the index finger): where its muzzle lies from the
+     * palm, along the ray, the controller's up and the right of both (ik.inc measures it on the gun drawn) */
+    float bore[3] = {}; /* from the controller, in the head's axes */
+    bool have_bore = false;
+    memcpy(sa.ray_t, sa.pt[1], 12);
+    if (sa.ok[1] && g_vr_ik_active && g_sense_armed == 1 && !g_sense_prop && !g_sense_menu_open)
+    {
+        float rua[3];
+        if (sense_bore(rua))
+        {
+            static const float UP[3] = {0.0f, 0.96592583f, -0.25881905f};
+            float u[3];
+            sense_qrot(sa.qt[1], UP, u);
+            const float *const f3 = sa.aim_trk;
+            const float uf = u[0] * f3[0] + u[1] * f3[1] + u[2] * f3[2];
+            for (int i = 0; i < 3; i++)
+                u[i] -= uf * f3[i];
+            const float ul = sqrtf(u[0] * u[0] + u[1] * u[1] + u[2] * u[2]);
+            if (ul > 0.1f)
+            {
+                for (int i = 0; i < 3; i++)
+                    u[i] /= ul;
+                const float rt[3] = {f3[1] * u[2] - f3[2] * u[1], f3[2] * u[0] - f3[0] * u[2], f3[0] * u[1] - f3[1] * u[0]};
+                float bt[3];
+                for (int i = 0; i < 3; i++)
+                    bt[i] = rua[0] * rt[i] + rua[1] * u[i] + rua[2] * f3[i];
+                sense_qrot(ci, bt, bore);
+                have_bore = true;
+                for (int i = 0; i < 3; i++) /* vrstereo.comp counts from the capsule's near end, SENSE_POINTER_M behind the muzzle */
+                    sa.ray_t[i] = sa.pt[1][i] + bt[i] - SENSE_POINTER_M * f3[i];
+            }
+        }
+    }
     /* Menu panel plane intersection (plane z = -VR_SAY_DIST_M). */
     const bool menu_open = g_sense_menu_open;
     if (menu_open && sa.ok[1] && sa.aim_dir[2] < -0.05f)
@@ -1408,17 +1486,20 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         if (!sa.ok[k])
             continue;
         const float r = SENSE_BALL_R, pr = SENSE_POINTER_R;
-        const float tip[3] = {hc[k][0] + SENSE_POINTER_M * hdir[k][0], hc[k][1] + SENSE_POINTER_M * hdir[k][1],
-                              hc[k][2] + SENSE_POINTER_M * hdir[k][2]};
+        float from[3];
+        for (int i = 0; i < 3; i++)
+            from[i] = hc[k][i] + (k && have_bore ? bore[i] - SENSE_POINTER_M * hdir[k][i] : 0.0f);
+        const float tip[3] = {from[0] + SENSE_POINTER_M * hdir[k][0], from[1] + SENSE_POINTER_M * hdir[k][1],
+                              from[2] + SENSE_POINTER_M * hdir[k][2]};
         uint32_t *const h = w + 4 + 12 * k;
-        memcpy(h, hc[k], 12);
+        memcpy(h, from, 12);
         memcpy(h + 3, &r, 4);
         memcpy(h + 4, tip, 12);
         memcpy(h + 7, &pr, 4);
         h[8] = COLOUR[k];
         w[0] |= 1u << k;
     }
-    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (g_vr_aim_mode == VR_AIM_SENSE && !(g_sense_wheel_hands & 2u))))
+    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (g_vr_aim_mode == VR_AIM_SENSE && !(g_sense_wheel_hands & 2u) && !g_sense_prop && (g_sense_armed != 0 || vr_seated()))))
     {
         const float llen = sa.menu_hit ? sa.menu_dist : (menu_open ? 2.0f : 25.0f);
         const uint32_t lcol = menu_open     ? 0xffd62fffu /* neon magenta */
@@ -1437,10 +1518,12 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
 static void sense_log_line(void)
 {
     flog(VR_LOG,
-         "sense: punches L %u R %u, grabs %u, the wheel taken by grips %u, by open hands %u, reloads %u | armed %d | from the eyes "
+         "sense: punches L %u R %u, grabs %u, the wheel taken by grips %u, by open hands %u, reloads %u | fastest L %.1f R %.1f m/s, left on the gun %d | armed %d%s | from the eyes "
          "L %.2f %.2f %.2f R %.2f %.2f %.2f | the ray meets something at %.1f m | rumble %s, trigger effects %s on the Sense\n",
          (unsigned)g_sense_did[0], (unsigned)g_sense_did[1], (unsigned)g_sense_did[2], (unsigned)g_sense_did[3], (unsigned)g_sense_did[4],
-         (unsigned)g_sense_did[5], (int)g_sense_armed, (double)g_sense_at[0][0], (double)g_sense_at[0][1], (double)g_sense_at[0][2],
+         (unsigned)g_sense_did[5], (double)g_sense_top[0], (double)g_sense_top[1], (int)g_sense_support, (int)g_sense_armed,
+         g_sense_prop ? " (a thing, no weapon: that arm and the HUD are the game's)" : "", (double)g_sense_at[0][0], (double)g_sense_at[0][1], (double)g_sense_at[0][2],
          (double)g_sense_at[1][0], (double)g_sense_at[1][1], (double)g_sense_at[1][2], (double)g_vr_aim_dist,
          sense_out_fresh(g_sense_vib_t) ? "is" : "NOT", sense_out_fresh(g_sense_trig_t) ? "are" : "NOT");
+    g_sense_top[0] = 0.0f, g_sense_top[1] = 0.0f;
 }

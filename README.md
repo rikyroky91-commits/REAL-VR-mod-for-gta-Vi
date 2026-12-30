@@ -10,7 +10,7 @@
 
 # REAL VR mod for GTA VI (PS5 EU PPSA01547 · FW 14.42)
 
-**Full PlayStation VR2 mod for GTA VI on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: featuring **PS VR2 Sense 6DoF aiming with depth-tested 3D laser sight, virtual steering wheel, gestures & haptics**, **steady stereoscopic 3D from the picture's depth (`45 → 90 Hz`)**, with **AER (Alternate-Eye Rendering)** as a switch, and **Real 3D Arms, Hands & Weapon driven by analytical 2-bone Skeleton IK** on the game's RAGE 9 `crSkeleton`.
+**Full PlayStation VR2 mod for GTA VI on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: featuring **PS VR2 Sense 6DoF aiming with depth-tested 3D laser sight, virtual steering wheel, gestures & haptics**, **steady stereoscopic 3D from the picture's depth (`30 → 90 Hz`)**, with **AER (Alternate-Eye Rendering)** as a switch, and **Real 3D Arms, Hands & Weapon driven by analytical 2-bone Skeleton IK** on the game's RAGE 9 `crSkeleton`.
 
 > **Upstream project:** This repository builds upon [thenayr/vivr](https://github.com/thenayr/vivr) (originally targeting US `PPSA38500` `01.002.001` on FW `13.60`), [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg), and the EU `PPSA01547` / FW `14.42` port.
 
@@ -52,7 +52,7 @@
 - **PSSR / TAA history** is kept between the two eyes (`/data/vivr/ps5-fg-vr-aer-reset-hist` resets it at every eye change, for A/B testing).
 - **Reprojection of the older eye:** one eye's picture is always a game frame older. It is moved to the present by the camera's whole move and turn, and by the game's own motion vectors for what moves by itself (people, cars, your cockpit, your gun); `ps5-fg-vr-aer-mv-off` leaves the motion vectors out. Near things (hands, a gun, a person) are looked for first, from 0.2 m out, so they are not mistaken for the wall behind them. The frame generation passes are skipped.
 - **A picture for every refresh:** between two game frames (45 a second) both eyes are brought to the time in between, each from its own frame, so nothing shows twice at 90 Hz (`ps5-fg-vr-aer-mid-off` leaves it out).
-- **Steady 3D is the default, AER a switch (`VR 3D & head → 3D mode`, or `/data/vivr/ps5-fg-vr-aer-on`):** in AER each eye gets a new picture only 22.5 times a second and near edges shimmer at that rate. Steady 3D draws one picture from between the eyes, 45 a second plus a made one each, and gives both eyes theirs from its depth. Its limit: what a near thing hides from one eye was never drawn, so the narrow strip beside it is filled from the background.
+- **Steady 3D is the default, AER a switch (`VR 3D & head → 3D mode`, or `/data/vivr/ps5-fg-vr-aer-on`):** in AER each eye gets a new picture only 22.5 times a second and near edges shimmer at that rate. Steady 3D draws one picture from between the eyes, 30 a second plus two made ones each, and gives both eyes theirs from its depth. Its limit: what a near thing hides from one eye was never drawn, so the narrow strip beside it is filled from the background.
 
 ### Phase 3 — Real 3D Arms, Hands & Weapon via Skeleton IK (`v27`)
 
@@ -67,7 +67,7 @@
 |---|---|---|
 | **Game Title & Version** | US `PPSA38500` (`01.002.001`) | **EU `PPSA01547` (`01.003.001`)** — all 42 patches / 125 memory sites ported & byte-verified (`patches/PPSA01547.xml` + `native/one/game_patches.h`) |
 | **PS5 Firmware Support** | Reference `13.60` (experimental `7.20`–`13.42`) | **Native `14.42` (`26.08-14.42.00`)** verified profile for `libSceHmd2.sprx`, `libSceVrTracker2.sprx`, and `SceSysAvControl.elf` (plus upstream profiles preserved) |
-| **VR Frame Rate & Pipeline** | `30 fps` real → `90 Hz` (`3×`, 2 generated frames per real frame) | **`45 fps` real → `90 Hz` (`2×`, only 1 generated frame per real frame!)** — 50% real frames in headset, 33% shorter motion vectors, `~9.5 ms` GPU wait, `0` skips/drops on PS5 Pro (`PSSR 40%` `1536×864`, `vol-low`, `pssr-lodbias`, `fps-full`, TV bus 0 kept at 60 Hz) |
+| **VR Frame Rate & Pipeline** | `30 fps` real → `90 Hz` | `30 fps` real → `90 Hz` (`3×`), a new picture for every refresh. `45` was the default until 2026-12-30: in play the GPU reached 33 .. 41 fps and only ~50 of 90 refreshes got a new picture, which showed as trembling and doubled near things. `ps5-fg-vr-fps` = `45` brings it back; alternate-eye (AER) still runs at 45 |
 | **Stereo Disocclusion & Ghosting (`vrstereo.comp`)** | Mirror texture reflection (`MIRROR`) + hard linear disparity cap (`IPD 63 mm`, `cap 160 px`) | **Mirror-free 4-tap 2D clean background fill** (no ghost reflections or horizontal streaking), **fast 2D edge-only 4K color snap with anti-fringe bias**, **monotonic `tanh` soft-knee compression** (`IPD 58 mm`, `cap 35 px`, **ADS `cap 12 px`** — rich close + full mid/far 3D depth) |
 | **Subtitles & HUD in Motion (`mvfg_classic.comp` + `vrstereo.comp`)** | Minimap/compass only in MVFG; left/right strips only in stereo (subtitles sit below lens edge & tear on generated frames) | **Full HUD/subtitle anti-smear guard in `mvfg_classic.comp`** (top-left bars, top-right wanted/cash/ammo, bottom subtitles) + **78% pulled-up subtitles with seamless background erase** + **unturned `f0` head-locked HUD coordinates** |
 | **Motion-Vector Frame Gen (`mvfg_classic.comp`)** | 5-tap dilated `stabz` + `2×2` splat + missing `mvfg.comp` occlusion guards | **Exact undilated depth & motion (`d0`, `m0`)**, `1×1` splat for slow objects, **close-range `stabz` trail removal (`< 3.5 m`)**, plus ported 4-neighbor occlusion check, `visB` undilated check, and color-disagreement double-image collapse |
@@ -98,8 +98,8 @@ launch it in VR (VR switched on and a PS VR2 connected) or flat on the TV.
 
 **In the headset:**
 
-- **90 Hz from 45 fps (`2×`) on PS5 Pro.** The game is paced evenly at 45 real frames per second, and the motion-vector
-  frame generator synthesizes 1 in-between frame per real frame for a locked 90 Hz VR output (with 30 → 90 Hz `3×` and
+- **90 Hz from 30 fps (`3×`).** The game is paced evenly at 30 real frames per second, and the motion-vector
+  frame generator makes 2 in-between frames per real frame for a locked 90 Hz VR output (45 → 90 Hz `2×` and
   120 Hz options also available).
 - **Stereo 3D.** Each frame becomes a left and a right eye image, built from the game's own depth. 3D strength,
   nearest depth and screen size are adjustable.
@@ -154,7 +154,7 @@ You need two files from the build/release: `vr-enable-eu.elf` and `ps5-vi-vr-eu.
 
 1. **Mark `PPSA01547` as a PS VR2 app (once).** With the game closed, send `vr-enable-eu.elf` to your ELF loader (`port 9021`). It sets the PS VR2 support bits (`ATTRIBUTE3 = 0xa400450`) in the system's app database, backing it up first to `/data/vivr/ps5-vi-vr/`.
 2. **Send `ps5-vi-vr-eu.elf`** to port `9021` with the game closed (wait ~15–20 seconds after closing a previous session before re-sending).
-3. **Turn your PS VR2 ON, then launch GTA VI (`PPSA01547`).** VR, `45 → 90 Hz` (`2×`), wide `92°` first-person FOV, and head tracking engage automatically when you enter the game world. Hold the touchpad for 0.6 s (or `L1 + R1 + touchpad click`) to open the in-headset menu.
+3. **Turn your PS VR2 ON, then launch GTA VI (`PPSA01547`).** VR, `30 → 90 Hz` (`3×`), wide `92°` first-person FOV, and head tracking engage automatically when you enter the game world. Hold the touchpad for 0.6 s (or `L1 + R1 + touchpad click`) to open the in-headset menu.
 
 The game still launches flat whenever the PS VR2 is off or unplugged at launch, so you can play on the TV without
 changing anything. To stay on the TV with the headset on, set **VR headset** OFF, the first row of the menu's main page
@@ -291,15 +291,15 @@ patches, Spawn vehicles). Game patches holds the overlay, motion blur, skip intr
 resolution and draw distance), your own XML patches, VR settings (with VR graphics inside, to set them before a VR
 launch) and Peripherals.
 
-### Graphics presets (PS5 Pro — EU PPSA01547 `45 → 90 Hz` `2×`)
+### Graphics presets (PS5 Pro — EU PPSA01547 `30 → 90 Hz` `3×`)
 
 | Preset | Render resolution | Graphics |
 |---|---|---|
 | PERFORMANCE | PSSR 35 % (1344×756) | base PS5 preset, RT detail LOW |
-| **DEFAULT (`45 → 90 Hz` `2×`)** | **PSSR 45 % (1728×972)** | base PS5 preset, low volumetrics, RT sun shadows off |
+| **DEFAULT (`30 → 90 Hz` `3×`)** | **PSSR 45 % (1728×972)** | base PS5 preset, low volumetrics, RT sun shadows off |
 | BALANCED | PSSR 45 % (1728×972) | base PS5 preset, RT detail LOW |
 | QUALITY | PSSR 52 % (1984×1116) | Pro preset and ray tracing (best at 30 → 90 Hz) |
-| EXTREME | PSSR 60 % (2304×1296) | Pro preset and ray tracing: sharpest, heavy scenes may drop below 45 fps |
+| EXTREME | PSSR 60 % (2304×1296) | Pro preset and ray tracing: sharpest, heavy scenes may drop below 30 fps |
 
 PSSR upscales the render to 4K before the eye images are made. Changing any Pro setting makes the preset CUSTOM. A
 base PS5 has no presets: it renders at 1116p with TAA, with volumetrics low and a set of GPU headroom cuts on.
@@ -361,7 +361,7 @@ The full technical breakdown, with the timings: [docs/HOW-IT-WORKS.md](docs/HOW-
 Yes — you can choose **both** modes live in **VR 3D & head → 3D mode**:
 
 - **AER 3D (true geometric stereo, Phase 2):** Alternate-Eye Rendering shifts the game's physical camera by `±IPD/2` on alternating frames, so each eye's picture is really rendered from that eye. One of the two is a game frame older and is moved to the present (camera move plus the game's motion vectors); what neither covers, such as glass, smoke and shadows, can still differ between the eyes.
-- **Z3D (single-pass depth stereo, `45 → 90 Hz` `2×`):** The game renders once and VIVR builds both eye images from the picture and depth buffer, filling disocclusions via the Gaps setting. Effects without depth (glass, smoke, particles) sit at the depth of what's behind them.
+- **Z3D (single-pass depth stereo, `30 → 90 Hz` `3×`):** The game renders once and VIVR builds both eye images from the picture and depth buffer, filling disocclusions via the Gaps setting. Effects without depth (glass, smoke, particles) sit at the depth of what's behind them.
 
 ### What makes the frame generation? DLSS? FSR?
 

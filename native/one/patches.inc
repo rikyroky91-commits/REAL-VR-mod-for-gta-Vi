@@ -353,18 +353,28 @@ static int gp_psp_over(int i, char *name, size_t cap) {
 #define GP_VR_RES_FLAG VIVR_DIR "ps5-fg-vr-res"
 #define GP_VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz"
 static int gp_vr_high_fps(void) {
-    /* Default VR mode is 45 fps real -> 90 Hz (2x, 1 gen/real), or 40 -> 120 Hz if vr-hz=120.
-     * Opt back into stock 30 fps -> 90 Hz by writing "30" to /data/vivr/ps5-fg-vr-fps. */
-    float fps = 45.0f;
-    FILE *f = fopen(VIVR_DIR "ps5-fg-vr-fps", "r");
+    /* The game's own 30 fps -> 90 Hz (vr.inc g_vr_game_period says why not 45, which "45" in /data/vivr/ps5-fg-vr-fps
+     * brings back), 40 -> 120 Hz; alternate-eye stereo (ps5-fg-vr-aer-on) needs half the refresh. */
+    int hz = 90;
+    float fps = 30.0f;
+    FILE *f = fopen(GP_VR_HZ_FLAG, "r");
     if (f) {
-        if (fscanf(f, "%f", &fps) != 1)
-            fps = 45.0f;
+        if (fscanf(f, "%d", &hz) == 1 && hz == 120)
+            fps = 40.0f;
+        fclose(f);
+    }
+    if (access(VIVR_DIR "ps5-fg-vr-aer-on", F_OK) == 0)
+        fps = 45.0f;
+    f = fopen(VIVR_DIR "ps5-fg-vr-fps", "r");
+    if (f) {
+        float v;
+        if (fscanf(f, "%f", &v) == 1)
+            fps = v;
         fclose(f);
     }
     return fps >= 35.0f;
 }
-/* a Pro's VR default: PSSR 45 % (1728x972) at 45->90 Hz (2x). 40 % (1536x864, with the textures' bias dropped) until
+/* a Pro's VR default: PSSR 45 % (1728x972). 40 % (1536x864, with the textures' bias dropped) until
  * 2026-12-30: "l'immagine e' ancora troppo sgranata" */
 #define GP_VR_PSSR_DEFAULT 45
 /* the PSSR rungs. 52 is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was chosen
@@ -766,8 +776,7 @@ int one_patch_game(int pid) {
                 want[i] = 1;
                 n++;
                 if (!said)
-                    out("game patches: VR 45->90 Hz (2x): \"%s\" switched on automatically (45 fps real base, "
-                        "1 gen/real, TV bus 0 kept at 60 Hz)\n", GP_PATCHES[i].name);
+                    out("game patches: VR at more than 35 real fps: \"%s\" switched on automatically (TV bus 0 kept at 60 Hz)\n", GP_PATCHES[i].name);
             }
     /* the PS Patch System's own "120 Hz forced" (its Settings): the TV at 120 Hz from launch, where the stock game's
      * 30 fps lock (every second vblank) lets it run 60 fps - twice its speed, as it steps its world per frame - until

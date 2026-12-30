@@ -470,11 +470,15 @@ enum
 static int g_vr_state = VR_IDLE;
 static volatile bool g_vr_output = false; /* VR mode + bus 32 running (read by the worker: stereo or not) */
 static volatile bool g_vr_mode_on = false; /* EnableVrMode took: only then may generated frames skip the TV */
-static volatile uint32_t g_vr_hz = 90u;    /* the headset's refresh (default 90 Hz = 45 fps real -> 90 Hz 2x) */
+static volatile uint32_t g_vr_hz = 90u;    /* the headset's refresh */
 /* the game's frame period while the headset shows it (the flip hook's limiter), 0 = the TV's. Uncapped, GTA filled the
  * GPU and the headset's compositor (Hmd2's reprojection, on the GPU too) missed refreshes: the VR port counted 67 .. 81
  * vblanks a second at 33 .. 38 fps against 90 at the 40 fps cap (console 2026-12-01), every miss a hitch head
- * movement showed. Refresh / 3 leaves it headroom and gives each game frame exactly 3 refreshes (vr_plan_block). */
+ * movement showed. Refresh / 3 leaves it headroom and gives each game frame exactly 3 refreshes (vr_plan_block).
+ * Refresh / 2 (45) was the default for a while and did the same again: the game reached 33 .. 41 fps with the GPU never
+ * free, Hmd2 missed 35 .. 50 of 90 refreshes a second - every near thing shown twice, trembling - while a paused menu
+ * ran at 90 of 90 (console 2026-12-30, 137 s of play). ps5-fg-vr-fps 45 brings it back */
+#define VR_GAME_FPS(hz) ((float)(hz) / 3.0f)
 static volatile uint64_t g_vr_game_period = 0;
 #define VR_GAME_PHASE_FLAG VIVR_DIR "ps5-fg-vr-game-phase" /* us after a VR vblank the game's frames are due, live */
 #define VR_GAME_PHASE_US 7000u /* with VR_REP_LEAD_US: 6000-8000 left Hmd2 the fewest catch-ups, 10000 twice as many */
@@ -545,6 +549,11 @@ static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alt
 /* the hands on a wheel or a stick (sense.inc, bit 0 left, bit 1 right): the game's own animation holds them there and
  * turns them with it, so the arms leave them alone (ik.inc) */
 static volatile uint32_t g_sense_wheel_hands = 0;
+/* ik.inc: the right hand holds a thing that is no weapon (the phone). GTA draws the phone's screen into its UI layer, over
+ * the place its own animation holds the phone at: the hand moved to the controller left a black phone there, the screen's
+ * keys in the picture's corner, and what the HUD's cleaning left of them (console 2026-12-30, breaking into a car). So
+ * that arm stays the game's, and the HUD where the game draws it, for as long as it is held */
+static volatile bool g_sense_prop = false;
 static volatile bool g_vr_ik_seat = true;               /* not VR_IK_SEAT_OFF_FLAG: the arms follow the controllers in a seat too */
 static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
 static volatile bool g_vr_ik_active = false;            /* Phase 3: true when IK drove >=1 arm last frame */
@@ -1663,6 +1672,9 @@ struct sense_aim_snap
     float vel[2][3];    /* less the head's move and turn, head-local axes, m/s */
     float head_vy;      /* the head's own speed upwards, m/s */
     float pt[2][3], qt[2][4], aim_trk[3]; /* the hands' poses and the smoothed ray in the tracker's space */
+    float ray_t[3];     /* where the ray's distance (g_vr_aim_dist) is counted from, the tracker's space: on the gun's bore */
+    bool support;       /* the left hand is on the gun: ik.inc puts it where the game's own two-handed hold has it */
+    float pk[2][3];     /* the fastest vel of the last 90 ms: the game asks 30 times a second, a punch lasts three asks */
     bool menu_hit;
     float menu_v;
     float menu_dist;
@@ -1790,7 +1802,7 @@ static bool vr_sense_hand_rows(const float *head_frame, const vr_pose &head, flo
     float w[3];
     const float dist = g_vr_aim_dist;
     for (int i = 0; i < 3; i++)
-        w[i] = sa.pt[1][i] - head.pos[i] + dist * sa.aim_trk[i];
+        w[i] = sa.ray_t[i] - head.pos[i] + dist * sa.aim_trk[i];
     const float tx = m[0] * w[0] + m[3] * w[1] + m[6] * w[2]; /* R^T w */
     const float ty = m[1] * w[0] + m[4] * w[1] + m[7] * w[2];
     const float tz = m[2] * w[0] + m[5] * w[1] + m[8] * w[2];
@@ -3797,7 +3809,7 @@ static bool vr_record_begin(uint64_t seq)
     /* the HUD pulled in: not while paused - the pause menu's layer is see-through over the world GTA draws again
      * behind it, so vrstereo.comp's ui_menu (opaque at 3 of 8 points) missed it and its side strips were drawn again
      * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
-    pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
+    pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused && !g_sense_prop ? 2u : 0u) |
               (g_vr_hud_pull << 8);
     /* vrstereo.comp hud_pull(): only a window wider than the lenses has its HUD drawn again */
     g_vr_uc_hud = (pc.stab & 2u) != 0u && tw > (float)g_vr_hud_pull * 0.01f * g_vr_fov[1];
@@ -3933,7 +3945,7 @@ static void vr_hands_slot(uint32_t *hw, const vr_pose &pose, uint64_t at_us)
     const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
     memcpy(&hw[1], &ipd_m, 4);
     const bool scope = g_fg_block_vfov > 0.01f && g_fg_block_vfov < VR_SCOPE_FOV_DEG * 0.017453293f;
-    g_vr_uc_reticle = (hw[0] & 2u) && g_vr_aim_mode == VR_AIM_SENSE && !scope && !g_vr_reticle_keep;
+    g_vr_uc_reticle = (hw[0] & 2u) && g_vr_aim_mode == VR_AIM_SENSE && !scope && !g_vr_reticle_keep && !g_sense_prop;
     ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
 }
 
@@ -4591,7 +4603,7 @@ static bool vr_output_start(void)
         const bool aer = sw_on(VR_AER_FLAG);
         g_vr_aer_on = aer;
         g_vr_aer_keep_hist = !sw_on(VR_AER_RESET_HIST_FLAG);
-        const float dflt_fps = aer ? 0.5f * hz : (g_vr_hz == 90u ? 45.0f : 40.0f);
+        const float dflt_fps = aer ? 0.5f * hz : VR_GAME_FPS(hz);
         const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, dflt_fps, 30.0f, hz)
                               : vr_read_number(VR_FPS_FLAG, dflt_fps, 20.0f, hz);
         g_vr_game_period = crc == 0 ? NS_TO_TSC((uint64_t)(1e9f / fps)) : 0;
@@ -6116,7 +6128,7 @@ static bool vr_poll_flag(void)
             {
                 const float hz = (float)g_vr_hz;
                 const float fps = aer ? vr_read_number(VR_AER_FPS_FLAG, 0.5f * hz, 30.0f, hz)
-                                      : vr_read_number(VR_FPS_FLAG, g_vr_hz == 90u ? 45.0f : 40.0f, 20.0f, hz);
+                                      : vr_read_number(VR_FPS_FLAG, VR_GAME_FPS(hz), 20.0f, hz);
                 g_vr_game_period = NS_TO_TSC((uint64_t)(1e9f / fps));
                 flog(VR_LOG, "aer: %s (%.1f fps, pssr hist %s)\n",
                      aer ? "ON (true alternate-eye 3D)" : "OFF (Z3D + framegen)",

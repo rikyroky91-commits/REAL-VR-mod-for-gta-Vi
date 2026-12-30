@@ -48,6 +48,7 @@ struct sense_aim_snap
 {
     uint64_t t; bool ok[2]; bool two_handed;
     float c[2][3], hf[2][3], aim_dir[3], vel[2][3], head_vy, pt[2][3], qt[2][4], aim_trk[3];
+    float ray_t[3]; bool support; float pk[2][3];
     bool menu_hit; float menu_v, menu_dist;
 };
 static vr_pose g_head = {{0, 1.6f, 0}, {0, 0, 0, 1}};
@@ -68,6 +69,7 @@ static bool vr_active() { return true; }
 static volatile bool g_vr_head_on = true, g_vr_head_direct = false, g_vr_paused = false, g_vr_cf_flying = false,
                      g_vr_view_fp = true, g_vr_pos_reref = false, g_vr_ik_on = true, g_vr_ik_active = false, g_vr_ik_seat = true;
 static volatile uint32_t g_sense_wheel_hands = 0;
+static volatile bool g_sense_prop = false;
 static volatile int g_vr_aim_mode = VR_AIM_SENSE;
 static float g_vr_ipd_mm = 63, g_vr_snap_deg = 30, g_vr_6dof_ref[3] = {0, 1.6f, 0}, g_vr_head_y = 1.6f;
 static uint64_t g_vr_aim_until = 0, g_vr_snap_req_tsc = 0, g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0,
@@ -301,7 +303,32 @@ static void gestures()
     btn(0, SB_L1), still(5, nullptr), sense_aim_get(&sa);
     CHECK(sa.two_handed && dist(sa.pt[0], g_hand[0].pos) < 1e-4f, "a second hand does not hold the gun");
     btn(0, 0), still(5, nullptr), sense_aim_get(&sa);
-    CHECK(!sa.two_handed, "the second hand stays on the gun");
+    CHECK(!sa.two_handed && !sa.support, "the second hand stays on the gun");
+    /* a pistol's: the left hand open beside and under the right one holds it with no button, and leaves it when it goes */
+    at(0, 0.05f, -0.29f, -0.29f), sense_aim_get(&sa);
+    CHECK(sa.support && !sa.two_handed, "a hand cupped round the pistol: support %d, two-handed %d", sa.support, sa.two_handed);
+    btn(0, SB_L1), still(5, nullptr), sense_aim_get(&sa);
+    CHECK(sa.support && !sa.two_handed, "and closed: support %d, two-handed %d", sa.support, sa.two_handed);
+    btn(0, 0), at(0, -0.15f, -0.3f, -0.3f), sense_aim_get(&sa);
+    CHECK(!sa.support, "a hand 25 cm away holds the pistol");
+    g_sense_prop = true, at(0, 0.05f, -0.29f, -0.29f), sense_aim_get(&sa), g_sense_prop = false;
+    CHECK(!sa.support, "a phone is held as a pistol");
+    /* a left jab with the pistol in the right hand */
+    rest(), g_sense_armed = 1, p = {}, btn(0, SB_L1), still(30, &p), p = {}, sweep(0, 0, 0.1f, -0.40f, 14, &p), still(30, &p);
+    CHECK(p.seen & SB_SQUARE, "a left hit beside a gun pressed %#x", p.seen);
+    btn(0, 0);
+    /* a headset that misses refreshes, the game at 30: the thread passes twice 1 ms apart, the pad is read each third time */
+    rest(), p = {}, g_sense_armed = 0;
+    { const float z = g_c[1][2]; uint32_t w[32];
+      for (int i = 1; i <= 24; i++)
+      {
+          g_c[1][2] = z - fminf(0.40f, 0.0286f * i), place();
+          g_now += i & 1 ? 1000000ull : 21222222ull;
+          if (!(i & 1)) g_c[1][2] = z - fminf(0.40f, 0.0286f * i), place();
+          sense_tick(), sense_hands_fill(w, g_head, sceKernelGetProcessTime() + VR_RENDER_AHEAD_US);
+          if (i % 3 == 0) { uint8_t d[0x80] = {}; d[4] = d[5] = d[6] = d[7] = 128; sense_apply(0, d, false); uint32_t b; memcpy(&b, d, 4); p.seen |= b; }
+      } }
+    CHECK(p.seen & SB_SQUARE, "a punch among missed refreshes pressed %#x", p.seen);
     /* empty fists: their triggers are not the game's; a gun's is */
     for (int armed = 0; armed < 2; armed++)
     {
@@ -705,7 +732,14 @@ static void weapon()
     g_ik_held = 0, g_ik_palm_now = {}, g_ik_palm_was = {};
     const uintptr_t hip = GAME_BASE + 0x21000;
     *(uint64_t *)g_gun = GAME_BASE + 0x0a000000, *(uint64_t *)hip = GAME_BASE + 0x0a000000, *(uint8_t *)(hip + 0x30) = 4;
-    bool drawn = false, away = false;
+    bool drawn = false, away = false, phone = false;
+    { /* its skeleton: the grip, the slide, the muzzle, and a magazine under it */
+        const uintptr_t ext = GAME_BASE + 0x23000, skel = GAME_BASE + 0x24000, buf = GAME_BASE + 0x25000;
+        *(uint64_t *)(g_gun + 0xf0) = ext, *(uint64_t *)(ext + 0x10) = skel, *(uint64_t *)skel = buf, *(uint64_t *)(skel + 8) = g_gun + 0x40;
+        *(int32_t *)(skel + 0x14) = 1, *(uint32_t *)(skel + 0x1d4) = 4, *(uint32_t *)(skel + 0x1d8) = 4;
+        const float B[4][3] = {{0, 0, 0}, {0.1f, 0, 0.05f}, {0.21f, 0, 0.04f}, {0.01f, 0, -0.1f}};
+        for (int i = 0; i < 4; i++) memcpy(((ik_xform *)(buf + 0x30) + 4 + i)->pos, B[i], 12);
+    }
     const auto frame = [&](int n) {
         g_loc0[RUA].quat[0] = 0.02f * sinf(n * 0.15f); /* the animation barely moves the hand */
         ik_qnorm(g_loc0[RUA].quat);
@@ -714,6 +748,14 @@ static void weapon()
         float *const g = (float *)(g_gun + 0x40), *const h = (float *)(hip + 0x40);
         if (!n) memcpy(h, g, 64), h[12] -= 0.02f, h[14] -= 0.18f;
         if (away) g[14] -= 0.6f; /* put away on the back */
+        if (phone)
+        { /* turned in the hand by a third of a turn about its own diagonal's neighbour: no axis near the fingers */
+            const float q[4] = {0.0f, 0.38268343f * 0.8f, 0.38268343f * 0.6f, 0.92387953f}, r[4] = {0.38268343f, 0, 0, 0.92387953f};
+            float a[3][3], b[3][3];
+            for (int i = 0; i < 3; i++) { const float e[3] = {(float)(i == 0), (float)(i == 1), (float)(i == 2)}; float t[3]; ik_qrot(r, e, t), ik_qrot(q, t, a[i]); }
+            for (int i = 0; i < 3; i++) for (int c = 0; c < 3; c++) b[i][c] = a[i][0] * g[c] + a[i][1] * g[4 + c] + a[i][2] * g[8 + c];
+            for (int i = 0; i < 3; i++) memcpy(g + 4 * i, b[i], 12);
+        }
         float f[16];
         still(2, nullptr), camera(g_head, f), ik_cam_publish(f, g_head);
         ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0);
@@ -734,6 +776,47 @@ static void weapon()
     ik_obj_to_world((float *)(g_ped + 0x40), g_obj[RPH].pos, palm);
     CHECK(dist(g_drawn + 12, palm) < 0.001f, "drawn %.1f mm off the palm", dist(g_drawn + 12, palm) * 1000);
     CHECK(dist(g_drawn2 + 12, (float *)(hip + 0x40) + 12) < 1e-4f, "the holstered gun went with the hand");
+    { /* the laser leaves the muzzle: 21 cm down the barrel, 4 over it, on the gun as drawn (its slide's bone is nearer) */
+        frame(++n);
+        sense_aim_snap sa;
+        uint32_t w[32];
+        sense_hands_fill(w, g_head, sceKernelGetProcessTime() + VR_RENDER_AHEAD_US), sense_aim_get(&sa);
+        float f[16], hc[4], d[3], v[3], ray[3], muzzle[3], eye[3];
+        camera(g_head, f), ik_qconj(g_head.quat, hc);
+        for (int i = 0; i < 3; i++) d[i] = sa.ray_t[i] + SENSE_POINTER_M * sa.aim_trk[i] - g_head.pos[i];
+        ik_qrot(hc, d, v), ik_qrot(hc, sa.aim_trk, ray);
+        for (int i = 0; i < 3; i++) eye[i] = f[12 + i] + v[0] * f[i] - v[2] * f[4 + i] + v[1] * f[8 + i];
+        const float *const g = g_drawn;
+        for (int i = 0; i < 3; i++) muzzle[i] = g[12 + i] + 0.21f * g[i] + 0.04f * g[8 + i];
+        CHECK(dist(eye, muzzle) < 0.006f, "the laser starts %.1f mm off the muzzle", dist(eye, muzzle) * 1000);
+        float a[3]; memcpy(a, w + 16, 12); /* and the picture's laser is that ray */
+        float c[3]; for (int i = 0; i < 3; i++) d[i] = sa.ray_t[i] - g_head.pos[i];
+        ik_qrot(hc, d, c);
+        CHECK(dist(a, c) < 0.02f, "drawn %.1f mm off the ray that aims", dist(a, c) * 1000);
+    }
+    { /* the left hand cupped round it: both arms solved, the palm on the gun, not where the controller floats */
+        const float keep[3] = {g_c[0][0], g_c[0][1], g_c[0][2]};
+        for (int i = 0; i < 3; i++) g_c[0][i] = g_c[1][i];
+        g_c[0][0] -= 0.10f, g_c[0][1] -= 0.05f, place();
+        for (int i = 0; i < 40; i++) frame(++n);
+        float lp[3], rp[3];
+        ik_obj_to_world((float *)(g_ped + 0x40), g_obj[LPH].pos, lp), ik_obj_to_world((float *)(g_ped + 0x40), g_obj[RPH].pos, rp);
+        CHECK(g_sense_support && dist(lp, rp) < 0.07f, "cupped: support %d, the palms %.0f mm apart", (int)g_sense_support, dist(lp, rp) * 1000);
+        memcpy(g_c[0], keep, 12), place();
+        for (int i = 0; i < 40; i++) frame(++n);
+        ik_obj_to_world((float *)(g_ped + 0x40), g_obj[LPH].pos, lp);
+        CHECK(!g_sense_support && dist(lp, rp) > 0.2f, "let go: the palms %.0f mm apart", dist(lp, rp) * 1000);
+    }
+    { /* a phone: across the fingers. That arm is the game's, nothing is armed, and it goes on being known as held */
+        phone = true, wait();
+        CHECK(g_sense_prop && g_sense_armed == 0 && g_ik_held == g_gun, "a phone: thing %d, armed %d, held %#llx", (int)g_sense_prop, (int)g_sense_armed, (unsigned long long)g_ik_held);
+        frame(++n);
+        CHECK(dist(g_drawn + 12, (float *)(g_gun + 0x40) + 12) < 1e-4f, "the phone left the game's hand");
+        wait();
+        CHECK(g_sense_prop, "the phone forgotten");
+        phone = false, wait();
+        CHECK(!g_sense_prop && g_sense_armed == 1, "a gun again: thing %d, armed %d", (int)g_sense_prop, (int)g_sense_armed);
+    }
     drawn = false, wait();
     CHECK(g_ik_held == g_gun && g_sense_armed == 1, "forgotten while out of sight");
     away = true, wait();

@@ -251,8 +251,10 @@ static inline bool ik_elbow_at(const ik_arm_pose &in, const float d1[3], const f
     return true;
 }
 static inline bool ik_arm_solve(const ik_arm_pose &in, int side, const float tgt[3], const float q_hand[4], ik_arm_pose *out,
-                                float *held = nullptr, float dt = 0.0f)
+                                float *held = nullptr, float dt = 0.0f, const float *shift = nullptr)
 {
+    /* shift: where the shoulder goes before anything else (ik.inc: the player's own, when the game's stance twists its) */
+    const float S[3] = {in.s[0] + (shift ? shift[0] : 0.0f), in.s[1] + (shift ? shift[1] : 0.0f), in.s[2] + (shift ? shift[2] : 0.0f)};
     for (int i = 0; i < 3; i++)
         if (!isfinite(tgt[i]) || !isfinite(in.s[i]) || !isfinite(in.e[i]) || !isfinite(in.w[i]))
             return false;
@@ -263,7 +265,8 @@ static inline bool ik_arm_solve(const ik_arm_pose &in, int side, const float tgt
     if (!(L1 >= 0.12f && L1 <= 0.55f && L2 >= 0.12f && L2 <= 0.55f))
         return false;
     ik_arm_pose o = in;
-    float dir[3] = {tgt[0] - in.s[0], tgt[1] - in.s[1], tgt[2] - in.s[2]};
+    memcpy(o.s, S, 12);
+    float dir[3] = {tgt[0] - S[0], tgt[1] - S[1], tgt[2] - S[2]};
     float raw = ik_norm3(dir);
     if (raw < 1e-3f)
         return false;

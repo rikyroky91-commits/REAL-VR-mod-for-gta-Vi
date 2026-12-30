@@ -402,16 +402,78 @@ static bool ik_mapped(uint64_t p, uint64_t n)
 struct ik_grip
 {
     float barrel[3], top[3];
-    bool have_top;
+    float bore[3]; /* the muzzle from the palm, hand space */
+    bool have_top, have_bore;
     uint64_t ts;
 };
 static ik_grip g_ik_grip[2] = {};
 static uint32_t g_ik_grip_seq = 0;
+static bool ik_grip_get(ik_grip *g)
+{
+    const uint32_t gn = __atomic_load_n(&g_ik_grip_seq, __ATOMIC_ACQUIRE);
+    *g = g_ik_grip[gn & 1u];
+    return gn && g->ts && TSC_NS(g->ts, tsc()) < IK_GRIP_NS;
+}
+/* sense.inc: the ray's start on the gun, metres from the palm to the right, up (the controller's) and ahead (the ray) */
+static bool sense_bore(float rua[3])
+{
+    ik_grip g;
+    if (!ik_grip_get(&g))
+        return false;
+    rua[0] = 0.0f, rua[1] = 0.065f, rua[2] = 0.14f; /* a pistol's, until the gun drawn has said its own */
+    if (!g.have_bore)
+        return true;
+    if (!g.have_top)
+    { /* how high is known, which way is not: up */
+        rua[2] = ik_dot3(g.bore, g.barrel);
+        const float r2 = ik_dot3(g.bore, g.bore) - rua[2] * rua[2];
+        rua[1] = r2 > 0.0f ? sqrtf(r2) : 0.0f;
+        return true;
+    }
+    float right[3];
+    ik_cross3(g.barrel, g.top, right);
+    ik_norm3(right);
+    rua[0] = ik_dot3(g.bore, right), rua[1] = ik_dot3(g.bore, g.top), rua[2] = ik_dot3(g.bore, g.barrel);
+    return true;
+}
+/* the gun's muzzle: the bone of its skeleton furthest along the barrel. m: the object's matrix as the game has it */
+static bool ik_find_bore(uintptr_t skel, const float m[16], const float palm[3], const float hand_q[4], const float barrel[3],
+                         float bore[3])
+{
+    if (!skel)
+        return false;
+    const uint32_t bones = *(const volatile uint32_t *)(skel + 0x1d4u), slots = *(const volatile uint32_t *)(skel + 0x1d8u);
+    const uintptr_t buf = (uintptr_t)*(const volatile uint64_t *)(skel + 0x00u);
+    if (!ik_heap(buf) || bones < 1u || bones > 128u || slots < 1u || slots > 128u )
+        return false;
+    /* asked of the system here and now (5 times a second): ik_mapped's memory of answers is the tick thread's */
+    void *lo = nullptr, *hi = nullptr;
+    uint32_t prot = 0;
+    if (sceKernelQueryMemoryProtection((void *)buf, &lo, &hi, &prot) != 0 || !(prot & 1u) ||
+        (uint64_t)(uintptr_t)hi < buf + 0x30u + 2ull * slots * sizeof(ik_xform))
+        return false;
+    const ik_xform *const obj = (const ik_xform *)(buf + 0x30u) + slots;
+    float best = 0.05f;
+    bool got = false;
+    for (uint32_t i = 0; i < slots; i++)
+    {
+        const float *const p = obj[i].pos;
+        float w[3], r[3];
+        for (int c = 0; c < 3; c++)
+            w[c] = m[12 + c] + p[0] * m[0 + c] + p[1] * m[4 + c] + p[2] * m[8 + c] - palm[c];
+        ik_qrot_inv(hand_q, w, r);
+        const float along = ik_dot3(r, barrel), l2 = ik_dot3(r, r);
+        if (isfinite(l2) && along > best && along < 1.2f && l2 - along * along < 0.15f * 0.15f)
+            best = along, got = true, memcpy(bore, r, 12);
+    }
+    return got;
+}
 
 /* one arm: its palm to `grip` (object space, where the controller is held), the hand's fingers along `fwd` and its thumb
  * side toward `up` */
 static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t *b2s, const int16_t *par,
-                         uint32_t m_bones, uint32_t n_slots, const float grip[3], const float fwd[3], const float up[3])
+                         uint32_t m_bones, uint32_t n_slots, const float grip[3], const float fwd[3], const float up[3],
+                         const float shift[3])
 {
     const int32_t bua = g_ik_c.ua[side], bfa = g_ik_c.fa[side], bh = g_ik_c.h[side];
     const int16_t sua = ik_slot(b2s, m_bones, n_slots, bua), sfa = ik_slot(b2s, m_bones, n_slots, bfa),
@@ -472,7 +534,7 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     s_side_t[side] = now;
     if (dt > 0.5f)
         s_side[side][0] = s_side[side][1] = s_side[side][2] = 0.0f; /* the arms were away: straight to the best place */
-    if (!ik_arm_solve(in, side, w_tgt, qh, &out, s_side[side], dt))
+    if (!ik_arm_solve(in, side, w_tgt, qh, &out, s_side[side], dt, shift))
         return false;
     g_ik_bend[side] = fmaxf(g_ik_bend[side], out.bend * 57.2958f);
     g_ik_roll[side] = fmaxf(g_ik_roll[side], fabsf(out.roll) * 57.2958f);
@@ -563,6 +625,27 @@ struct ik_wpn_delta
 static ik_wpn_delta g_ik_wpn_ring[4] = {};
 static uint32_t g_ik_wpn_seq = 0;
 
+/* A THING, NO WEAPON: every gun lies with one of its axes along the fingers (0.96 .. 0.98, the pistol, console 2026-12-30);
+ * the phone lies across them (0.53 0.35 0.77). under IK_PROP_AXIS in every draw for IK_PROP_NS and it is one */
+#define IK_PROP_AXIS 0.80f
+#define IK_PROP_NS 250000000ull
+static volatile uint64_t g_ik_prop_ent = 0;
+static void ik_prop_note(uint64_t entity, float most)
+{
+    static uint64_t s_ent = 0;
+    static uint64_t s_since = 0;
+    static uint32_t s_said = 0;
+    const uint64_t now = tsc();
+    if (entity != s_ent || most >= IK_PROP_AXIS)
+        s_ent = entity, s_since = now;
+    const bool prop = TSC_NS(s_since, now) > IK_PROP_NS;
+    if (prop && !g_sense_prop && s_said++ < 20u)
+        flog(VR_LOG, "ik: %#llx is a thing, no weapon (its axes at most %.2f along the fingers): that arm is the game's\n",
+             (unsigned long long)entity, (double)most);
+    if (prop)
+        g_ik_prop_ent = entity;
+    g_sense_prop = prop;
+}
 #define IK_VT_LO (GAME_BASE + 0x09000000ull) /* the eboot's read-only data, where every vtable is (its program headers: 0x8ecc000 .. 0xa34c000) */
 #define IK_VT_HI (GAME_BASE + 0x0a34c000ull)
 /* an object (entity type 4) whose place is known: its position */
@@ -609,6 +692,7 @@ static void ik_held_tick(void)
     if (!g_vr_ik_on || !g_vr_ik_active || !wn || !wd.ts || TSC_NS(wd.ts, now) > 80000000ull)
     { /* no arms, no palm to go by */
         g_ik_held = 0;
+        g_sense_prop = false;
         g_sense_armed = -1;
         s_n = 0, s_seen = now;
         return;
@@ -643,8 +727,10 @@ static void ik_held_tick(void)
         g_ik_held = 0;
     if (TSC_NS(s_seen, now) > 400000000ull)
         g_ik_held = 0;
+    if (!g_ik_held || g_ik_held != g_ik_prop_ent)
+        g_sense_prop = false;
     if (g_ik_held)
-        g_sense_armed = 1;
+        g_sense_armed = g_sense_prop ? 0 : 1;
     else if (TSC_NS(s_seen, now) > 400000000ull)
         g_sense_armed = 0;
 }
@@ -859,11 +945,59 @@ static void ik_apply_ped(uintptr_t ped)
         }
     }
 
+    /* THE GAME'S OWN TWO-HANDED HOLD of the gun, whenever its animation shows one (it aims so): the left palm and hand in the
+     * right hand's space. The player's left hand at the gun takes it (sense.inc sa.support), before that a pistol's */
+    static struct
+    {
+        uint64_t gun;
+        float p[3], q[4];
+    } s_hold = {};
+    ik_grip gg;
+    const bool have_gg = ik_grip_get(&gg);
+    const int16_t shl = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[0]), shr = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[1]);
+    const int16_t spl = ik_slot(b2s, m_bones, n_slots, g_ik_c.ph[0]);
+    float rp[3] = {}; /* the right palm in the right hand's space */
+    if (shl >= 0 && shr >= 0)
+    {
+        float rq[4], rqi[4], d[3], v[3];
+        memcpy(rq, obj[shr].quat, 16);
+        ik_qnorm(rq);
+        const float *const lp = obj[spl >= 0 ? spl : shl].pos, *const pp = obj[have_wpn_b ? wpn_s : shr].pos;
+        for (int i = 0; i < 3; i++)
+            d[i] = pp[i] - obj[shr].pos[i];
+        ik_qrot_inv(rq, d, rp);
+        for (int i = 0; i < 3; i++)
+            d[i] = lp[i] - pp[i];
+        ik_qrot_inv(rq, d, v);
+        const float along = have_gg ? ik_dot3(v, gg.barrel) : 9.0f;
+        if (g_ik_held && !g_sense_prop && along > -0.06f && along < 0.60f && ik_dot3(v, v) - along * along < 0.10f * 0.10f)
+        {
+            if (s_hold.gun != g_ik_held)
+                flog(VR_LOG, "ik: the game's two-handed hold of %#llx: the left palm %.3f along the barrel, %.3f off it\n",
+                     (unsigned long long)g_ik_held, (double)along, (double)sqrtf(fmaxf(0.0f, ik_dot3(v, v) - along * along)));
+            s_hold.gun = g_ik_held;
+            for (int i = 0; i < 3; i++)
+                s_hold.p[i] = rp[i] + v[i];
+            ik_qconj(rq, rqi);
+            ik_qmul(rqi, obj[shl].quat, s_hold.q);
+            ik_qnorm(s_hold.q);
+        }
+    }
+    static float s_on = 0.0f; /* how far the left hand is over to the gun, 0 .. 1 */
+    static uint64_t s_on_t = 0;
+    const uint64_t t_now = tsc();
+    const float on_dt = s_on_t ? fminf(0.1f, (float)((double)TSC_NS(s_on_t, t_now) / 1e9)) : 0.0f;
+    s_on_t = t_now;
+    float want_w[2][3] = {}, want_f[2][3] = {}, want_u[2][3] = {};
+    bool want[2] = {};
+
     bool any = false;
     float dbg_tgt[2][3] = {}, dbg_w[2][3] = {};
     for (int k = 0; k < 2; k++)
     {
         s_last_ok[k] = false;
+        if (k == 1 && g_sense_prop)
+            continue; /* the phone: its screen is drawn where the game's own hand holds it */
         if (!sa.ok[k] || (seated && ((g_sense_wheel_hands >> k) & 1u)))
             continue; /* or it holds the wheel: the game's animation turns it with it */
         /* The controller seen from the head this camera was drawn for (x right, y up, -z ahead), then through the
@@ -891,9 +1025,86 @@ static void ik_apply_ped(uintptr_t ped)
             for (int r = 0; r < 3; r++)
                 dst_o[v][r] = ik_dot3(wv, &mp[r * 4]);
         }
-        const float w_obj[3] = {H_obj[0] + dst_o[0][0], H_obj[1] + dst_o[0][1], H_obj[2] + dst_o[0][2]};
+        for (int i = 0; i < 3; i++)
+            want_w[k][i] = H_obj[i] + dst_o[0][i], want_f[k][i] = dst_o[1][i], want_u[k][i] = dst_o[2][i];
+        want[k] = true;
+    }
+    /* THE PLAYER'S SHOULDERS, not the stance's: aiming, the game stands side on, its left shoulder far forward, and the
+     * left forearm came in from the side with the wrist bent up to 98 degrees (console 2026-12-30). They go where a person
+     * facing the way of the head and the hands has them, 20 cm at most; they are out of the picture themselves */
+    float shift[2][3] = {};
+    if (!seated && (want[0] || want[1]))
+    {
+        const int16_t us[2] = {ik_slot(b2s, m_bones, n_slots, g_ik_c.ua[0]), ik_slot(b2s, m_bones, n_slots, g_ik_c.ua[1])};
+        float f[2] = {}, h[2] = {};
+        for (int r = 0; r < 2; r++) /* the camera's ahead over the ground; looking down, its up is that */
+            f[r] = ik_dot3(&cam_frame[4], &mp[r * 4]) - cam_frame[6] * ik_dot3(&cam_frame[8], &mp[r * 4]);
+        for (int k = 0; k < 2; k++)
+            for (int r = 0; want[k] && r < 2; r++)
+                h[r] += want_w[k][r] - H_obj[r];
+        const float fl = sqrtf(f[0] * f[0] + f[1] * f[1]), hl = sqrtf(h[0] * h[0] + h[1] * h[1]);
+        if (us[0] >= 0 && us[1] >= 0 && fl > 0.2f)
+        {
+            for (int r = 0; r < 2; r++)
+                f[r] = f[r] / fl + (hl > 0.15f ? h[r] / hl : 0.0f);
+            const float l = sqrtf(f[0] * f[0] + f[1] * f[1]);
+            float half = 0.0f;
+            for (int i = 0; i < 3; i++)
+                half += (obj[us[0]].pos[i] - obj[us[1]].pos[i]) * (obj[us[0]].pos[i] - obj[us[1]].pos[i]);
+            half = 0.5f * sqrtf(half);
+            for (int k = 0; l > 0.3f && half > 0.10f && half < 0.30f && k < 2; k++)
+            {
+                const float sd = k ? half : -half, fx = f[0] / l, fy = f[1] / l;
+                const float at[3] = {H_obj[0] + sd * fy - 0.04f * fx, H_obj[1] - sd * fx - 0.04f * fy, H_obj[2] - 0.22f};
+                for (int i = 0; i < 3; i++)
+                    shift[k][i] = at[i] - obj[us[k]].pos[i];
+                const float n = sqrtf(ik_dot3(shift[k], shift[k]));
+                for (int i = 0; n > 0.20f && i < 3; i++)
+                    shift[k][i] *= 0.20f / n;
+            }
+        }
+    }
+    for (int k = 1; k >= 0; k--) /* the right one first: the left may hold on to what it holds */
+    {
+        if (!want[k])
+            continue;
+        if (k == 0)
+        {
+            const bool known = s_hold.gun && s_hold.gun == g_ik_held;
+            const bool on = sa.support && s_last_ok[1] && have_gg && shr >= 0 && (known || !sa.two_handed);
+            s_on = fmaxf(0.0f, fminf(1.0f, s_on + (on ? on_dt : -on_dt) / 0.12f));
+            if (s_on > 0.0f && s_last_ok[1] && have_gg && shr >= 0)
+            {
+                float rq[4], p[3], o[3];
+                memcpy(rq, obj[shr].quat, 16);
+                ik_qnorm(rq);
+                if (known)
+                    memcpy(p, s_hold.p, 12);
+                else
+                { /* round the other hand: ahead of its palm, under it and to its left */
+                    float right[3] = {};
+                    if (gg.have_top)
+                        ik_cross3(gg.barrel, gg.top, right), ik_norm3(right);
+                    for (int i = 0; i < 3; i++)
+                        p[i] = rp[i] + 0.015f * gg.barrel[i] - (gg.have_top ? 0.03f * gg.top[i] : 0.0f) - 0.035f * right[i];
+                }
+                ik_qrot(rq, p, o);
+                for (int i = 0; i < 3; i++)
+                    want_w[0][i] += s_on * (obj[shr].pos[i] + o[i] - want_w[0][i]);
+                float lf[3], ld[3], q[4], tf[3], td[3];
+                if (known && ik_obj_posed(0, obj, b2s, m_bones, n_slots, lf, ld))
+                {
+                    ik_qmul(rq, s_hold.q, q);
+                    ik_qrot(q, lf, tf), ik_qrot(q, ld, td);
+                    for (int i = 0; i < 3; i++)
+                        want_f[0][i] += s_on * (tf[i] - want_f[0][i]), want_u[0][i] += s_on * (-td[i] - want_u[0][i]);
+                    ik_norm3(want_f[0]), ik_norm3(want_u[0]);
+                }
+            }
+        }
+        const float *const w_obj = want_w[k];
         dbg_tgt[k][0] = w_obj[0], dbg_tgt[k][1] = w_obj[1], dbg_tgt[k][2] = w_obj[2];
-        if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, dst_o[1], dst_o[2]))
+        if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, want_f[k], want_u[k], shift[k]))
         {
             const int16_t sh = b2s[g_ik_c.h[k]];
             s_last_w[k][0] = obj[sh].pos[0], s_last_w[k][1] = obj[sh].pos[1], s_last_w[k][2] = obj[sh].pos[2];
@@ -901,6 +1112,17 @@ static void ik_apply_ped(uintptr_t ped)
             s_last_ok[k] = true;
             any = true;
         }
+    }
+    if (g_sense_prop && have_wpn_b)
+    { /* nothing moved: only so that what is held goes on being known */
+        const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_RELAXED) + 1u;
+        ik_wpn_delta &wd = g_ik_wpn_ring[wn & 3u];
+        wd = wm;
+        memcpy(wd.old_pos, ph_old_w, 12), memcpy(wd.new_pos, ph_old_w, 12);
+        wd.dq[0] = wd.dq[1] = wd.dq[2] = 0.0f, wd.dq[3] = 1.0f;
+        wd.ts = tsc();
+        __atomic_store_n(&g_ik_wpn_seq, wn, __ATOMIC_RELEASE);
+        any = true;
     }
     if (any)
     {
@@ -1157,16 +1379,34 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                         { /* how the gun lies in the hand, for the next solve (within 37 degrees of the fingers) */
                             ik_grip g = {};
                             const float top[3] = {-wd.down[0], -wd.down[1], -wd.down[2]};
+                            float most = 0.0f;
                             for (int a = 0; held && a < 3; a++)
                             {
                                 float ax[3];
                                 ik_qrot_inv(wd.hand_q, &m[a * 4], ax);
                                 g_ik_held_ax[a] = ik_dot3(ax, wd.fing);
+                                most = fmaxf(most, fabsf(g_ik_held_ax[a]));
                             }
+                            if (held && (c == 1 || !patched_mtx[0]))
+                                ik_prop_note((uint64_t)(uintptr_t)entity, most);
                             if (ik_object_axis(m, wd.hand_q, wd.fing, 0.80f, g.barrel))
                             {
                                 g.have_top = ik_object_axis(m, wd.hand_q, top, 0.70f, g.top) &&
                                              fabsf(ik_dot3(g.top, g.barrel)) < 0.3f;
+                                static uint64_t s_said = 0, s_bore_t = 0;
+                                static float s_bore[3];
+                                static bool s_have = false;
+                                if (held && (s_said != g_ik_held || TSC_NS(s_bore_t, tsc()) > 200000000ull))
+                                    s_have = ik_find_bore(oskel, m, wd.old_pos, wd.hand_q, g.barrel, s_bore), s_bore_t = tsc();
+                                g.have_bore = held && s_have;
+                                memcpy(g.bore, s_bore, 12);
+                                if (held && s_said != g_ik_held)
+                                {
+                                    s_said = g_ik_held;
+                                    flog(VR_LOG, "ik: the gun's muzzle %s, %.3f %.3f %.3f from the palm (hand space), %.3f along the barrel\n",
+                                         g.have_bore ? "found" : "NOT found (a pistol's taken)", (double)g.bore[0],
+                                         (double)g.bore[1], (double)g.bore[2], (double)ik_dot3(g.bore, g.barrel));
+                                }
                                 g.ts = tsc();
                                 const uint32_t gn = __atomic_load_n(&g_ik_grip_seq, __ATOMIC_RELAXED) + 1u;
                                 g_ik_grip[gn & 1u] = g;

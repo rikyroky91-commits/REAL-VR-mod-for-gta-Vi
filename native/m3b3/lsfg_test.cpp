@@ -2333,7 +2333,7 @@ extern "C" __attribute__((visibility("default"))) int module_start(long argc, co
         startup_stamp("generators' pipelines");
 #if G6_VR /* Stage 2 VR enabled on EU PPSA01547 */
         vr_stereo_init(device, allocator); /* step 2's eye pairs (vr.inc), from mvfg's images */
-        uiclean_init(device); /* the game's UI out of the ring image (uiclean.inc) */
+        uiclean_init(device, allocator); /* the game's UI out of the ring image (uiclean.inc) */
         {
             size_t a_size = 0, a_used = 0, a_live = 0, a_peak = 0;
             unsigned long long a_allocs = 0, a_full = 0;
