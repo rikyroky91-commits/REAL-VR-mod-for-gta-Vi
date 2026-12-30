@@ -626,60 +626,47 @@ static void unposed()
 }
 static uint8_t g_dh_ped[8], g_vt_fake;
 static void weapon()
-{ /* a pistol two fields away from the ped, a drawn-by-none-known handler, decoys: found, hooked, moved, let go */
+{ /* a pistol in the palm beside one in a holster: told apart, moved, kept while it is not drawn, let go */
     rest(), world(0);
     memset(&g_ik_c, 0, sizeof(g_ik_c)), memset(g_ik_kept, 0, sizeof(g_ik_kept));
-    g_ik_have_way = false, g_ik_ways = 0, g_ik_held = 0, g_ik_dh_off = 0, g_ik_held_vt = 0;
-    uint8_t *const m = g_mem;
-    const uintptr_t comp = GAME_BASE + 0x20000, hip = GAME_BASE + 0x21000, node = GAME_BASE + 0x22000, dh = GAME_BASE + 0x23000,
-                    ped_dh = GAME_BASE + 0x24000, vt = GAME_BASE + 0x0a2f0000;
-    *(uint64_t *)(g_ped + 0xc0) = ped_dh, *(uint64_t *)(g_gun + 0xc0) = dh;
-    *(uint64_t *)dh = vt, *(uint64_t *)(vt + 0x10) = (uint64_t)(uintptr_t)(m + 0x5000000); /* "the game's code" */
-    uint8_t *const code = m + 0x5000000;
-    const uint64_t f = (uint64_t)(uintptr_t)&gun_orig;
-    code[0] = 0x48, code[1] = 0xb8, memcpy(code + 2, &f, 8), code[10] = 0xff, code[11] = 0xe0;
+    memset(g_ik_grip, 0, sizeof(g_ik_grip));
+    g_ik_held = 0, g_ik_palm_now = {}, g_ik_palm_was = {};
+    const uintptr_t hip = GAME_BASE + 0x21000;
     *(uint64_t *)g_gun = GAME_BASE + 0x0a000000, *(uint64_t *)hip = GAME_BASE + 0x0a000000, *(uint8_t *)(hip + 0x30) = 4;
-    *(uint64_t *)(g_gun + 0x20) = node;
-    *(uint64_t *)(g_ped + 0x1100) = hip;                                                  /* holstered: near, but the ped's */
-    *(uint64_t *)(g_ped + 0x1108) = 0x123456789abc8ull;                                   /* not mapped */
-    *(uint64_t *)(g_ped + 0x1240) = comp, *(uint64_t *)(comp + 0x98) = g_gun;
+    bool drawn = false, away = false;
     const auto frame = [&](int n) {
-        g_loc0[RUA].quat[0] = 0.05f * sinf(n * 0.15f); /* the animation moves the hand */
+        g_loc0[RUA].quat[0] = 0.02f * sinf(n * 0.15f); /* the animation barely moves the hand */
         ik_qnorm(g_loc0[RUA].quat);
         *(uint32_t *)(uintptr_t)VR_CAM_TIME_MS += 22;
         g_posed = true, animate(), g_posed = false;
         float *const g = (float *)(g_gun + 0x40), *const h = (float *)(hip + 0x40);
-        if (!n) memcpy(h, g, 64);
-        ik_mat_to_quat(g, (float *)(node + 0x30)), memcpy((float *)(node + 0x40), g + 12, 12);
+        if (!n) memcpy(h, g, 64), h[12] -= 0.02f, h[14] -= 0.18f;
+        if (away) g[14] -= 0.6f; /* put away on the back */
         float f[16];
         still(2, nullptr), camera(g_head, f), ik_cam_publish(f, g_head);
-        ik_ped_dh_hook((void *)ped_dh, (void *)g_ped, 0, nullptr, 0, 0);
+        ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0);
+        ik_obj_dh_hook<20>(nullptr, (void *)hip, 0, nullptr, 0, 0);
+        if (drawn) ik_obj_dh_hook<20>(nullptr, (void *)g_gun, 0, nullptr, 0, 0);
         ik_held_tick(), ik_held_tick();
     };
     int n = 0;
-    while (n < 400 && !g_ik_held) frame(n++);
-    CHECK(g_ik_held == g_gun && g_sense_armed == 1 && g_ik_the_way.off1 == 0x1240 && g_ik_the_way.off2 == 0x98,
-          "the gun: %d frames, held %#llx, ped + %#x + %#x", n, (unsigned long long)g_ik_held, g_ik_the_way.off1, g_ik_the_way.off2);
-    CHECK(g_ik_dh_off == 0xc0 && g_ik_held_hook == 2 && *(uint64_t *)(vt + 0x10) == (uint64_t)(uintptr_t)&ik_any_dh_hook, "its handler: +%#x, %d", (unsigned)g_ik_dh_off, g_ik_held_hook);
-    frame(n);
-    /* drawn: the matrix and the node both on the player's hand, and put back after */
-    static float s_node[8];
-    float was[8];
-    memcpy(was, (void *)(node + 0x30), 32);
-    struct spy { static uint64_t draw(void *, void *e, uint64_t, void *, uint64_t, uint64_t) { memcpy(g_drawn, (uint8_t *)e + 0x40, 64), memcpy(s_node, *(uint8_t **)((uint8_t *)e + 0x20) + 0x30, 32); return 9; } };
-    const uint64_t sp = (uint64_t)(uintptr_t)&spy::draw;
-    memcpy(code + 2, &sp, 8);
-    const uint64_t r = ((ik_ped_dh_fn)(uintptr_t)*(uint64_t *)(vt + 0x10))((void *)dh, (void *)g_gun, 0, nullptr, 0, 0);
-    float palm[3], q[4];
+    const auto wait = [&] { const uint64_t t = tsc(); while (TSC_NS(t, tsc()) < 450000000ull) frame(++n); };
+    frame(n), wait();
+    CHECK(!g_ik_held && g_sense_armed == 0, "a holstered gun was taken for a held one: %#llx, armed %d", (unsigned long long)g_ik_held, (int)g_sense_armed);
+    drawn = true;
+    int took = 0;
+    while (took < 100 && !g_ik_held) frame(++n), took++;
+    CHECK(g_ik_held == g_gun && g_sense_armed == 1 && took <= 8, "the gun: %d frames, held %#llx", took, (unsigned long long)g_ik_held);
+    frame(++n);
+    float palm[3];
     ik_obj_to_world((float *)(g_ped + 0x40), g_obj[RPH].pos, palm);
-    ik_mat_to_quat(g_drawn, q);
-    CHECK(r == 9 && dist(g_drawn + 12, palm) < 0.001f && dist(s_node + 4, palm) < 0.001f, "drawn %.1f mm off the palm, its node %.1f", dist(g_drawn + 12, palm) * 1000, dist(s_node + 4, palm) * 1000);
-    CHECK(fabsf(q[0] * s_node[0] + q[1] * s_node[1] + q[2] * s_node[2] + q[3] * s_node[3]) > 0.99999f, "the node is turned another way");
-    CHECK(!memcmp(was, (void *)(node + 0x30), 32), "the node was not put back");
-    *(uint64_t *)(comp + 0x98) = 0; /* put away */
-    for (int i = 0; i < 40; i++) frame(++n);
+    CHECK(dist(g_drawn + 12, palm) < 0.001f, "drawn %.1f mm off the palm", dist(g_drawn + 12, palm) * 1000);
+    CHECK(dist(g_drawn2 + 12, (float *)(hip + 0x40) + 12) < 1e-4f, "the holstered gun went with the hand");
+    drawn = false, wait();
+    CHECK(g_ik_held == g_gun && g_sense_armed == 1, "forgotten while out of sight");
+    away = true, wait();
     CHECK(!g_ik_held && g_sense_armed == 0, "empty hands: held %#llx, armed %d", (unsigned long long)g_ik_held, (int)g_sense_armed);
-    printf("weapon: found in %d frames\n", n - 41);
+    printf("weapon: found in %d frames\n", took);
     g_sense_armed = -1;
 }
 static void glide()

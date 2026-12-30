@@ -348,31 +348,25 @@ static bool ik_obj_posed(int side, const ik_xform *obj, const int16_t *b2s, uint
     return ik_hand_axes(hq, obj[sh].pos, obj[s[0]].pos, obj[s[1]].pos, obj[s[2]].pos, fing, down);
 }
 
-/* THE HELD WEAPON, found by looking, not by an address: some field of the player's ped (or of a component a field of it
- * points to) holds the object that lies in the hand. The VR thread reads through them a slice a refresh, every address
- * asked of the kernel first, and keeps the way to an object that stays put in the animated hand while the hand moves.
- * From then on that way gives the weapon at once, whichever it is, and empty hands too. Its draw handler is found the
- * same way - the player's own, seen in its hook, tells where an entity keeps it - and hooked if it is none of
- * IK_OBJ_DH's. Reads only; nothing of the game's is called or written but that one vtable slot. */
-struct ik_way
+/* THE HELD WEAPON: the object drawn in the palm. The game names it by an entity handle, no pointer in the ped leads to it
+ * (looked for through 0x3000 bytes of it and what they point to: nothing, console 2026-12-30 21:04), but its draw handler
+ * passes ik_obj_dh_wrap every frame 3 to 6 cm from the hand the game animates. The one that lies there still, in the hand's
+ * own axes, for IK_PALM_FRAMES frames is held; from then on its own place says until when, drawn or not. */
+struct ik_palm
 {
-    uint32_t off1, off2; /* ped + off1 -> the object, or -> + off2 -> the object (off2 != IK_WAY_FLAT) */
-    float rel[3], hand[3]; /* where it lay in the hand, and the hand from the ped, at the last look */
-    uint32_t good;
+    uint64_t entity;
+    float rel[3], d2;
+    uint32_t ms;
 };
-#define IK_WAY_FLAT 0xffffffffu
-#define IK_WAY_PED 0x3000u  /* bytes of the ped looked through */
-#define IK_WAY_SUB 0x200u   /* and of what its fields point to */
-#define IK_WAYS 24
-static ik_way g_ik_way[IK_WAYS] = {};
-static int g_ik_ways = 0;
-static ik_way g_ik_the_way = {};
-static bool g_ik_have_way = false;
-static volatile uint64_t g_ik_held = 0;       /* the object in the right hand now, 0 none */
-static volatile uint32_t g_ik_dh_off = 0;     /* where an entity keeps its draw handler; 0 not seen yet */
-static uint64_t g_ik_node_moved = 0, g_ik_node_other = 0;
-static uint64_t g_ik_held_vt = 0, g_ik_held_draws = 0;
-static int g_ik_held_hook = 0;                /* for the log: 1 one of IK_OBJ_DH's, 2 hooked for it, -1 could not be */
+#define IK_PALM_R2 (0.09f * 0.09f)      /* a gun in a hip holster lies further from the hanging hand */
+#define IK_PALM_KEEP2 (0.12f * 0.12f)
+#define IK_PALM_FRAMES 5u
+static ik_palm g_ik_palm_now = {}, g_ik_palm_was = {}; /* this frame's nearest so far, the last whole frame's */
+static uint32_t g_ik_palm_seq = 0, g_ik_palm_busy = 0;
+static volatile uint64_t g_ik_held = 0; /* the object in the right hand now, 0 none */
+static uint64_t g_ik_held_draws = 0;
+static uint32_t g_ik_held_new = 0;      /* times an object was taken into the hand */
+static float g_ik_held_ax[3] = {};      /* for the log: its axes along the fingers (1 = the barrel is that one) */
 struct ik_map
 {
     uint64_t start, end;
@@ -583,127 +577,76 @@ static bool ik_is_object(uint64_t p, float at[3])
         at[i] = ((const volatile float *)(uintptr_t)(p + 0x70u))[i];
     return isfinite(at[0]) && isfinite(at[1]) && isfinite(at[2]);
 }
-static uint64_t ik_way_go(uint64_t ped, const ik_way &w)
+/* the draw threads: an object at `at`, `d2` from the animated palm */
+static void ik_palm_note(uint64_t entity, const float at[3], float d2, const ik_wpn_delta &wd)
 {
-    if (!ik_mapped(ped + w.off1, 8))
-        return 0;
-    const uint64_t p = *(const volatile uint64_t *)(uintptr_t)(ped + w.off1);
-    if (w.off2 == IK_WAY_FLAT)
-        return p;
-    return ik_mapped(p + w.off2, 8) ? *(const volatile uint64_t *)(uintptr_t)(p + w.off2) : 0;
+    if (__atomic_exchange_n(&g_ik_palm_busy, 1u, __ATOMIC_ACQUIRE))
+        return; /* another thread is at it: the next frame will do */
+    const uint32_t ms = *(const volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (ms != g_ik_palm_now.ms)
+    {
+        if (g_ik_palm_now.entity)
+            g_ik_palm_was = g_ik_palm_now, __atomic_fetch_add(&g_ik_palm_seq, 1u, __ATOMIC_RELEASE);
+        g_ik_palm_now = {0, {}, 1e9f, ms};
+    }
+    if (d2 < g_ik_palm_now.d2)
+    {
+        const float d[3] = {at[0] - wd.old_pos[0], at[1] - wd.old_pos[1], at[2] - wd.old_pos[2]};
+        g_ik_palm_now.entity = entity, g_ik_palm_now.d2 = d2;
+        ik_qrot_inv(wd.hand_q, d, g_ik_palm_now.rel);
+    }
+    __atomic_store_n(&g_ik_palm_busy, 0u, __ATOMIC_RELEASE);
 }
-static void ik_held_hook(uint64_t obj);
 /* once a refresh, the VR thread */
 static void ik_held_tick(void)
 {
-    static uint32_t s_at = 0;
-    static uint64_t s_ped = 0, s_pause = 0, s_seen = 0, s_look = 0;
+    static ik_palm s_c = {};
+    static uint32_t s_seq = 0, s_n = 0;
+    static uint64_t s_seen = 0;
     const uint64_t now = tsc();
-    const uint64_t ped = *(const volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
     const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_ACQUIRE);
     const ik_wpn_delta wd = g_ik_wpn_ring[wn & 3u];
-    if (!g_vr_ik_on || !g_vr_ik_active || !ik_heap((uintptr_t)ped) || !wn || !wd.ts || TSC_NS(wd.ts, now) > 80000000ull)
-    {
+    if (!g_vr_ik_on || !g_vr_ik_active || !wn || !wd.ts || TSC_NS(wd.ts, now) > 80000000ull)
+    { /* no arms, no palm to go by */
         g_ik_held = 0;
         g_sense_armed = -1;
+        s_n = 0, s_seen = now;
         return;
     }
-    if (ped != s_ped)
-        s_ped = ped, s_at = 0, g_ik_ways = 0, s_pause = 0;
     g_ik_nmaps = g_ik_asked = 0;
-    float at[3], pp[3];
-    if (!ik_mapped(ped, 0x100u))
-        return;
-    for (int i = 0; i < 3; i++)
-        pp[i] = ((const volatile float *)(uintptr_t)(ped + 0x70u))[i];
-    const auto off = [&](const float *a) {
-        const float x = a[0] - wd.old_pos[0], y = a[1] - wd.old_pos[1], z = a[2] - wd.old_pos[2];
-        return x * x + y * y + z * z;
-    };
-    if (g_ik_have_way)
+    const uint32_t seq = __atomic_load_n(&g_ik_palm_seq, __ATOMIC_ACQUIRE);
+    if (seq != s_seq && !__atomic_exchange_n(&g_ik_palm_busy, 1u, __ATOMIC_ACQUIRE))
     {
-        const uint64_t w = ik_way_go(ped, g_ik_the_way);
-        if (w && ik_is_object(w, at) && off(at) < 0.25f /* 50 cm */)
+        const ik_palm p = g_ik_palm_was;
+        __atomic_store_n(&g_ik_palm_busy, 0u, __ATOMIC_RELEASE);
+        s_seq = seq;
+        const float x = p.rel[0] - s_c.rel[0], y = p.rel[1] - s_c.rel[1], z = p.rel[2] - s_c.rel[2];
+        s_n = p.entity == s_c.entity && x * x + y * y + z * z < 0.015f * 0.015f ? s_n + 1u : 1u;
+        s_c = p;
+        if (s_n >= IK_PALM_FRAMES && p.entity != g_ik_held)
         {
-            if (w != g_ik_held)
-                ik_held_hook(w);
-            g_ik_held = w;
-            g_sense_armed = 1;
+            g_ik_held = p.entity;
             s_seen = now;
-            return;
+            if (g_ik_held_new++ < 12u)
+                flog(VR_LOG, "ik: in the hand now: object %#llx, %.3f m from the palm at (%.3f,%.3f,%.3f)\n",
+                     (unsigned long long)p.entity, (double)sqrtf(p.d2), (double)p.rel[0], (double)p.rel[1], (double)p.rel[2]);
         }
+    }
+    float at[3];
+    if (g_ik_held && ik_is_object(g_ik_held, at))
+    {
+        const float x = at[0] - wd.old_pos[0], y = at[1] - wd.old_pos[1], z = at[2] - wd.old_pos[2];
+        if (x * x + y * y + z * z < IK_PALM_KEEP2)
+            s_seen = now;
+    }
+    else
         g_ik_held = 0;
-        if (TSC_NS(s_seen, now) > 300000000ull)
-            g_sense_armed = 0;
-    }
-    /* the ways found, looked at again: ten times a second */
-    if (g_ik_ways && TSC_NS(s_look, now) > 100000000ull)
-    {
-        s_look = now;
-        for (int i = 0; i < g_ik_ways;)
-        {
-            ik_way &w = g_ik_way[i];
-            const uint64_t o = ik_way_go(ped, w);
-            float d[3], r[3], h[3];
-            if (!o || !ik_is_object(o, at) || !(off(at) < 0.0625f))
-            {
-                w = g_ik_way[--g_ik_ways];
-                continue;
-            }
-            float moved = 0, slid = 0;
-            for (int c = 0; c < 3; c++)
-                d[c] = at[c] - wd.old_pos[c], h[c] = wd.old_pos[c] - pp[c];
-            ik_qrot_inv(wd.hand_q, d, r);
-            for (int c = 0; c < 3; c++)
-                moved += (h[c] - w.hand[c]) * (h[c] - w.hand[c]), slid += (r[c] - w.rel[c]) * (r[c] - w.rel[c]);
-            if (moved > 0.02f * 0.02f)
-            { /* the hand went somewhere: with it, or not (a holster at the hip) */
-                w.good = slid < 0.015f * 0.015f ? w.good + 1u : 0u;
-                memcpy(w.rel, r, 12), memcpy(w.hand, h, 12);
-                if (w.good >= 4u)
-                {
-                    g_ik_the_way = w, g_ik_have_way = true, g_ik_ways = 0, s_at = 0;
-                    flog(VR_LOG, "ik: the held object is at ped + %#x%s%#x, %.3f m from the palm\n", w.off1,
-                         w.off2 == IK_WAY_FLAT ? ", straight " : " -> + ", w.off2 == IK_WAY_FLAT ? 0u : w.off2,
-                         (double)sqrtf(off(at)));
-                    return;
-                }
-            }
-            i++;
-        }
-    }
-    if (now < s_pause)
-        return;
-    const auto add = [&](uint32_t o1, uint32_t o2) {
-        for (int i = 0; i < g_ik_ways; i++)
-            if (g_ik_way[i].off1 == o1 && g_ik_way[i].off2 == o2)
-                return;
-        if (g_ik_ways >= IK_WAYS)
-            return;
-        ik_way w = {o1, o2, {}, {}, 0};
-        for (float &x : w.rel)
-            x = 1e3f; /* the first look only notes where it lies */
-        g_ik_way[g_ik_ways++] = w;
-    };
-    for (int n = 0; n < 24 && g_ik_asked < 80u; n++, s_at += 8u)
-    {
-        if (s_at >= IK_WAY_PED || !ik_mapped(ped + s_at, 8))
-        { /* once through: again in a second, the hands may have been empty */
-            s_at = 0, s_pause = now + NS_TO_TSC(1000000000ull);
-            break;
-        }
-        const uint64_t p = *(const volatile uint64_t *)(uintptr_t)(ped + s_at);
-        if (p == ped || !ik_mapped(p, 8))
-            continue;
-        if (ik_is_object(p, at) && off(at) < 0.04f)
-            add(s_at, IK_WAY_FLAT);
-        for (uint32_t o = 0; o < IK_WAY_SUB && ik_mapped(p + o, 8); o += 8u)
-        {
-            const uint64_t q = *(const volatile uint64_t *)(uintptr_t)(p + o);
-            if (q != ped && q != p && ik_is_object(q, at) && off(at) < 0.04f)
-                add(s_at, o);
-        }
-    }
+    if (TSC_NS(s_seen, now) > 400000000ull)
+        g_ik_held = 0;
+    if (g_ik_held)
+        g_sense_armed = 1;
+    else if (TSC_NS(s_seen, now) > 400000000ull)
+        g_sense_armed = 0;
 }
 
 struct ik_cam_snap
@@ -1020,23 +963,9 @@ static inline void ik_maybe_apply_entity(void *entity)
     __atomic_store_n(&g_ik_busy, 0u, __ATOMIC_RELEASE);
 }
 
-/* where an entity keeps its draw handler: the field of the ped that points to the one drawing it */
-static inline void ik_dh_note(const void *self, const void *entity)
-{
-    if (g_ik_dh_off || !entity || !self)
-        return;
-    for (uint32_t o = 8u; o < 0x100u; o += 8u)
-        if (*(const volatile uint64_t *)((uintptr_t)entity + o) == (uint64_t)(uintptr_t)self)
-        {
-            g_ik_dh_off = o;
-            return;
-        }
-}
-
 static uint64_t ik_ped_dh_hook(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6)
 {
     __atomic_fetch_add(&g_vr_ik_dh_calls, 1u, __ATOMIC_RELAXED);
-    ik_dh_note(self, entity);
     ik_maybe_apply_entity(entity);
     return ((ik_ped_dh_fn)(uintptr_t)g_ik_dh_orig)(self, entity, frame_id, ctx, a5, a6);
 }
@@ -1044,7 +973,6 @@ static uint64_t ik_ped_dh_hook(void *self, void *entity, uint64_t frame_id, void
 static uint64_t ik_ped_dh2_hook(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6)
 {
     __atomic_fetch_add(&g_vr_ik_dh2_calls, 1u, __ATOMIC_RELAXED);
-    ik_dh_note(self, entity);
     ik_maybe_apply_entity(entity);
     return ((ik_ped_dh_fn)(uintptr_t)g_ik_dh2_orig)(self, entity, frame_id, ctx, a5, a6);
 }
@@ -1056,10 +984,10 @@ static uint64_t ik_ped_dh2_hook(void *self, void *entity, uint64_t frame_id, voi
 struct ik_near_obj
 {
     float d2_old, d2_new; /* m^2 to the palm before / after the arms' solve */
-    uint32_t type, calls, near2m, slot, place; /* place: 0 the entity's own matrix, 1 its transform node */
+    uint32_t type, calls, near2m, slot;
     uint64_t entity, age_ns;
 };
-static ik_near_obj g_ik_near = {1e9f, 1e9f, 0, 0, 0, 0, 0, 0, 0};
+static ik_near_obj g_ik_near = {1e9f, 1e9f, 0, 0, 0, 0, 0, 0};
 static void ik_near_note(void *entity, uint32_t slot)
 { /* plain writes from the draw threads: a lost one costs a log line's accuracy, nothing else */
     const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_ACQUIRE);
@@ -1071,21 +999,12 @@ static void ik_near_note(void *entity, uint32_t slot)
     const uint8_t type = *(const volatile uint8_t *)((uintptr_t)entity + 0x30u);
     if ((type & 0xfeu) == 2u)
         return;
-    /* most handlers read the pose from the node at +0x20 (a turn at +0x30, a place at +0x40), not from the matrix */
-    const uintptr_t node = (uintptr_t)*(const volatile uint64_t *)((uintptr_t)entity + 0x20u);
-    float o = 1e9f, n = 1e9f;
-    uint32_t place = 0;
-    for (uint32_t c = 0; c < (ik_heap(node) ? 2u : 1u); c++)
+    const volatile float *const at = (const volatile float *)((uintptr_t)entity + 0x70u);
+    float o = 0.0f, n = 0.0f;
+    for (int i = 0; i < 3; i++)
     {
-        const volatile float *const at = (const volatile float *)(c ? node + 0x40u : (uintptr_t)entity + 0x70u);
-        float po = 0.0f, pn = 0.0f;
-        for (int i = 0; i < 3; i++)
-        {
-            const float a = at[i] - wd.old_pos[i], b = at[i] - wd.new_pos[i];
-            po += a * a, pn += b * b;
-        }
-        if (po < o)
-            o = po, n = pn, place = c;
+        const float a = at[i] - wd.old_pos[i], b = at[i] - wd.new_pos[i];
+        o += a * a, n += b * b;
     }
     if (!(o < 4.0f))
         return;
@@ -1094,7 +1013,6 @@ static void ik_near_note(void *entity, uint32_t slot)
     {
         g_ik_near.d2_old = o, g_ik_near.d2_new = n;
         g_ik_near.slot = slot;
-        g_ik_near.place = place;
         g_ik_near.type = type;
         g_ik_near.entity = (uint64_t)(uintptr_t)entity;
         g_ik_near.age_ns = TSC_NS(wd.ts, tsc());
@@ -1103,7 +1021,7 @@ static void ik_near_note(void *entity, uint32_t slot)
 static void ik_log(void)
 {
     const ik_near_obj n = g_ik_near;
-    g_ik_near = {1e9f, 1e9f, 0, 0, 0, 0, 0, 0, 0};
+    g_ik_near = {1e9f, 1e9f, 0, 0, 0, 0, 0, 0};
     flog(VR_LOG, "ik: hands posed by the game L %llu R %llu, not posed (its own arm shown) L %llu R %llu, drawn again L %llu R %llu",
          (unsigned long long)g_ik_posed[0], (unsigned long long)g_ik_posed[1], (unsigned long long)g_ik_unposed[0],
          (unsigned long long)g_ik_unposed[1], (unsigned long long)g_ik_again[0], (unsigned long long)g_ik_again[1]);
@@ -1115,12 +1033,12 @@ static void ik_log(void)
          (double)g_ik_seen[1][3][0], (double)g_ik_seen[1][3][1], (double)g_ik_seen[1][3][2],
          (double)g_ik_bend[0], (double)g_ik_roll[0], (double)g_ik_bend[1], (double)g_ik_roll[1], n.calls, n.near2m);
     g_ik_bend[0] = g_ik_bend[1] = g_ik_roll[0] = g_ik_roll[1] = 0.0f;
-    flog(VR_LOG, " | held %#llx (way %d, armed %d, handler at +%#x, hook %d) drawn %llu, nodes moved %llu, not as the matrix %llu", (unsigned long long)g_ik_held,
-         (int)g_ik_have_way, (int)g_sense_armed, (unsigned)g_ik_dh_off, g_ik_held_hook, (unsigned long long)g_ik_held_draws,
-         (unsigned long long)g_ik_node_moved, (unsigned long long)g_ik_node_other);
+    flog(VR_LOG, " | held %#llx (armed %d, taken %u times) drawn %llu, its axes along the fingers %.2f %.2f %.2f",
+         (unsigned long long)g_ik_held, (int)g_sense_armed, g_ik_held_new, (unsigned long long)g_ik_held_draws,
+         (double)g_ik_held_ax[0], (double)g_ik_held_ax[1], (double)g_ik_held_ax[2]);
     if (n.near2m)
-        flog(VR_LOG, ", nearest %#llx type %u handler %u place %u at %.3f m (%.3f m from the moved palm), arms %.1f ms old",
-             (unsigned long long)n.entity, n.type, n.slot, n.place, (double)sqrtf(n.d2_old), (double)sqrtf(n.d2_new), (double)n.age_ns / 1e6);
+        flog(VR_LOG, ", nearest %#llx type %u handler %u at %.3f m (%.3f m from the moved palm), arms %.1f ms old",
+             (unsigned long long)n.entity, n.type, n.slot, (double)sqrtf(n.d2_old), (double)sqrtf(n.d2_new), (double)n.age_ns / 1e6);
     flog(VR_LOG, "\n");
 }
 
@@ -1177,8 +1095,7 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
     const bool held = entity && (uint64_t)(uintptr_t)entity == g_ik_held;
     if (held)
         __atomic_fetch_add(&g_ik_held_draws, 1u, __ATOMIC_RELAXED);
-    const bool weapon = held || slot >= IK_OBJ_DHS || IK_OBJ_DH[slot].weapon ||
-                        (g_ik_held_vt && self && *(const volatile uint64_t *)self == g_ik_held_vt);
+    const bool weapon = held || IK_OBJ_DH[slot].weapon;
     if (g_vr_ik_on && g_vr_ik_active && entity && (*(const volatile uint8_t *)((uintptr_t)entity + 0x30u) == 4u))
     {
         { /* near the player: the arms first, if this frame's are not done yet (a weapon can be drawn before the ped) */
@@ -1198,6 +1115,27 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
             const ik_wpn_delta wd = g_ik_wpn_ring[wn & 3u];
             if (wd.ts && TSC_NS(wd.ts, tsc()) < 80000000ull)
             {
+                const float *const own = (const float *)((uintptr_t)entity + 0x40u);
+                const float to[3] = {own[12] - wd.old_pos[0], own[13] - wd.old_pos[1], own[14] - wd.old_pos[2]};
+                const float to2 = ik_dot3(to, to);
+                if (to2 < IK_PALM_R2)
+                    ik_palm_note((uint64_t)(uintptr_t)entity, own + 12, to2, wd);
+                /* what is fitted to the held gun (a silencer, a sight) lies along its barrel; anything else near the hand
+                 * - a second gun in its holster - stays where it is */
+                bool fitted = false, known = false;
+                if (g_ik_held && !held)
+                {
+                    const ik_grip g = g_ik_grip[__atomic_load_n(&g_ik_grip_seq, __ATOMIC_ACQUIRE) & 1u];
+                    if (g.ts && TSC_NS(g.ts, tsc()) < IK_GRIP_NS)
+                    {
+                        float r[3];
+                        ik_qrot_inv(wd.hand_q, to, r);
+                        const float along = ik_dot3(r, g.barrel);
+                        known = true;
+                        fitted = along > -0.30f && along < 0.90f && to2 - along * along < 0.12f * 0.12f;
+                    }
+                }
+                const float reach = known ? (fitted ? 1.0f : 0.0f) : weapon ? 0.36f /* 60 cm */ : 0.0625f /* 25 cm */;
                 const uintptr_t oskel = ik_entity_skeleton((uintptr_t)entity);
                 const uintptr_t smtx = oskel ? (uintptr_t)*(const volatile uint64_t *)(oskel + 0x08u) : 0;
                 const uintptr_t cands[2] = {ik_heap(smtx) ? smtx : 0, (uintptr_t)entity + 0x40u};
@@ -1212,13 +1150,19 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                     const float d2 = dx * dx + dy * dy + dz * dz;
                     /* the gun lies in the palm; what is fitted to it (a silencer, a sight) is its own object further out,
                      * looked for only among the handlers that draw weapons */
-                    if (isfinite(d2) && d2 < (weapon ? 0.36f /* 60 cm */ : 0.0625f /* 25 cm */))
+                    if (isfinite(d2) && d2 < reach)
                     {
                         memcpy(saved_mtx[c], m, sizeof(m));
                         if (wd.have_axes && (held || (!g_ik_held && d2 < 0.0625f)))
                         { /* how the gun lies in the hand, for the next solve (within 37 degrees of the fingers) */
                             ik_grip g = {};
                             const float top[3] = {-wd.down[0], -wd.down[1], -wd.down[2]};
+                            for (int a = 0; held && a < 3; a++)
+                            {
+                                float ax[3];
+                                ik_qrot_inv(wd.hand_q, &m[a * 4], ax);
+                                g_ik_held_ax[a] = ik_dot3(ax, wd.fing);
+                            }
                             if (ik_object_axis(m, wd.hand_q, wd.fing, 0.80f, g.barrel))
                             {
                                 g.have_top = ik_object_axis(m, wd.hand_q, top, 0.70f, g.top) &&
@@ -1250,41 +1194,7 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
             }
         }
     }
-    /* most handlers take the pose from the entity's node (+0x20: a turn at +0x30, a place at +0x40), not its matrix */
-    float *node = nullptr, node_was[8];
-    if (patched_mtx[0] || patched_mtx[1])
-    {
-        const uintptr_t nd = (uintptr_t)*(const volatile uint64_t *)((uintptr_t)entity + 0x20u);
-        const uint32_t wn = __atomic_load_n(&g_ik_wpn_seq, __ATOMIC_ACQUIRE);
-        const ik_wpn_delta wd = g_ik_wpn_ring[wn & 3u];
-        if (ik_heap(nd))
-        {
-            float *const f = (float *)(nd + 0x30u);
-            const float *const m0 = saved_mtx[patched_mtx[1] ? 1 : 0];
-            memcpy(node_was, f, sizeof(node_was));
-            float mq[4], q[4] = {f[0], f[1], f[2], f[3]};
-            ik_mat_to_quat(m0, mq);
-            const float dx = f[4] - m0[12], dy = f[5] - m0[13], dz = f[6] - m0[14];
-            const float w = fabsf(q[0] * mq[0] + q[1] * mq[1] + q[2] * mq[2] + q[3] * mq[3]);
-            if (dx * dx + dy * dy + dz * dz < 0.0025f && w > 0.999f)
-            { /* the same place and turn as the matrix says: it is moved the same way */
-                float nq[4], rel[3] = {f[4] - wd.old_pos[0], f[5] - wd.old_pos[1], f[6] - wd.old_pos[2]}, rr[3];
-                ik_qmul(wd.dq, q, nq);
-                ik_qnorm(nq);
-                ik_qrot(wd.dq, rel, rr);
-                node = f;
-                memcpy(f, nq, 16);
-                for (int i = 0; i < 3; i++)
-                    f[4 + i] = wd.new_pos[i] + rr[i];
-                __atomic_fetch_add(&g_ik_node_moved, 1u, __ATOMIC_RELAXED);
-            }
-            else
-                __atomic_fetch_add(&g_ik_node_other, 1u, __ATOMIC_RELAXED);
-        }
-    }
     const uint64_t r = orig(self, entity, frame_id, ctx, a5, a6);
-    if (node)
-        memcpy(node, node_was, sizeof(node_was));
     for (int c = 0; c < 2; c++)
         if (patched_mtx[c])
             memcpy(patched_mtx[c], saved_mtx[c], sizeof(saved_mtx[c]));
@@ -1318,50 +1228,6 @@ static bool ik_patch_vslot(uint64_t slot, uint64_t expected, uint64_t hook_fn, u
     __atomic_store_n((volatile uint64_t *)(uintptr_t)slot, hook_fn, __ATOMIC_RELEASE);
     (void)mprotect((void *)(uintptr_t)page, 0x4000, 0x1 /* PROT_READ: RELRO back */);
     return true;
-}
-
-/* a held object's draw handler that is none of IK_OBJ_DH's: its own hook, found again by the handler's vtable */
-static uint64_t g_ik_any_vt[4] = {}, g_ik_any_orig[4] = {};
-static volatile uint32_t g_ik_any = 0;
-static uint64_t ik_any_dh_hook(void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5, uint64_t a6)
-{
-    const uint64_t vt = *(const volatile uint64_t *)self;
-    const uint32_t n = __atomic_load_n(&g_ik_any, __ATOMIC_ACQUIRE);
-    uint32_t i = 0;
-    while (i + 1u < n && g_ik_any_vt[i] != vt)
-        i++;
-    return ik_obj_dh_wrap((ik_ped_dh_fn)(uintptr_t)g_ik_any_orig[i], self, entity, frame_id, ctx, a5, a6, IK_OBJ_DHS + i);
-}
-static void ik_held_hook(uint64_t obj)
-{
-    const uint32_t o = g_ik_dh_off;
-    const uint64_t dh = o ? *(const volatile uint64_t *)(uintptr_t)(obj + o) : 0;
-    const uint64_t vt = ik_mapped(dh, 8) ? *(const volatile uint64_t *)(uintptr_t)dh : 0;
-    if (vt < IK_VT_LO || vt >= IK_VT_HI || (vt & 7u))
-    {
-        g_ik_held_hook = -1;
-        return;
-    }
-    if (vt == g_ik_held_vt)
-        return;
-    const uint64_t slot = vt + 0x10u, cur = *(const volatile uint64_t *)(uintptr_t)slot;
-    g_ik_held_hook = 0;
-    for (uint32_t i = 0; i < IK_OBJ_DHS; i++)
-        if (cur == (uint64_t)(uintptr_t)IK_OBJ_HOOKS[i])
-            g_ik_held_hook = 1;
-    if (cur == (uint64_t)(uintptr_t)&ik_any_dh_hook)
-        g_ik_held_hook = 2;
-    const uint32_t n = g_ik_any;
-    if (!g_ik_held_hook && n < 4u && cur >= GAME_BASE && cur < IK_VT_LO)
-    { /* the way back first, then the slot */
-        uint64_t was = 0;
-        g_ik_any_vt[n] = vt, g_ik_any_orig[n] = cur;
-        __atomic_store_n(&g_ik_any, n + 1u, __ATOMIC_RELEASE);
-        g_ik_held_hook = ik_patch_vslot(slot, cur, (uint64_t)(uintptr_t)&ik_any_dh_hook, &was) ? 2 : -1;
-    }
-    g_ik_held_vt = vt;
-    flog(VR_LOG, "ik: held object %#llx, draw handler vtable game + %#llx (%s)\n", (unsigned long long)obj,
-         (unsigned long long)(vt - GAME_BASE), g_ik_held_hook == 1 ? "known" : g_ik_held_hook == 2 ? "hooked now" : "NOT hooked");
 }
 
 /* Installs the CPedDrawHandler and CObject DrawHandler .data.rel.ro vtable hooks once per session. */
