@@ -43,6 +43,7 @@ jobs:
         run: |
           bash native/m3b3/gen_mvfg_spv_h.sh
           bash native/m3b3/gen_vrstereo_spv_h.sh
+          bash native/m3b3/gen_uiclean_spv_h.sh
 
       - name: Prepare both SDKs (v0.50 + 14.42 CRT, v0.42 + AGC stubs)
         run: bash toolchain/setup.sh
@@ -102,4 +103,5 @@ jobs:
             native/m3b3/mvfg_spv.h
             native/m3b3/mvfg_classic_spv.h
             native/m3b3/vrstereo_spv.h
+            native/m3b3/uiclean_spv.h
           retention-days: 14

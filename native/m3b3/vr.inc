@@ -166,7 +166,7 @@ static volatile bool g_vr_aim_ok = false; /* aiming down the sights in first per
 /* on by default (2026-12-04): off, the eye pass costs ~1.3 ms more a block than at 10° (warp 4.26 vs 2.92 ms, PSSR
  * 52 %), and panning ran the game's frame into our block 39 times in 21 s against once at 5° (docs/vr-tests.md). 10°,
  * not the owner's 5°: an uncalibrated tracker's circle can miss the gaze (VR-DESIGN.md, foveation 20° vs 5°) */
-#define VR_FOVEATE_DEFAULT 10.0f
+#define VR_FOVEATE_DEFAULT 15.0f /* 10 until 2026-12-30: the coarse rim showed ("sgranata") */
 /* exists: the foveation stays in the middle of the view and the headset's eye tracking is off (Hmd2's gaze stream
  * stopped, the gaze ring with it; menu VR eyes > Foveation type STATIONARY; owner 2026-12-06). Live */
 #define VR_FOVEATE_FIXED_FLAG VIVR_DIR "ps5-fg-vr-foveate-fixed"
@@ -628,6 +628,8 @@ static uint32_t g_vr_ui_words[8] = {0xfbdfda00u, 0xc3800000u, 0x021bc3bfu, 0x91b
                                     0x00000000u, 0x00700000u, 0x006b0000u, 0x00fbe1d8u};
 static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
+static volatile bool g_vr_uc_hud = false, g_vr_uc_reticle = false; /* uiclean.inc: the HUD is drawn again in view, the
+                                                                    * hand's ray stands for the crosshair (the last block) */
 static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
 static volatile int g_vr_pssr_launch = 0;   /* this launch's PSSR scale in % (pssr-NN in VR_GAME_PATCHES_FILE), 0: none */
 static volatile int g_vr_pssr_now = 0; /* the PSSR scale running in %: the launch's, then each live switch's once it
@@ -3797,6 +3799,8 @@ static bool vr_record_begin(uint64_t seq)
      * inside the view, the menu's lists twice (owner 2026-12-11); the map is opaque and ui_menu still covers it */
     pc.stab = (g_fg_stab_seq == seq ? 1u : 0u) | (g_vr_hud && g_vr_ui_mapped && !g_vr_paused ? 2u : 0u) |
               (g_vr_hud_pull << 8);
+    /* vrstereo.comp hud_pull(): only a window wider than the lenses has its HUD drawn again */
+    g_vr_uc_hud = (pc.stab & 2u) != 0u && tw > (float)g_vr_hud_pull * 0.01f * g_vr_fov[1];
     { /* the aiming eye (VR_AIM_EYE_FLAG): pc.stab bits 2-7, signed, +31 = all of the disparity in the left eye (the
        * right one sees the frame as drawn), -31 the reverse; eased over VR_AIM_EYE_EASE_NS. Not bits 16-31: tilt
        * stereo's roll is there (below), and sharing them made the picture jump side to side (console 2026-12-11) */
@@ -3903,7 +3907,7 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
 }
 /* one pair's Sense slot (vrstereo.comp binding 10). First what the shader left in it the last time round (VR_EYES pairs
  * ago): word 28, the metres along the right hand's ray to where it met the world. Then the hands of this pair, and
- * bit 5: the game's own crosshair, which stands where the head looks, comes out of the picture - the ray's dot is the
+ * whether the game's own crosshair, which stands where the head looks, comes out of the picture (uiclean.inc) - the ray's dot is the
  * sight (owner 2026-12-30). A scope keeps its reticle; ps5-fg-sense-reticle keeps them all */
 #define SENSE_RETICLE_FLAG VIVR_DIR "ps5-fg-sense-reticle"
 static volatile bool g_vr_reticle_keep = false;
@@ -3929,8 +3933,7 @@ static void vr_hands_slot(uint32_t *hw, const vr_pose &pose, uint64_t at_us)
     const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
     memcpy(&hw[1], &ipd_m, 4);
     const bool scope = g_fg_block_vfov > 0.01f && g_fg_block_vfov < VR_SCOPE_FOV_DEG * 0.017453293f;
-    if ((hw[0] & 2u) && g_vr_aim_mode == VR_AIM_SENSE && g_vr_ui_mapped && !g_vr_paused && !scope && !g_vr_reticle_keep)
-        hw[0] |= 32u;
+    g_vr_uc_reticle = (hw[0] & 2u) && g_vr_aim_mode == VR_AIM_SENSE && !scope && !g_vr_reticle_keep;
     ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
 }
 
@@ -5944,7 +5947,7 @@ static_assert(VR_VA_HAZE_OFF >= 0x0e6e2ed8u && VR_VA_HAZE_OFF + 4u <= VR_VA_PSSR
 #define VR_UPSCALER_KIND (GAME_BASE + 0xb32ed38ull) /* EU PPSA01547 verified: 5 PSSR, 6 fallback */
 /* a Pro's VR render resolution with no /data/vivr/ps5-fg-vr-res: PSSR 45 % (native/one/patches.inc GP_VR_PSSR_DEFAULT;
  * the menu's PSSR row, menu.inc mvr_dflt) */
-#define VR_PSSR_DEFAULT 40
+#define VR_PSSR_DEFAULT 45
 static void vr_pssr_live_poll(void)
 {
     static int s_want = 0, s_refused = 0, s_tries = 0, s_ui = 0, s_ui_said = 0;

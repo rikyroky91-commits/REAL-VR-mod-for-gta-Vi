@@ -1,0 +1,99 @@
+#version 450
+// uiclean.comp - the game's UI out of the frame before anything reads it (uiclean.inc). The generator dragged the
+// crosshair and the HUD along with the world behind them, so covering them afterwards left their shapes in every other
+// eye picture (owner 2026-12-30: "le maschere si vedono troppo come il reticolo vecchio"). Only where the eye pass draws
+// the HUD again in view, or the hand's ray aims in place of the crosshair. One thread a 4x4 block of the rectangle.
+// The UI layer can be a frame newer than the picture, so what it covers is grown by a few px and filled from the
+// picture around it, not blended back out.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(push_constant) uniform PC
+{
+    ivec2 at, size; // the rectangle, 4K px
+    uint hdr;       // 1: the image holds packed 2:10:10:10 words in its RGBA8 bytes
+} pc;
+layout(set = 0, binding = 0, rgba8) uniform image2D img; // the ring image
+layout(set = 0, binding = 1) uniform sampler2D ui;       // the game's UI layer, premultiplied
+const ivec2 SZ = ivec2(3840, 2160);
+
+float cover(vec2 p)
+{
+    const vec4 c = textureLod(ui, p / vec2(SZ), 0.0);
+    return max(c.a, max(c.r, max(c.g, c.b)));
+}
+bool covered(vec2 p, float r)
+{
+    return max(cover(p), max(max(cover(p + vec2(r, 0.0)), cover(p - vec2(r, 0.0))),
+                             max(cover(p + vec2(0.0, r)), cover(p - vec2(0.0, r))))) > 0.02;
+}
+// a pause menu, the map or a wheel (vrstereo.comp ui_menu): left as it is
+bool ui_menu()
+{
+    uint n = 0u;
+    for (int i = 0; i < 9; ++i)
+        if (i != 4 && textureLod(ui, vec2(0.3 + 0.2 * float(i % 3), 0.3 + 0.2 * float(i / 3)), 0.0).a > 0.05)
+            n++;
+    return n >= 3u;
+}
+vec3 load(ivec2 p)
+{
+    const vec4 b = imageLoad(img, p);
+    if (pc.hdr == 0u)
+        return b.rgb;
+    const uvec4 u = uvec4(b * 255.0 + 0.5);
+    const uint w = u.r | (u.g << 8u) | (u.b << 16u) | (u.a << 24u);
+    return vec3(float(w & 1023u), float((w >> 10u) & 1023u), float((w >> 20u) & 1023u)) / 1023.0;
+}
+void store(ivec2 p, vec3 c)
+{
+    if (pc.hdr == 0u)
+    {
+        imageStore(img, p, vec4(c, 1.0));
+        return;
+    }
+    const uvec3 q = uvec3(clamp(c, 0.0, 1.0) * 1023.0 + 0.5);
+    const uint w = q.r | (q.g << 10u) | (q.b << 20u) | (3u << 30u);
+    imageStore(img, p, vec4(float(w & 255u), float((w >> 8u) & 255u), float((w >> 16u) & 255u), float(w >> 24u)) / 255.0);
+}
+
+void main()
+{
+    const ivec2 b = pc.at + ivec2(gl_GlobalInvocationID.xy) * 4;
+    if (any(greaterThanEqual(b, min(pc.at + pc.size, SZ))))
+        return;
+    // the block and 6 px around it: 16 bilinear reads, 4 px apart
+    float any_ui = 0.0;
+    for (int i = 0; i < 16; ++i)
+        any_ui = max(any_ui, cover(vec2(b) + 2.0 + 4.0 * (vec2(float(i & 3), float(i >> 2)) - 1.5)));
+    if (any_ui <= 0.004 || ui_menu())
+        return;
+    for (int i = 0; i < 16; ++i)
+    {
+        const ivec2 p = b + ivec2(i & 3, i >> 2);
+        if (!covered(vec2(p) + 0.5, 4.0))
+            continue;
+        // 8 ways out, the nearest free picture on each; the near ones count most, so a thin stroke takes the texture
+        // beside it and a wide box a smooth blend of its surroundings
+        vec3 sum = vec3(0.0);
+        float n = 0.0;
+        for (int k = 0; k < 8; ++k)
+        {
+            const float a = float(k) * 0.7853982;
+            const vec2 d = vec2(cos(a), sin(a));
+            float r = 7.0;
+            for (int j = 0; j < 10; ++j, r *= 1.5)
+            {
+                const vec2 q = vec2(p) + 0.5 + d * r;
+                if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, vec2(SZ))))
+                    break;
+                if (covered(q, 6.0))
+                    continue;
+                const float w = 1.0 / (r * r * r);
+                sum += w * load(ivec2(q));
+                n += w;
+                break;
+            }
+        }
+        if (n > 0.0)
+            store(p, sum / n);
+    }
+}

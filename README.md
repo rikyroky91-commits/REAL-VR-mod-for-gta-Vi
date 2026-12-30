@@ -296,7 +296,7 @@ launch) and Peripherals.
 | Preset | Render resolution | Graphics |
 |---|---|---|
 | PERFORMANCE | PSSR 35 % (1344×756) | base PS5 preset, RT detail LOW |
-| **DEFAULT (`45 → 90 Hz` `2×`)** | **PSSR 40 % (1536×864)** | base PS5 preset, low volumetrics, RT sun shadows off, `pssr-lodbias` |
+| **DEFAULT (`45 → 90 Hz` `2×`)** | **PSSR 45 % (1728×972)** | base PS5 preset, low volumetrics, RT sun shadows off |
 | BALANCED | PSSR 45 % (1728×972) | base PS5 preset, RT detail LOW |
 | QUALITY | PSSR 52 % (1984×1116) | Pro preset and ray tracing (best at 30 → 90 Hz) |
 | EXTREME | PSSR 60 % (2304×1296) | Pro preset and ray tracing: sharpest, heavy scenes may drop below 45 fps |

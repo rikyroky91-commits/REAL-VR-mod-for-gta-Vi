@@ -992,27 +992,6 @@ void main()
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
         }
     }
-    // the game's crosshair out of the picture while the hand aims (vr.inc vr_hands_slot, bit 5): it stands where the head
-    // looks, the shots go where the hand's ray does. Its pixels take the picture's beside them
-    if ((hands.w[pc.slot * 32u] & 32u) != 0u && all(lessThan(abs(q - 0.5 * vec2(float(SRC_W), float(SRC_H))), vec2(100.0))))
-    {
-        const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
-        const float a = max(textureLod(ui, (q - 3.0) * inv, 0.0).a, max(textureLod(ui, q * inv, 0.0).a, textureLod(ui, (q + 3.0) * inv, 0.0).a));
-        if (a > 0.02 && !ui_menu())
-        {
-            vec3 bg = vec3(0.0);
-            float bn = 0.0;
-            for (int k = 0; k < 8 && bn < 2.0; ++k)
-            {
-                const float r = k < 4 ? 20.0 : 70.0;
-                const vec2 qc = q + vec2((k & 1) != 0 ? r : -r, (k & 2) != 0 ? r : -r);
-                if (textureLod(ui, qc * inv, 0.0).a < 0.02)
-                    bg += frame_at(qc).rgb, bn += 1.0;
-            }
-            if (bn > 0.0)
-                c.rgb = mix(c.rgb, bg / bn, smoothstep(0.02, 0.12, a));
-        }
-    }
     // the check (pc.phase bit 7, vr.inc VR_UI_DEPTH_SHOW_FLAG): where the frame shown here has UI, tinted green
     if ((pc.phase & 128u) != 0u && textureLod(ui, q / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.1)
         c.rgb = mix(c.rgb, vec3(0.0, 1.0, 0.0), 0.4);
@@ -1020,50 +999,7 @@ void main()
     // pause menu totally break" - they are drawn into the same UI layer). ui_menu's 8 reads only where something
     // would be hidden or drawn
     const bool hud_on = (pc.stab & 2u) != 0u && hud_pull() != 0.0;
-    // the HUD's originals, where the copies are taken from (owner 2026-12-10: "hide the outer copies"), in SDR. Taking
-    // the UI back out (display - ui.rgb) / (1 - ui.a) left "some aspect of them": in two frames of three the HUD's
-    // pixels are the generator's, not the frame the layer belongs to, and their edges did not line up. Darkened under
-    // the UI instead, grown by 6 px, so nothing of them is left at the lenses' rim but their dark shapes.
-    if (hud_on && (pc.flags & 1u) == 0u)
-    {
-        const bool on_side = (q.x < HUD_STRIP_L || q.x >= float(SRC_W) - HUD_STRIP_R);
-        const bool on_sub = !on_side && (q.y >= float(SRC_H) - HUD_STRIP_B);
-        if (on_side || on_sub)
-        {
-            const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
-            const float pad = on_sub ? 14.0 : 6.0;
-            float a = textureLod(ui, q * inv, 0.0).a;
-            a = max(a, max(textureLod(ui, (q + vec2(pad, 0.0)) * inv, 0.0).a, textureLod(ui, (q - vec2(pad, 0.0)) * inv, 0.0).a));
-            a = max(a, max(textureLod(ui, (q + vec2(0.0, pad)) * inv, 0.0).a, textureLod(ui, (q - vec2(0.0, pad)) * inv, 0.0).a));
-            if (a > 0.02 && !ui_menu())
-            {
-                if (on_side)
-                {
-                    c.rgb *= 1.0 - smoothstep(0.02, 0.3, a);
-                }
-                else
-                {
-                    // Erase original bottom subtitles seamlessly by replacing text pixels with clean
-                    // background right above/below the subtitle line (no black shadow blobs!).
-                    const float dy[4] = float[4](-68.0, 68.0, -136.0, 136.0);
-                    vec3 bg = vec3(0.0);
-                    float bn = 0.0;
-                    for (int k = 0; k < 4; ++k)
-                    {
-                        const vec2 qc = vec2(q.x, clamp(q.y + dy[k], 0.0, float(SRC_H) - 1.0));
-                        if (textureLod(ui, qc * inv, 0.0).a < 0.02)
-                        {
-                            bg += frame_at(qc).rgb;
-                            bn += 1.0;
-                            if (bn >= 2.0) break;
-                        }
-                    }
-                    if (bn > 0.0)
-                        c.rgb = mix(c.rgb, bg / bn, smoothstep(0.02, 0.2, a));
-                }
-            }
-        }
-    }
+    // (the HUD's originals and the game's crosshair are out of the frame before the generator reads it: uiclean.comp)
     if ((pc.flags & 1u) != 0u)
         c.rgb = hdr_to_sdr(c.rgb);
     // GTA's SDR dusk and interiors are very dark in the headset (console 2026-12-05: "really hard to see in the darker

@@ -364,8 +364,9 @@ static int gp_vr_high_fps(void) {
     }
     return fps >= 35.0f;
 }
-/* a Pro's VR default: PSSR 40 % (1536x864) at 45->90 Hz (2x) for rock-solid 45 fps headroom */
-#define GP_VR_PSSR_DEFAULT 40
+/* a Pro's VR default: PSSR 45 % (1728x972) at 45->90 Hz (2x). 40 % (1536x864, with the textures' bias dropped) until
+ * 2026-12-30: "l'immagine e' ancora troppo sgranata" */
+#define GP_VR_PSSR_DEFAULT 45
 /* the PSSR rungs. 52 is 31/60 of 4K (1984x1116), not 50 % (exactly 1920x1080), as the base PS5's 1116p. It was chosen
  * against the heat haze after live switches, which turned out not to depend on the scale (haze-live is that fix). 60 is
  * 2304x1296, the menu's EXTREME (owner 2026-12-07; 67 %, the game's own 2560x1440, was judged overkill) */

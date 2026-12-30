@@ -473,6 +473,7 @@ static inline void blk_stage(blk_kind) {}
 #include "sense_out.inc" /* the game's rumble and trigger effects on the Sense controllers: shared by sense.inc and vib.inc */
 #if G6_VR
 #include "vr.inc" /* the picture in the PSVR2 headset (VR-DESIGN.md), switched live by /data/vivr/ps5-fg-vr */
+#include "uiclean.inc" /* the game's UI out of the frame before the generator reads it */
 #include "sense.inc" /* PS VR2 Sense controllers: M0 diagnostics, off unless /data/vivr/ps5-fg-sense */
 #include "ik.inc"    /* Phase 3: real 3D game arms & weapon Skeleton IK from Sense 6DoF poses */
 #endif
@@ -928,6 +929,9 @@ static void poll_live_switches(void)
 #if G6_MVFG
     mvfg_poll();
     post_rcas_poll();
+#if G6_VR
+    g_uc_on = !sw_on(UC_OFF_FLAG);
+#endif
     copyin_poll(); /* the frame copy-in's live switch (/data/vivr/ps5-fg-gpucopy-off) */
 #endif
     padhook_poll();
@@ -1769,6 +1773,10 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
          * ps5vk_ps5_build_inline wraps it behind the same copy-flag wait as the chain, so it runs only once present
          * seq-3 has freed the ring image; the worker's CPU copy below is then skipped. Upstream a788fb3. */
         gpu_copy = copyin_record(cmd, src, frame);
+#if G6_VR
+        if (vr)
+            uiclean_record(cmd, ring_idx);
+#endif
         /* item 51: the motion-vector generator in place of LSFG's chain, on the same ring and output images.
          * g_fg_copy: no trusted format yet or generation blocked - write the real frame through so our display
          * buffers never hold an old generated frame (the game keeps presenting them).
