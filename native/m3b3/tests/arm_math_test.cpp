@@ -73,13 +73,16 @@ static float g_vr_ipd_mm = 63, g_vr_snap_deg = 30, g_vr_6dof_ref[3] = {0, 1.6f, 
 static uint64_t g_vr_aim_until = 0, g_vr_snap_req_tsc = 0, g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0,
                 g_vr_ik_dh_calls = 0, g_vr_ik_dh2_calls = 0, g_vr_ik_ped_hits = 0, g_vr_ik_wpn_hits = 0;
 static int g_vr_snap_req = 0;
-static volatile uint32_t g_hap_sense_milli = 0;
-static volatile bool g_hap_audio_hooked = true;
+static volatile float g_vr_aim_dist = 15.0f;
+#include "../sense_out.inc"
+static int g_vib_rc = 0, g_vib_got[2] = {-1, -1}, g_fx_got[2] = {-1, -1}, g_vib_calls = 0;
 extern "C" {
+int32_t scePadVrControllerSetVibration(int32_t h, uint8_t v) { g_vib_calls++, g_vib_got[h == 4] = v; return g_vib_rc; }
+int32_t scePadVrControllerSetVibrationMode(int32_t, uint32_t) { return 0; }
+int32_t scePadVrControllerSetTriggerEffect(int32_t h, const void *e) { memcpy(&g_fx_got[h == 4], e, 4); return g_vib_rc; }
 int32_t sceUserServiceGetForegroundUser(int32_t *u) { *u = 1; return 0; }
 int32_t scePadOpen(int32_t, int32_t t, int32_t, const void *) { return t; }
 int32_t scePadGetHandle(int32_t, int32_t t, int32_t) { return t; }
-int32_t scePadSetVibration(int32_t, const void *) { return 0; }
 uint64_t sceKernelGetProcessTime() { return g_now / 1000; }
 extern uint8_t *g_mem;
 int sceKernelQueryMemoryProtection(void *p, void **a, void **b, uint32_t *prot)
@@ -162,9 +165,30 @@ static void gestures()
     press p = {};
     still(90, &p);
     CHECK(p.seen == 0, "at rest pressed %#x", p.seen);
-    /* an open hand thrown forward is a wave, a fist is a punch */
+    /* thrown forward: a punch, the hand closed or not (2.6 m/s); reached out at walking pace, nothing */
     sweep(1, 0, 0.1f, -0.40f, 14, &p), still(30, &p);
-    CHECK(p.seen == 0, "an open hand pressed %#x", p.seen);
+    CHECK(p.seen == SB_SQUARE, "an open hand thrown out pressed %#x", p.seen);
+    rest(), p = {}, sweep(1, 0, 0.1f, -0.40f, 40, &p), still(30, &p);
+    CHECK(p.seen == 0, "a reach pressed %#x", p.seen);
+    /* the tracking finds a hand a quarter of a metre further out: not a punch */
+    rest(), p = {}, g_c[1][2] -= 0.3f, place(), still(40, &p);
+    CHECK(p.seen == 0, "a tracking jump pressed %#x", p.seen);
+    /* with a gun in it an open right hand does not hit */
+    rest(), p = {}, g_sense_armed = 1, sweep(1, 0, 0.1f, -0.40f, 14, &p), still(30, &p), g_sense_armed = -1;
+    CHECK(!(p.seen & SB_SQUARE), "the gun hand waved pressed %#x", p.seen);
+    /* grabbing: either hand reached out and closed, triangle while it is shut; not a hand at ease */
+    for (int k = 0; k < 2; k++)
+    {
+        rest(), at(k, k ? 0.15f : -0.15f, -0.2f, -0.5f), p = {};
+        btn(k, k ? SB_R1 : SB_L1), still(40, &p);
+        CHECK(p.last == SB_TRIANGLE, "a grab with hand %d pressed %#x", k, p.last);
+        btn(k, 0), still(20, &p);
+        CHECK(p.seen == SB_TRIANGLE && !p.last, "a grab let go, hand %d: %#x", k, p.seen);
+    }
+    /* from the floor: triangle, then L1 */
+    rest(), at(1, 0.1f, -0.75f, -0.35f), p = {};
+    btn(1, SB_R1), still(80, &p), btn(1, 0), still(20, &p);
+    CHECK(p.seen == (SB_TRIANGLE | SB_L1) && !p.last, "from the floor: %#x", p.seen);
     rest(), p = {};
     btn(1, SB_R1), still(30, &p);
     CHECK(p.seen == 0, "a fist closed pressed %#x", p.seen);
@@ -283,6 +307,28 @@ static void gestures()
     }
     g_sense_armed = -1;
 }
+/* what the game plays reaches the Sense, and says so only while they take it */
+static void haptics()
+{
+    rest(), g_sense_armed = -1;
+    trig_param e = {};
+    e.mask = 3, e.fx[0][0] = 1, e.fx[1][0] = 2;
+    memcpy(&g_trig_game, &e, sizeof(e)), g_trig_seq = 2;
+    g_hap_sense_milli[0] = 600, still(3, nullptr);
+    CHECK(g_vib_got[0] > 80 && g_vib_got[1] == 0, "haptics left only: %d %d", g_vib_got[0], g_vib_got[1]);
+    CHECK(g_fx_got[0] == 1 && g_fx_got[1] == 2, "trigger effects: %d %d", g_fx_got[0], g_fx_got[1]);
+    CHECK(sense_out_fresh(g_sense_vib_t) && sense_out_fresh(g_sense_trig_t), "the DualSense is not told to be still");
+    still(60, nullptr);
+    CHECK(g_vib_got[0] == 0, "the motor stays on: %d", g_vib_got[0]);
+    g_vib_calls = 0, still(180, nullptr);
+    CHECK(g_vib_calls <= 6, "%d calls in two quiet seconds", g_vib_calls);
+    g_game_vib = 200, g_game_vib_t = tsc(), still(3, nullptr);
+    CHECK(g_vib_got[0] > 180 && g_vib_got[1] > 180, "rumble: %d %d", g_vib_got[0], g_vib_got[1]);
+    g_vib_rc = -1, still(200, nullptr);
+    CHECK(!sense_out_fresh(g_sense_vib_t), "the Sense refuse and the DualSense stays still");
+    g_vib_rc = 0, still(200, nullptr);
+    CHECK(sense_out_fresh(g_sense_vib_t), "the Sense answer again, unseen");
+}
 struct pads { uint32_t b; uint8_t d[16]; };
 static pads drive()
 { /* one read, as the game gets it */
@@ -311,9 +357,31 @@ static void driving()
     rest(), g_seated = true, g_kind = 0;
     pads d;
     const auto go = [&](int n) { for (int i = 0; i < n; i++) d = drive(); return (int)d.d[4] - 128; };
-    rim(0, 3), go(20);
-    CHECK(go(5) == 0, "open hands steer");
-    btn(0, SB_L1), btn(1, SB_R1);
+    /* open hands (the console's log of 2026-12-30): held up as on a wheel they turn it, level is straight, in the lap or
+     * with the stick pushed they do not */
+    rim(0, 3), go(40);
+    CHECK(go(5) == 0 && g_sense_wheel_hands == 3, "open hands level: %d, wheel %u", go(1), (unsigned)g_sense_wheel_hands);
+    rim(0.6f, 3);
+    const int open_r = go(10);
+    CHECK(open_r > 40 && open_r < 80, "open hands 34 degrees right: %d", open_r);
+    rim(-0.6f, 3);
+    CHECK(go(10) == -open_r || abs(go(1) + open_r) < 3, "and left: %d", go(1));
+    { /* the log's own two poses, from the eyes */
+        const float L[2][3] = {{-0.14f, -0.20f, -0.30f}, {-0.14f, -0.41f, -0.30f}}, R[2][3] = {{0.12f, -0.41f, -0.33f}, {0.12f, -0.20f, -0.33f}};
+        for (int i = 0; i < 2; i++)
+        {
+            memcpy(g_c[0], L[i], 12), memcpy(g_c[1], R[i], 12), place();
+            const int d4 = go(40);
+            CHECK(i ? d4 < -40 : d4 > 40, "the log's pose %d steered %d", i, d4);
+        }
+    }
+    rim(0.6f, 3), go(40), g_pad[0][4] = 0, go(5);
+    CHECK(go(1) < -100, "the stick does not win: %d", go(1));
+    g_pad[0][4] = 128;
+    { const float lap[2][3] = {{-0.13f, -0.55f, -0.24f}, {0.13f, -0.58f, -0.25f}}; memcpy(g_c, lap, sizeof(lap)), place(); }
+    go(120);
+    CHECK(go(1) == 0 && !g_sense_wheel_hands, "the lap steers: %d", go(1));
+    rim(0, 3), go(5), btn(0, SB_L1), btn(1, SB_R1);
     CHECK(abs(go(10)) < 2 && d.b == 0, "straight: %d, %#x", go(1), d.b);
     rim(0.6f, 3);
     const int right = go(10);
@@ -321,7 +389,7 @@ static void driving()
     yaw(0.9f, g_head.quat); /* a look at the mirror */
     CHECK(abs(go(10) - right) < 2, "a look aside steered %d -> %d", right, go(1));
     yaw(0, g_head.quat), go(5);
-    btn(1, 0); /* the right hand lets go: the wheel stays where it is */
+    g_hand[1].pos[1] = 0.95f, btn(1, 0); /* the right hand lets go: the wheel stays where it is */
     CHECK(abs(go(10) - right) < 3, "one hand left: %d -> %d", right, go(1));
     rim(0.2f, 1);
     CHECK(go(10) < right - 30 && go(1) > 0, "the left hand alone turned back: %d", go(1));
@@ -730,6 +798,7 @@ int main()
     solver();
     glide();
     gestures();
+    haptics();
     driving();
     g_posed = true, arms(0), arms(2.1f), g_posed = false;
     unposed();

@@ -32,7 +32,10 @@
 /* THE GRIPS ARE THE HANDS (2026-12-30), as in Resident Evil 4's and Alyx's VR: a held grip closes that hand on what is
  * there - a holster, the wheel, the magazine, the gun's fore-end, or nothing, a fist - and is not L1 / R1 to the game
  * (its cover and holster on foot, its drive-by shot in a car: a fist used to take cover, a hand off the wheel fired).
- * A quick tap away from all of those still is that button, for what the game asks for by it (pick up, drink, dive). */
+ * A quick tap away from all of those still is that button, for what the game asks for by it (pick up, drink, dive).
+ * NOT ONLY THE GRIPS (console 2026-12-30, ps5-sense.txt): the player held the two hands as on a wheel and turned them,
+ * the accelerator pressed, and boxed - with the grips never closed, so neither did anything. Two hands held up at the wheel
+ * hold it now, closed or not, and a hand thrown out hits, closed or not (the one with a gun in it only closed). */
 /* What the gestures press: GTA VI's own default layout, not GTA V's (until v33 they were GTA V's: a punch crouched, a
  * jump punched, a sprint jumped, a crouch ran). On foot: circle crouch, square melee (held: heavy), cross jump and, in
  * a fight, block; L3 run; triangle interact; L1 loadout (held) / holster; aiming, R1 reload, held the last explosive.
@@ -53,6 +56,8 @@
 #define SENSE_TAP_NS 220000000ull /* a grip let go sooner was a press of the button */
 #define SENSE_WHEEL_FULL 1.08f    /* radians of the wheel for the whole stick, 62 degrees */
 #define SENSE_WHEEL_R 0.17f       /* m: the rim from its hub, for one hand */
+#define SENSE_PUNCH_OPEN_MPS 2.3f  /* an open hand: a little more than a fist, a reach is not a slap */
+#define SENSE_PUNCH_MAX_MPS 11.0f  /* faster is the tracking finding the hand elsewhere, not an arm */
 #define SENSE_PUNCH_REARM_MPS 0.7f /* the hand must slow to this before it punches again */
 #define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
@@ -78,17 +83,12 @@
 #define SENSE_DPAD_TILT 64  /* of 128: a stick past this is a D-pad press */
 
 extern "C" int32_t scePadVrControllerReadState(int32_t handle, void *data);
-extern "C" int32_t scePadSetVibration(int32_t handle, const void *param);
-
-struct sense_vib_param
-{
-    uint8_t large;
-    uint8_t small;
-};
 
 /* Updated by menu.inc so sense_hands_fill and sense_tick know if the floating VR menu is open. */
 static volatile bool g_sense_menu_open = false;
 static volatile int g_sense_armed = -1;        /* ik.inc: 1 the right hand holds a weapon, 0 it does not, -1 not known */
+static volatile uint32_t g_sense_did[6] = {}; /* for the log: punches left, right; grabs; the wheel by grips, by open hands; reloads */
+static volatile float g_sense_at[2][3] = {}; /* for the log: the hands from the eyes, right / up / ahead (-) */
 static volatile bool g_sense_mag = false;      /* a magazine in the left hand: it is not the gun's second hand */
 
 /* Lock-free one-shot haptic pulse queue per hand (drained on VR thread in sense_tick). */
@@ -104,6 +104,8 @@ static void sense_haptic_pulse(int hand, uint8_t large, uint8_t small, uint32_t 
     __atomic_store_n(&g_sense_hap_val[hand], packed, __ATOMIC_RELAXED);
     __atomic_add_fetch(&g_sense_hap_seq[hand], 1u, __ATOMIC_RELEASE);
 }
+
+static void sense_out_tick(const int32_t h[2], const bool ok[2], const uint8_t pulse[2], uint64_t now);
 
 struct sense_snap
 {
@@ -218,6 +220,87 @@ static void sense_dump(int side, const uint8_t *st)
     }
 }
 
+/* what the game plays on the DualSense, on the Sense controllers (sense_out.inc has how and why): its haptics sound as the
+ * strength of the one motor each has, its rumble, and the trigger effects, L2's on the left and R2's on the right */
+static void sense_out_tick(const int32_t h[2], const bool ok[2], const uint8_t pulse[2], uint64_t now)
+{
+    static int32_t s_of[2] = {-1, -1};      /* the handle the rest is about */
+    static int s_vib[2] = {-1, -1};         /* the strength it has; -1: not known */
+    static int32_t s_vrc[2] = {1, 1}, s_trc[2] = {1, 1};
+    static uint64_t s_vib_at[2] = {}, s_fx_at[2] = {};
+    static uint8_t s_fx[2][TRIG_FX_BYTES];
+    static bool s_fx_known[2] = {false, false}, s_quiet = false;
+    static float s_hap[2] = {0.0f, 0.0f};
+    const bool on = !sw_on(SENSE_HAPTICS_OFF_FLAG), play = on && !g_sense_menu_open;
+    for (int k = 0; k < 2; k++)
+        s_hap[k] = fmaxf((float)__atomic_exchange_n(&g_hap_sense_milli[k], 0u, __ATOMIC_RELAXED), s_hap[k] * 0.72f);
+    const uint32_t gv = g_game_vib;
+    const uint64_t gt = __atomic_load_n(&g_game_vib_t, __ATOMIC_ACQUIRE);
+    /* called ~40 times a second (c113a): a strength not repeated for a quarter second is over */
+    const float rumble = gt && TSC_NS(gt, now) < 250000000ull ? (float)((gv & 0xffu) > (gv >> 8 & 0xffu) ? gv & 0xffu : gv >> 8 & 0xffu) : 0.0f;
+    alignas(8) trig_param game = {};
+    const bool have_fx = trig_game_get(&game);
+    bool vib_ok = false, fx_ok = false;
+    for (int k = 0; k < 2; k++)
+    {
+        if (h[k] != s_of[k])
+        {
+            s_of[k] = h[k], s_vib[k] = -1, s_fx_known[k] = false, s_vib_at[k] = s_fx_at[k] = 0;
+            if (h[k] >= 0)
+                flog(VR_LOG, "sense: %s vibration mode 2 -> %#x\n", k ? "right" : "left",
+                     (unsigned)scePadVrControllerSetVibrationMode(h[k], 2u));
+        }
+        if (h[k] < 0 || !ok[k])
+        { /* away: everything again when it is back */
+            s_vib[k] = -1, s_fx_known[k] = false;
+            continue;
+        }
+        /* a gun is in the right hand: that one has the louder of the two sides */
+        const float hap = k && g_sense_armed == 1 && !vr_seated() ? fmaxf(s_hap[0], s_hap[1]) : s_hap[k];
+        float v = 0.0f;
+        if (play && hap > 30.0f)
+            v = fminf(1.0f, (hap - 30.0f) / 700.0f) * 230.0f;
+        if (play && rumble > v)
+            v = rumble;
+        if (on && (float)pulse[k] > v)
+            v = (float)pulse[k];
+        int want = ((int)v + 8) & ~15; /* 16 steps: a call goes over the air */
+        want = want > 255 ? 255 : want;
+        const uint64_t since = s_vib_at[k] ? TSC_NS(s_vib_at[k], now) : ~0ull;
+        if (want != s_vib[k] ? since > 15000000ull || want == 0 : since > 1000000000ull /* also the check that it still answers */)
+        {
+            const int32_t rc = scePadVrControllerSetVibration(h[k], (uint8_t)want);
+            if (rc != s_vrc[k])
+                flog(VR_LOG, "sense: %s scePadVrControllerSetVibration(%d) -> %#x\n", k ? "right" : "left", want, (unsigned)rc);
+            s_vrc[k] = rc, s_vib[k] = want, s_vib_at[k] = now;
+        }
+        vib_ok = vib_ok || s_vrc[k] == 0;
+        alignas(8) uint8_t fx[TRIG_FX_BYTES] = {};
+        if (play && have_fx)
+            memcpy(fx, game.fx[k], sizeof(fx));
+        const uint64_t fsince = s_fx_at[k] ? TSC_NS(s_fx_at[k], now) : ~0ull;
+        if (!s_fx_known[k] || memcmp(fx, s_fx[k], sizeof(fx)) != 0 ? fsince > 15000000ull : s_trc[k] != 0 && fsince > 2000000000ull)
+        {
+            const int32_t rc = scePadVrControllerSetTriggerEffect(h[k], fx);
+            uint32_t mode;
+            memcpy(&mode, fx, 4);
+            static uint32_t s_said[2] = {0u, 0u}; /* each kind of effect's first */
+            if (rc != s_trc[k] || (mode < 32u && !(s_said[k] >> mode & 1u)))
+                flog(VR_LOG, "sense: %s scePadVrControllerSetTriggerEffect(mode %u) -> %#x\n", k ? "right" : "left", (unsigned)mode,
+                     (unsigned)rc);
+            if (mode < 32u)
+                s_said[k] |= 1u << mode;
+            memcpy(s_fx[k], fx, sizeof(fx));
+            s_trc[k] = rc, s_fx_known[k] = true, s_fx_at[k] = now;
+        }
+        fx_ok = fx_ok || s_trc[k] == 0;
+    }
+    __atomic_store_n(&g_sense_vib_t, on && vib_ok ? now : 0ull, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_sense_trig_t, on && fx_ok ? now : 0ull, __ATOMIC_RELEASE);
+    if (s_quiet != (on && fx_ok))
+        s_quiet = on && fx_ok, trig_dualsense(s_quiet);
+}
+
 static void sense_tick(void)
 {
     static int32_t s_h[2] = {-1, -1}, s_open_rc[2] = {1, 1}, s_read_rc[2] = {1, 1};
@@ -231,7 +314,19 @@ static void sense_tick(void)
     g_sense_on = on;
     g_sense_log = on && sw_on(SENSE_LOG_FLAG);
     if (!on)
+    {
+        static const bool none[2] = {false, false};
+        static const uint8_t still[2] = {0u, 0u};
+        if (g_sense_vib_t || g_sense_trig_t)
+        {
+            alignas(8) const uint8_t fx[TRIG_FX_BYTES] = {};
+            for (int k = 0; k < 2; k++)
+                if (s_h[k] >= 0)
+                    scePadVrControllerSetVibration(s_h[k], 0u), scePadVrControllerSetTriggerEffect(s_h[k], fx);
+            sense_out_tick(s_h, none, still, tsc());
+        }
         return;
+    }
     const uint64_t now = tsc();
     if (now >= s_next_open)
     { /* open (again) what is not open, every 2 s: a controller switched on later is taken then */
@@ -309,62 +404,25 @@ static void sense_tick(void)
     g_sense_s[q & 1u] = sn;
     __atomic_store_n(&g_sense_seq, q, __ATOMIC_RELEASE);
 
-    /* Sense controller haptics (VR thread only): native GTA VI audio haptics + queued pulses (+ trigger fallback). */
-    {
-        static uint32_t s_hap_seen[2] = {0u, 0u};
-        static uint64_t s_hap_until[2] = {0u, 0u};
-        static uint8_t s_hap_l[2] = {0u, 0u}, s_hap_s[2] = {0u, 0u};
-        static uint8_t s_vib_last_l[2] = {0u, 0u}, s_vib_last_s[2] = {0u, 0u};
-        static float s_game_hap = 0.0f;
-        const bool hap_on = !sw_on(SENSE_HAPTICS_OFF_FLAG);
-        const uint32_t game_hap = __atomic_exchange_n(&g_hap_sense_milli, 0u, __ATOMIC_RELAXED);
-        s_game_hap = fmaxf((float)game_hap, s_game_hap * 0.72f);
-        uint8_t gl = 0, gs = 0;
-        if (!g_sense_menu_open && hap_on && s_game_hap > 30.0f)
-        {
-            const float norm = fminf(1.0f, (s_game_hap - 30.0f) / 620.0f);
-            gl = (uint8_t)lroundf(norm * 255.0f * 0.75f);
-            gs = (uint8_t)lroundf(norm * 255.0f);
-        }
-        const bool firing_foot = !g_hap_audio_hooked && !g_sense_menu_open && !vr_seated() && sn.ok[1] &&
-                                 sn.trig[1] > SENSE_TRIG_ON;
+    { /* the gestures' pulses, over what the game itself plays (sense_out_tick) */
+        static uint32_t s_seen[2] = {0u, 0u};
+        static uint64_t s_until[2] = {0u, 0u};
+        static uint8_t s_level[2] = {0u, 0u};
+        uint8_t pulse[2] = {0u, 0u};
         for (int k = 0; k < 2; k++)
         {
             const uint32_t seq = __atomic_load_n(&g_sense_hap_seq[k], __ATOMIC_ACQUIRE);
-            if (seq != s_hap_seen[k])
+            if (seq != s_seen[k])
             {
-                s_hap_seen[k] = seq;
-                const uint32_t packed = __atomic_load_n(&g_sense_hap_val[k], __ATOMIC_RELAXED);
-                s_hap_l[k] = (uint8_t)(packed & 0xffu);
-                s_hap_s[k] = (uint8_t)((packed >> 8) & 0xffu);
-                const uint32_t ms = (packed >> 16) & 0xffffu;
-                s_hap_until[k] = now + NS_TO_TSC((uint64_t)ms * 1000000ull);
+                s_seen[k] = seq;
+                const uint32_t v = __atomic_load_n(&g_sense_hap_val[k], __ATOMIC_RELAXED);
+                const uint8_t l = (uint8_t)(v & 0xffu), r = (uint8_t)(v >> 8 & 0xffu);
+                s_level[k] = l > r ? l : r;
+                s_until[k] = now + NS_TO_TSC((uint64_t)(v >> 16) * 1000000ull);
             }
-            uint8_t wl = 0, ws = 0;
-            if (hap_on && s_h[k] >= 0 && sn.ok[k])
-            {
-                if (now < s_hap_until[k])
-                    wl = s_hap_l[k], ws = s_hap_s[k];
-                if (gl > wl)
-                    wl = gl;
-                if (gs > ws)
-                    ws = gs;
-                if (k == 1 && firing_foot)
-                {
-                    if (180u > wl)
-                        wl = 180u;
-                    if (220u > ws)
-                        ws = 220u;
-                }
-            }
-            if (s_h[k] >= 0 && (wl != s_vib_last_l[k] || ws != s_vib_last_s[k]))
-            {
-                sense_vib_param vp = {wl, ws};
-                scePadSetVibration(s_h[k], &vp);
-                s_vib_last_l[k] = wl;
-                s_vib_last_s[k] = ws;
-            }
+            pulse[k] = now < s_until[k] ? s_level[k] : 0u;
         }
+        sense_out_tick(s_h, sn.ok, pulse, now);
     }
     g_sense_hands = !sw_on(SENSE_HANDS_OFF_FLAG);
     if (g_sense_hands && !g_vr_head_direct)
@@ -554,6 +612,9 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 aim.vel[k][0] = v[0] * r[0] + v[2] * r[2], aim.vel[k][1] = v[1], aim.vel[k][2] = -(v[0] * f[0] + v[2] * f[2]);
             }
     }
+    for (int k = 0; have_head && k < 2; k++)
+        for (int i = 0; i < 3; i++)
+            g_sense_at[k][i] = aim.ok[k] ? aim.c[k][i] : 0.0f;
     static bool s_prev_trig0 = false, s_prev_trig1 = false, s_prev_l1 = false, s_prev_r1 = false;
     static bool s_prev_two_handed = false;
     static uint32_t s_wheel_by = 0; /* the hands on the wheel: 1 left, 2 right */
@@ -702,7 +763,28 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
      * comes or goes takes the wheel over as it stands; both off, it runs back to the middle. */
     const bool wheel_on = !menu_open && seated_now && veh_kind == 0 && have_head && !sw_on(SENSE_WHEEL_OFF_FLAG);
     uint32_t by = 0;
-    if (wheel_on)
+    static bool s_open = false; /* two open hands on the wheel */
+    static uint64_t s_open_t = 0, s_stick_t = 0;
+    if (s.ok[0] && (abs((int)s.stick[0][0] - 128) > 40 || abs((int)s.stick[0][1] - 128) > 40))
+        s_stick_t = now_tsc;
+    if (wheel_on && aim.ok[0] && aim.ok[1] && !l1_held && !r1_held && !(s_stick_t && TSC_NS(s_stick_t, now_tsc) < 1000000000ull))
+    { /* both up in front, a wheel's width apart; in the lap (0.50 m under the eyes and lower) they rest. In for a quarter
+       * second, out for a fifth: a turned wheel brings them over each other */
+        const float dx = aim.c[1][0] - aim.c[0][0], dy = aim.c[1][1] - aim.c[0][1], dz = aim.c[1][2] - aim.c[0][2];
+        const float apart = sqrtf(dx * dx + dy * dy), y = 0.5f * (aim.c[0][1] + aim.c[1][1]), near_z = s_open ? -0.12f : -0.18f;
+        const bool at = aim.c[0][2] < near_z && aim.c[1][2] < near_z && y < 0.05f && y > (s_open ? -0.50f : -0.44f) &&
+                        fabsf(dz) < (s_open ? 0.30f : 0.18f) && apart > (s_open ? 0.10f : 0.14f) &&
+                        apart < (s_open ? 0.72f : 0.62f) && (s_open || dx > 0.12f);
+        if (at == s_open)
+            s_open_t = now_tsc;
+        else if (TSC_NS(s_open_t, now_tsc) > (s_open ? 200000000ull : 250000000ull))
+            s_open = at, s_open_t = now_tsc;
+    }
+    else
+        s_open = false, s_open_t = now_tsc;
+    if (s_open)
+        by = 3u;
+    else if (wheel_on)
     {
         const bool edge[2] = {l1_edge, r1_edge}, held[2] = {l1_held, r1_held};
         for (int k = 0; k < 2; k++)
@@ -722,6 +804,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             for (int k = 0; k < 2; k++)
                 if (by & ~s_wheel_by & (1u << k))
                     took(k), sense_haptic_pulse(k, 35, 110, 40);
+            __atomic_add_fetch(&g_sense_did[s_open ? 4 : 3], 1u, __ATOMIC_RELAXED);
             s_wheel_base = s_wheel_by ? s_wheel_now : 0.0f;
             float ahead[3];
             level_axes(s_wheel_ax, ahead);
@@ -752,13 +835,15 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         const float theta = atan2f(-d[1], d[0] * s_wheel_ax[0] + d[2] * s_wheel_ax[2]);
         if (by != s_wheel_by)
             s_wheel_ref = theta;
+        if (s_open) /* open hands have no grip to slip: level is straight ahead, always */
+            s_wheel_ref = s_wheel_base = 0.0f;
         float turn = theta - s_wheel_ref;
         if (turn > 3.14159265f)
             turn -= 6.2831853f;
         else if (turn < -3.14159265f)
             turn += 6.2831853f;
         s_wheel_now = fmaxf(-1.6f, fminf(1.6f, s_wheel_base + turn));
-        const float dz = 0.05f; /* 3 degrees */
+        const float dz = s_open ? 0.10f : 0.05f; /* 3 degrees; 6 with open hands, which are never quite level */
         const float a = fabsf(s_wheel_now) < dz ? 0.0f : s_wheel_now > 0.0f ? s_wheel_now - dz : s_wheel_now + dz;
         wheel_x = (uint8_t)(128 + (int)lroundf(fmaxf(-1.0f, fminf(1.0f, a / SENSE_WHEEL_FULL)) * 127.0f));
         wheel_steer = true;
@@ -912,6 +997,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             if (dx * dx + dy * dy + dz * dz < 0.16f * 0.16f)
             {
                 s_mag = false;
+                __atomic_add_fetch(&g_sense_did[5], 1u, __ATOMIC_RELAXED);
                 aim_r1(110);
                 s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
                 sense_haptic_pulse(0, 85, 200, 75);
@@ -927,15 +1013,39 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             took(0);
             sense_haptic_pulse(0, 60, 160, 55);
         }
-        /* Reach-out world context interact (triangle): right hand extended forward + R1 tap */
-        if (r1_edge && !s_trig[0] && !l1_held && aim.ok[1] && aim.c[1][2] < -0.38f && aim.c[1][1] > -0.30f &&
-            aim.c[1][1] < 0.15f && now_tsc >= s_cd_interact &&
-            aim.vel[1][0] * aim.vel[1][0] + aim.vel[1][1] * aim.vel[1][1] + aim.vel[1][2] * aim.vel[1][2] < 0.25f)
+        /* GRABBING: a hand reached out, or down to the floor or a table, and closed: interact (triangle) for as long as it
+         * stays shut, 1.2 s at most. Held shut low down, L1 after it: GTA VI's prompt for a weapon on the ground [INFERENCE:
+         * from its trailers' prompts]. Either hand; a slow one (a fast one is a punch) */
+        static int s_grab = -1;
+        static uint64_t s_grab_t = 0;
+        static bool s_grab_low = false;
+        for (int k = 0; k < 2 && s_grab < 0; k++)
         {
-            s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
-            s_cd_interact = now_tsc + NS_TO_TSC(600000000ull);
-            took(1);
-            sense_haptic_pulse(1, 40, 130, 45);
+            const float *const c = aim.c[k], *const v = aim.vel[k];
+            const float side = k ? c[0] : -c[0];
+            const bool low = c[1] < -0.55f && (c[2] < -0.30f || side < 0.10f);
+            const bool out = c[2] < -0.34f && c[1] > -0.56f && c[1] < 0.20f;
+            if ((k ? r1_edge : l1_edge) && !(k ? l1_held : r1_held) && aim.ok[k] && (low || out) && !s_trig[0] && !s_trig[1] &&
+                !(aim.two_handed && g_sense_armed == 1) && !s_holster && !s_mag && !s_face_l1_t && now_tsc >= s_cd_interact &&
+                v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 1.2f * 1.2f)
+            {
+                s_grab = k, s_grab_t = now_tsc, s_grab_low = low;
+                s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
+                took(k);
+                sense_haptic_pulse(k, 60, 150, 50);
+                __atomic_add_fetch(&g_sense_did[2], 1u, __ATOMIC_RELAXED);
+            }
+        }
+        if (s_grab >= 0)
+        {
+            const uint64_t ns = TSC_NS(s_grab_t, now_tsc);
+            const uint64_t tri = s_grab_low ? 300000000ull : 1200000000ull;
+            if (!aim.ok[s_grab] || !(s_grab ? r1_held : l1_held) || ns > 1200000000ull)
+                s_grab = -1, s_cd_interact = now_tsc + NS_TO_TSC(300000000ull);
+            else if (ns < tri)
+                sb |= SENSE_KEY_USE;
+            else if (ns > 420000000ull && ns < 560000000ull)
+                sb |= SB_L1;
         }
         /* Pumping both arms with the stick forward is running, not boxing */
         const bool pumping = s.ok[0] && s.stick[0][1] < 55 && aim.ok[0] && aim.ok[1] &&
@@ -943,13 +1053,15 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         /* A closed hand with nothing in it is a fist: its trigger is not the game's (R2 there grabs the opponent, L2 aims) */
         if (g_sense_armed == 0)
             sb &= ~((l1_held ? SB_L2 : 0u) | (r1_held ? SB_R2 : 0u));
-        /* Punch: a FIST - its grip held - driven away from the chest, straight, hooked or upwards, well out in front. Fast ones are heavy
+        /* Punch: a hand - a fist, or open and a little faster - driven away from the chest, straight, hooked or upwards,
+         * well out in front. Fast ones are heavy
          * (the button held). The hand must slow down before it can hit again; the other one need not wait */
         for (int k = 0; k < 2; k++)
         {
+            static uint64_t s_lost[2] = {0u, 0u};
             if (!aim.ok[k])
             {
-                s_punch_ready[k] = true;
+                s_punch_ready[k] = true, s_lost[k] = now_tsc;
                 continue;
             }
             const float r[3] = {aim.c[k][0], aim.c[k][1] + 0.28f, aim.c[k][2] - 0.05f}; /* from the chest */
@@ -957,6 +1069,10 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             const float rl = sqrtf(r[0] * r[0] + r[1] * r[1] + r[2] * r[2]);
             const float sp = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
             const float out = rl > 0.05f ? (v[0] * r[0] + v[1] * r[1] + v[2] * r[2]) / rl : 0.0f;
+            if (sp > SENSE_PUNCH_MAX_MPS)
+                s_lost[k] = now_tsc;
+            if (s_lost[k] && TSC_NS(s_lost[k], now_tsc) < 120000000ull)
+                continue; /* just found again: its speed is a jump's */
             if (sp < SENSE_PUNCH_REARM_MPS)
                 s_punch_ready[k] = true;
             /* a punch is pressed as it sets off, before its full speed shows: that comes within the next 100 ms, and
@@ -971,12 +1087,14 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                     sense_haptic_pulse(k, 255, 230, 140);
                 }
             }
-            if ((k ? r1_held : l1_held) && s_punch_ready[k] && !pumping && !(g_sense_armed != 0 && s_trig[1]) && !s_mag &&
-                !(aim.two_handed && g_sense_armed == 1) && now_tsc >= s_cd_melee &&
-                out > SENSE_PUNCH_MPS && rl > 0.30f && aim.c[k][2] < -0.18f)
+            const bool fist = k ? r1_held : l1_held;
+            if ((fist || !(k && g_sense_armed == 1)) && s_punch_ready[k] && !pumping && !(g_sense_armed != 0 && s_trig[1]) &&
+                (fist || !s_trig[0]) && !s_mag && s_grab != k && !(aim.two_handed && g_sense_armed == 1) && now_tsc >= s_cd_melee &&
+                out > (fist ? SENSE_PUNCH_MPS : SENSE_PUNCH_OPEN_MPS) && rl > 0.30f && aim.c[k][2] < -0.18f)
             {
                 s_punch_ready[k] = false;
                 s_punch_hand = k;
+                __atomic_add_fetch(&g_sense_did[k], 1u, __ATOMIC_RELAXED);
                 s_melee_t = now_tsc;
                 s_pulse_square = now_tsc + NS_TO_TSC(110000000ull);
                 s_cd_melee = now_tsc + NS_TO_TSC(260000000ull);
@@ -985,7 +1103,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             }
         }
         /* Guard: both fists up before the face within 5 s of a punch blocks (outside a fight cross would jump) */
-        if (s_melee_t && TSC_NS(s_melee_t, now_tsc) < 5000000000ull && l1_held && r1_held && aim.ok[0] && aim.ok[1] &&
+        if (s_melee_t && TSC_NS(s_melee_t, now_tsc) < 5000000000ull && g_sense_armed != 1 && aim.ok[0] && aim.ok[1] &&
             now_tsc >= s_pulse_square)
         {
             bool up = true;
@@ -1304,4 +1422,15 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     /* the arms are in the picture: the marker spheres go (the laser stays) */
     if (g_vr_ik_active && !menu_open && !sw_on(SENSE_SPHERES_FLAG))
         w[0] |= 16u;
+}
+/* with vr.inc's half-minute lines: what the hands did, so a session says which gesture was missed */
+static void sense_log_line(void)
+{
+    flog(VR_LOG,
+         "sense: punches L %u R %u, grabs %u, the wheel taken by grips %u, by open hands %u, reloads %u | armed %d | from the eyes "
+         "L %.2f %.2f %.2f R %.2f %.2f %.2f | the ray meets something at %.1f m | rumble %s, trigger effects %s on the Sense\n",
+         (unsigned)g_sense_did[0], (unsigned)g_sense_did[1], (unsigned)g_sense_did[2], (unsigned)g_sense_did[3], (unsigned)g_sense_did[4],
+         (unsigned)g_sense_did[5], (int)g_sense_armed, (double)g_sense_at[0][0], (double)g_sense_at[0][1], (double)g_sense_at[0][2],
+         (double)g_sense_at[1][0], (double)g_sense_at[1][1], (double)g_sense_at[1][2], (double)g_vr_aim_dist,
+         sense_out_fresh(g_sense_vib_t) ? "is" : "NOT", sense_out_fresh(g_sense_trig_t) ? "are" : "NOT");
 }

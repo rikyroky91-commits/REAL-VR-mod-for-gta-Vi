@@ -815,7 +815,7 @@ static const mvr_num MVR_NUM[] = {
     {IT_VRSCALE, VR_EYE_SCALE_FLAG, VR_EYE_SCALE_DEFAULT, 5, {1.0f, 1.1f, 1.25f, 1.4f, 1.5f}},
     {IT_VRLENS, VR_WARP_FLAG, VR_WARP_DEFAULT, 3, {0.0f, 1.0f, 1.3f}},
     {IT_VRIPD, VR_IPD_FLAG, VR_IPD_DEFAULT, 5, {0.0f, 45.0f, 52.0f, 58.0f, 63.0f}},
-    {IT_VRCAP, VR_CAP_FLAG, VR_CAP_DEFAULT, 5, {22.0f, 28.0f, 35.0f, 46.0f, 64.0f}},
+    {IT_VRCAP, VR_CAP_FLAG, VR_CAP_DEFAULT, 5, {28.0f, 35.0f, 46.0f, 56.0f, 72.0f}},
     {IT_VRDEAD, VR_HEAD_DEAD_FLAG, VR_HEAD_DEAD_DEFAULT, 4, {0.0f, 0.5f, 1.0f, 2.0f}},
     {IT_VRFOVEATE, VR_FOVEATE_FLAG, VR_FOVEATE_DEFAULT, 5, {0.0f, 5.0f, 10.0f, 15.0f, 20.0f}},
     {IT_VRWIDE, VR_MIN_FOV_FLAG, VR_MIN_FOV_DEFAULT, 4, {0.0f, 60.0f, 70.0f, 80.0f}},
@@ -856,7 +856,7 @@ static const struct
               {IT_VRSCOPE, VR_SCOPE_FLAG}, {IT_VRPROTIER, VIVR_DIR "ps5-fg-vr-pro-tier"},
               {IT_VRUIDEPTH, VR_UI_DEPTH_OFF_FLAG},
               {IT_VRFOVTYPE, VR_FOVEATE_FIXED_FLAG}, {IT_WHPUSH, WHEEL_PUSH_OFF_FLAG},
-              {IT_WHWIN, WHEEL_WINDOWS_FLAG}, {IT_VRAER, VR_AER_OFF_FLAG}, {IT_VRIK, VR_IK_OFF_FLAG}};
+              {IT_WHWIN, WHEEL_WINDOWS_FLAG}, {IT_VRAER, VR_AER_FLAG}, {IT_VRIK, VR_IK_OFF_FLAG}};
 /* HUD in view: OFF = VR_HUD_OFF_FLAG; NEAR / MID / EDGE = VR_HUD_PULL_FLAG absent (0.55) / "0.7" / "0.85" */
 static const char *const MVR_HUD[4] = {nullptr, nullptr, "0.7", "0.85"};
 /* Aim follows head: VR_HEAD_AIM_FLAG "0" = OFF, "2" (or empty) = AIM, "6" = GUN (vr.inc vr_look_hook),

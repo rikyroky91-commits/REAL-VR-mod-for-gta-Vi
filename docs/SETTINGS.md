@@ -95,7 +95,7 @@ when frame generation loads.
 | `ps5-fg-vr-off` | present = VR off: the game always starts on the TV (menu: VR headset, the TV main page's first row) | VR on | next launch |
 | `ps5-fg-vr` | the VR screen size: `auto` (the window matches the game's field of view, also with no file), `auto0.9` / `auto1.1` (smaller / larger), or a number (a fixed half-width tangent) | `auto` | yes |
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
-| `ps5-fg-vr-cap` | the nearest depth: the largest disparity in eye pixels; nearer things show at that one depth (menu: VR 3D & head > Nearest depth, 64 / 96 / 128 / 160) | 160 | yes |
+| `ps5-fg-vr-near` | the nearest depth: the largest disparity in eye pixels; depth is true up to 0.7 of it (menu: VR 3D & head > Nearest depth, 28 / 35 / 46 / 56 / 72). `ps5-fg-vr-cap`, its name until v36, is no longer read | 56 | yes |
 | `ps5-fg-vr-fill-mirror` | present = the gaps beside near objects mirror the background instead of blurring it (menu: VR 3D & head > Gaps) | blur | yes |
 | `ps5-fg-vr-head-off` | present = your head no longer turns the game's camera (menu: VR 3D & head > Head turns camera) | head tracking on | yes |
 | `ps5-fg-vr-head-aim` | how aiming follows your head (with head tracking on). Absent (or `7`) = SMOOTH, the default: the picture turns late, as with `0` (less lag, and the game's camera does not bump into your body or a car's interior); the game's camera frame turns after the picture is drawn from it (the sound follows your head), and the camera matrix the shots come from turns only while L2 or R2 is held and 0.5 s after (turned always, your first-person body leans with your head). `0` = OFF: your head turns only the picture (aiming and the sound stay the game camera's). `2` (or empty) = AIM: the camera system's own frame turns, so aiming, shots and the crosshair follow; `6` = GUN: your head turns the game's own look input, so the first-person gun turns too and the stick still works. `6` (GUN) acts as `2` (AIM) while you sit in a vehicle, and is back on foot. Works with the First person FOV patches. Experimental | SMOOTH | yes |
@@ -146,13 +146,16 @@ when frame generation loads.
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
 | `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured only while present (2026-12-05: no measuring work by default) | off | yes |
-| `ps5-fg-vr-aer-off` | present = Z3D (both eyes from one picture and its depth) instead of AER 3D (each eye rendered, in turn) (menu: VR 3D & head > 3D mode) | AER 3D | yes |
+| `ps5-fg-vr-aer-on` | present = AER 3D (each eye rendered, in turn) instead of steady 3D (both eyes from one picture and its depth) (menu: VR 3D & head > 3D mode). `ps5-fg-vr-aer-off` is no longer read | steady | yes |
 | `ps5-fg-vr-aer-fps` | the game's frame rate in AER 3D, `30` .. the headset's rate; each eye gets half of it | half the headset's rate | yes |
 | `ps5-fg-vr-aer-mv-off` | present = the older eye's picture is moved by the camera's move alone, not by the game's motion vectors. Try it if still things swim or show double in AER 3D | absent | yes |
 | `ps5-fg-vr-aer-mid-off` | present = no picture between two game frames in AER 3D: each shows for two refreshes (as v34) | absent | yes |
 | `ps5-fg-vr-ik-off` | present = the game's arms and weapon don't follow the Sense controllers (menu: More head & ride > Sense 3D arms) | arms follow | yes |
 | `ps5-fg-vr-ik-seat-off` | present = in a vehicle the game's own animation keeps the arms | arms follow | yes |
 | `ps5-fg-sense-off` | present = the Sense controllers are ignored | absent | yes |
+| `ps5-fg-sense-haptics-off` | present = the game's rumble and trigger effects stay on the DualSense | absent | yes |
+| `ps5-fg-vib-hooks-off` | present = the game's rumble and trigger calls are not hooked at all | absent | next launch |
+| `ps5-fg-sense-reticle` | present = the game's own crosshair stays while the hand aims (it stands where the head looks) | absent | yes |
 | `ps5-fg-sense-gestures-off` | present = no gestures: the Sense controllers' own buttons only | absent | yes |
 | `ps5-fg-sense-spheres` | present = the marker spheres stay at your hands while the arms follow | absent | yes |
 | `ps5-fg-sense-laser-off`, `ps5-fg-sense-hands-off` | present = no laser / nothing drawn at the hands | absent | yes |

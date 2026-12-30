@@ -185,7 +185,7 @@ vec4 overlay_at(vec3 ray, int e)
 // radius, [4..6] the end of a capsule from that centre, [7] its radius, [8] the colour (RGBA8). Each eye pixel's ray
 // starts at its own eye (half the distance either side): true stereo, not the window's disparity. Over the world (no
 // depth test yet), under the banner and panel
-layout(std430, set = 0, binding = 10) readonly buffer Hands { uint w[]; } hands;
+layout(std430, set = 0, binding = 10) buffer Hands { uint w[]; } hands;
 vec3 hands_vec(uint i) { return vec3(uintBitsToFloat(hands.w[i]), uintBitsToFloat(hands.w[i + 1u]), uintBitsToFloat(hands.w[i + 2u])); }
 // the ray o + t d (|d| = 1) against the capsule a..b of radius r: the hit's t, or -1 (iq's capsule intersection)
 float capsule_hit(vec3 o, vec3 d, vec3 a, vec3 b, float r)
@@ -274,6 +274,10 @@ vec4 hands_at(vec3 ray, int e, float world_dist)
             const vec3 hp = o + lt * d;
             const bool hit_dot = (!ignore_depth && world_dist < 1e5 && abs(lz - world_dist) < 0.08) ||
                                  (ignore_depth && length(hp - lend) < 0.018);
+            // how far along the ray the world is, for the shots (vr.inc vr_hands_slot): past the gun's own barrel
+            const float along = dot(hp - c_r, ldir);
+            if (hit_dot && !ignore_depth && along > 0.8)
+                atomicMax(hands.w[s + 28u], floatBitsToUint(along));
             if (hit_dot)
                 res = vec4(mix(lrgba.rgb, vec3(1.0), 0.65), 1.0);
             else
@@ -379,16 +383,16 @@ float depth_at(ivec2 r)
 }
 
 // the disparity in eye pixels of depth texel r (0: none).
-// Smooth tanh soft-knee compression: preserves 96-99% of full true-scale 3D depth on mid/far world
-// (rooms, streets, cars, buildings, horizons) while smoothly plateauing close-up objects/weapons (< 1 m)
-// so stereo disocclusion holes stay narrow and monotonic (atomicMax-safe).
+// True up to 0.7 of the cap (the world past ~0.85 m), then closing on the cap: near things - the hands, the gun, a
+// dashboard - keep an order and most of their depth, and the gaps beside them stay narrow. Monotonic (atomicMax).
 float texel_disparity(ivec2 r)
 {
     const float z = depth_at(r);
     if (z <= 0.0 || pc.cap <= 0.0)
         return 0.0;
     const float raw = pc.k * z / pc.near_z;
-    return pc.cap * tanh(raw / pc.cap);
+    const float knee = 0.7 * pc.cap, room = pc.cap - knee;
+    return raw <= knee ? raw : knee + room * tanh((raw - knee) / room);
 }
 // the depth texel under the frame's 4K position q
 ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
@@ -752,7 +756,7 @@ void main()
     vec2 q = vec2(0.0);
     vec2 q0 = vec2(0.0);
     vec2 dv = vec2(0.0);
-    float mm = 0.0, ex = 0.0, hole = 0.0, hole_cut = 0.0;
+    float mm = 0.0, ex = 0.0, hole = 0.0, hole_cut = 0.0, hole_d = 0.0;
     float world_dist = 1e6;
     if (in_win)
     {
@@ -775,7 +779,6 @@ void main()
             // the steps below move along the baseline: a position m (eye px, ex = none) is the frame point q0 + (m - ex) dv
             dv = baseline() * e2s;
             float shown = 0.0; // the disparity of the surface shown there
-            float hole_d = 0.0;
             if (!hud_box)
             {
                 const float pd = disparity(q0);
@@ -927,21 +930,20 @@ void main()
     vec4 c;
     if (hole != 0.0 && (pc.flags & 8u) != 0u)
     {
-        // Fast, mirror-free 2D clean background fill: 6 strictly-background taps in a directional fan stepped
-        // well past the anti-aliased foreground edge (hole_cut - 1.5) so zero foreground halo leaks into the fill.
+        // The background beside the edge carried on into the gap, each pixel its own piece of it (as far behind the
+        // edge as the pixel is before it): the same few taps for a whole gap drew a flat smear along every near thing
         const vec2 across = vec2(-dv.y, dv.x) / e2s;
-        const vec2 offs[6] = vec2[6](
-            (mm + hole * 3.0 - ex) * dv,
-            (mm + hole * 6.0 - ex) * dv + 5.0 * across,
-            (mm + hole * 6.0 - ex) * dv - 5.0 * across,
-            (mm + hole * 9.5 - ex) * dv + 8.0 * across,
-            (mm + hole * 9.5 - ex) * dv - 8.0 * across,
-            (mm + hole * 13.0 - ex) * dv
+        const float in_d = 2.5 + hole_d;
+        const vec2 offs[4] = vec2[4](
+            (mm + hole * in_d - ex) * dv,
+            (mm + hole * (in_d + 1.0) - ex) * dv + 1.5 * across,
+            (mm + hole * (in_d + 1.0) - ex) * dv - 1.5 * across,
+            (mm + hole * (in_d + 14.0) - ex) * dv
         );
         vec4 sum = vec4(0.0);
         float n = 0.0;
         const float bg_cut = max(hole_cut - 1.5, 0.0);
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 4 && (i < 3 || n == 0.0); ++i)
         {
             const vec2 qs = q0 + offs[i];
             if (imageLoad(dmap, texel_at(qs)).x <= bg_cut)
@@ -988,6 +990,27 @@ void main()
             const vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
             const vec3 wgt = amp * (-fw / mix(8.0, 5.0, clamp(pc.sharp, 0.0, 1.0)));
             c.rgb = clamp((c.rgb + (n + so + we + ea) * wgt) / (1.0 + 4.0 * wgt), 0.0, 1.0);
+        }
+    }
+    // the game's crosshair out of the picture while the hand aims (vr.inc vr_hands_slot, bit 5): it stands where the head
+    // looks, the shots go where the hand's ray does. Its pixels take the picture's beside them
+    if ((hands.w[pc.slot * 32u] & 32u) != 0u && all(lessThan(abs(q - 0.5 * vec2(float(SRC_W), float(SRC_H))), vec2(100.0))))
+    {
+        const vec2 inv = 1.0 / vec2(float(SRC_W), float(SRC_H));
+        const float a = max(textureLod(ui, (q - 3.0) * inv, 0.0).a, max(textureLod(ui, q * inv, 0.0).a, textureLod(ui, (q + 3.0) * inv, 0.0).a));
+        if (a > 0.02 && !ui_menu())
+        {
+            vec3 bg = vec3(0.0);
+            float bn = 0.0;
+            for (int k = 0; k < 8 && bn < 2.0; ++k)
+            {
+                const float r = k < 4 ? 20.0 : 70.0;
+                const vec2 qc = q + vec2((k & 1) != 0 ? r : -r, (k & 2) != 0 ? r : -r);
+                if (textureLod(ui, qc * inv, 0.0).a < 0.02)
+                    bg += frame_at(qc).rgb, bn += 1.0;
+            }
+            if (bn > 0.0)
+                c.rgb = mix(c.rgb, bg / bn, smoothstep(0.02, 0.12, a));
         }
     }
     // the check (pc.phase bit 7, vr.inc VR_UI_DEPTH_SHOW_FLAG): where the frame shown here has UI, tinted green

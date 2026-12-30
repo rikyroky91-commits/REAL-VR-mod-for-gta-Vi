@@ -144,6 +144,7 @@ cp "$M3/fmradio.inc" /tmp/fmradio.inc     # the FM radio mod's overlay and pad (
 cp "$M3/hotas.inc" /tmp/hotas.inc         # the flight-stick probe (included by the inline loop, before menu.inc)
 cp "$M3/wheel.inc" /tmp/wheel.inc         # a steering wheel on the flight stick's port (after hotas.inc)
 cp "$M3/sense.inc" /tmp/sense.inc         # PS VR2 Sense controllers: M0 diagnostics (after vr.inc)
+cp "$M3/sense_out.inc" /tmp/sense_out.inc # the game's rumble / trigger effects on the Sense (before vr.inc)
 cp "$M3/ik.inc" /tmp/ik.inc               # Phase 3: real 3D game arms & weapon Skeleton IK (after sense.inc)
 cp "$M3/arm_math.h" /tmp/arm_math.h       # its solver (host test: tests/run_arm_math_test.sh)
 cp "$M3/menu_draw.h" /tmp/menu_draw.h     # its look + compositing (no console code; menu_preview.py runs it on a PC)

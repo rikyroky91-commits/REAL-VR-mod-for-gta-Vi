@@ -27,12 +27,16 @@
  * (g_hap_peak_milli, the largest since the last send) and sent to the launcher over UDP on 127.0.0.1:VIB_HAP_PORT
  * by the flight stick's reader thread (hotas.inc, every HOTAS_READ_US while a steering wheel reads): {"VHAP", seq,
  * peak x1000, grains}. The launcher turns it into the G29's vibration (native/auto/wheel_usb.inc). The
- * PortSetAttributes hook is always in; the rumble / trigger hooks and the probe's figures only with the log switch.
+ * PortSetAttributes hook is always in; the probe's figures only with the log switch.
+ * ON THE SENSE (2026-12-30, sense_out.inc): all three hooks are in from the start (VIB_HOOKS_OFF_FLAG leaves the first two
+ * out, as before) and hand what they hear to sense.inc. While a Sense takes it, the DualSense gets strengths of 0,
+ * effects of mode 0 and a silent haptics buffer instead.
  * ---- */
 #include <sys/socket.h>
 #include <netinet/in.h>
 #define VIB_GOT (GAME_BASE + 0x0a3468a0ull)         /* scePadSetVibration (EU PPSA01547 NID yFVnOdGxvZY) */
 #define TRIG_GOT (GAME_BASE + 0x0a346898ull)        /* scePadSetTriggerEffect (EU PPSA01547 NID 2JgFB2n9oUM) */
+#define VIB_HOOKS_OFF_FLAG VIVR_DIR "ps5-fg-vib-hooks-off" /* read at the game's start */
 #define VIB_LOG_FLAG VIVR_DIR "ps5-fg-vib-log"
 #define VIB_LOG VIVR_DIR "ps5-vib.txt"
 #define VIB_RING 1024
@@ -53,7 +57,8 @@ static vib_event g_vib_ring[VIB_RING];
 static volatile uint32_t g_vib_head = 0; /* events written (the ring index is head % VIB_RING) */
 static uint32_t g_vib_tail = 0;          /* events the worker has looked at */
 static volatile uint64_t g_vib_calls = 0, g_trig_calls = 0;
-static uint64_t g_vib_orig = 0, g_trig_orig = 0, g_vib_t0 = 0;
+static uint64_t g_vib_orig = 0, g_vib_t0 = 0;
+static volatile bool g_ao_probe = false; /* the log switch (vib_poll): the ring, and the bed ports' figures */
 static volatile uint8_t g_vib_large = 0, g_vib_small = 0; /* the game's latest strengths (any handle) */
 static int g_vib_hook_rc = -1;
 
@@ -78,8 +83,14 @@ static int32_t vib_hook(int32_t handle, const void *param)
         if (v != s_last)
         {
             s_last = v;
-            vib_push(handle, 0, p, 2);
+            if (g_ao_probe)
+                vib_push(handle, 0, p, 2);
         }
+        g_game_vib = v;
+        __atomic_store_n(&g_game_vib_t, tsc(), __ATOMIC_RELEASE);
+        static const uint8_t STILL[8] = {0};
+        if (sense_out_fresh(g_sense_vib_t))
+            param = STILL;
     }
     return ((vib_fn)(uintptr_t)g_vib_orig)(handle, param);
 }
@@ -94,7 +105,21 @@ static int32_t trig_hook(int32_t handle, const void *param)
         {
             s_have = true;
             memcpy(s_last, param, sizeof(s_last));
-            vib_push(handle, 1, s_last, sizeof(s_last));
+            if (g_ao_probe)
+                vib_push(handle, 1, s_last, sizeof(s_last));
+        }
+        const trig_param *const p = (const trig_param *)param;
+        g_trig_handle = handle;
+        __atomic_add_fetch(&g_trig_seq, 1u, __ATOMIC_ACQ_REL);
+        for (int k = 0; k < 2; k++)
+            if (p->mask >> k & 1u)
+                memcpy(g_trig_game.fx[k], p->fx[k], TRIG_FX_BYTES);
+        __atomic_add_fetch(&g_trig_seq, 1u, __ATOMIC_ACQ_REL);
+        if (sense_out_fresh(g_sense_trig_t))
+        {
+            alignas(8) trig_param off = {};
+            off.mask = p->mask;
+            return ((vib_fn)(uintptr_t)g_trig_orig)(handle, &off);
         }
     }
     return ((vib_fn)(uintptr_t)g_trig_orig)(handle, param);
@@ -120,23 +145,25 @@ struct ao_port
 };
 static ao_port g_ao[AO_SLOTS] = {{0xffffffffu}, {0xffffffffu}, {0xffffffffu}, {0xffffffffu}};
 static uint64_t g_ao2_setattr_orig = 0;
-static volatile bool g_ao_probe = false; /* the log switch (vib_poll): the bed ports' figures */
 static uint32_t g_hap_peak_milli = 0;    /* the haptics port's loudest sample since the last send, x1000 */
 static uint32_t g_hap_grains = 0;        /* its buffers since the last send */
-/* a haptics buffer's loudest sample (its first 128 floats; 0 when they are not samples) */
-static float hap_peak(const float *pf)
+alignas(64) static const float g_hap_silence[16384] = {}; /* longer than any grain the port takes (2048 frames, 8 channels) */
+static const void *const g_hap_silence_at = g_hap_silence;
+/* a haptics buffer's loudest sample, the even and the odd ones: left and right [INFERENCE: two channels, interleaved] */
+static void hap_peak_lr(const float *pf, float m[2])
 {
-    float m = 0.0f;
+    m[0] = m[1] = 0.0f;
     for (int i = 0; i < 128; i++)
     {
-        const float v = pf[i];
-        if (!(v > -64.0f && v < 64.0f))
-            return 0.0f;
-        const float a = v < 0.0f ? -v : v;
-        if (a > m)
-            m = a;
+        const float v = pf[i], a = v < 0.0f ? -v : v;
+        if (!(a < 64.0f))
+        {
+            m[0] = m[1] = 0.0f;
+            return;
+        }
+        if (a > m[i & 1])
+            m[i & 1] = a;
     }
-    return m;
 }
 /* the game's audio thread only (one writer); the worker reads and resets without a lock: rough figures are enough */
 static void ao_sample(ao_port &s, const void *buf)
@@ -197,16 +224,22 @@ static int32_t ao2_setattr_hook(uint32_t port, const void *attrs, uint32_t num)
         }
         if (buf && (port >> 16) == 6)
         {
-            const uint32_t m = (uint32_t)(hap_peak((const float *)buf) * 1000.0f);
+            float lr[2];
+            hap_peak_lr((const float *)buf, lr);
+            const uint32_t m = (uint32_t)(fmaxf(lr[0], lr[1]) * 1000.0f);
             uint32_t cur = __atomic_load_n(&g_hap_peak_milli, __ATOMIC_RELAXED);
             while (m > cur &&
                    !__atomic_compare_exchange_n(&g_hap_peak_milli, &cur, m, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
             {
             }
-            uint32_t scur = __atomic_load_n(&g_hap_sense_milli, __ATOMIC_RELAXED);
-            while (m > scur &&
-                   !__atomic_compare_exchange_n(&g_hap_sense_milli, &scur, m, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED))
+            for (int k = 0; k < 2; k++)
             {
+                const uint32_t mk = (uint32_t)(lr[k] * 1000.0f);
+                uint32_t s = __atomic_load_n(&g_hap_sense_milli[k], __ATOMIC_RELAXED);
+                while (mk > s && !__atomic_compare_exchange_n(&g_hap_sense_milli[k], &s, mk, true, __ATOMIC_RELAXED,
+                                                              __ATOMIC_RELAXED))
+                {
+                }
             }
             __atomic_fetch_add(&g_hap_grains, 1u, __ATOMIC_RELAXED);
         }
@@ -226,6 +259,15 @@ static int32_t ao2_setattr_hook(uint32_t port, const void *attrs, uint32_t num)
                 if (buf)
                     ao_sample(*s, buf);
             }
+        }
+        if (buf && (port >> 16) == 6 && sense_out_fresh(g_sense_vib_t))
+        { /* the Sense have it: the same call with a silent buffer (the game's own list is not touched) */
+            ao2_attr still[16];
+            memcpy(still, attrs, num * sizeof(ao2_attr));
+            for (uint32_t k = 0; k < num; k++)
+                if (still[k].id == 0 && still[k].size == 8 && still[k].value)
+                    still[k].value = &g_hap_silence_at;
+            return ((ao2_setattr_fn)(uintptr_t)g_ao2_setattr_orig)(port, still, num);
         }
     }
     return ((ao2_setattr_fn)(uintptr_t)g_ao2_setattr_orig)(port, attrs, num);
@@ -261,16 +303,16 @@ static void vib_hap_send(void)
     (void)sendto(s_fd, p, sizeof(p), MSG_DONTWAIT, (const struct sockaddr *)&to, sizeof(to));
 }
 /* the GOT slots to the hooks (menu.inc's install, after the pad hook: the same .got page): PortSetAttributes always,
- * the rumble and the trigger effects only with the log switch; a slot that does not hold a library address is left
+ * the rumble and the trigger effects unless VIB_HOOKS_OFF_FLAG; a slot that does not hold a library address is left
  * alone */
 static void vib_install(void)
 {
-    const bool logging = sw_on(VIB_LOG_FLAG);
+    const bool wanted = !sw_on(VIB_HOOKS_OFF_FLAG);
     const uint64_t v = *(volatile uint64_t *)(uintptr_t)VIB_GOT, t = *(volatile uint64_t *)(uintptr_t)TRIG_GOT;
     const uint64_t page = VIB_GOT & ~0x3fffull; /* TRIG_GOT and AO2_GOT_SETATTR share it */
     const uint64_t cur = *(volatile uint64_t *)(uintptr_t)AO2_GOT_SETATTR;
-    const bool v_ok = logging && v && !(v >= GAME_BASE && v < GAME_BASE + 0x10000000ull);
-    const bool t_ok = logging && t && !(t >= GAME_BASE && t < GAME_BASE + 0x10000000ull);
+    const bool v_ok = wanted && v && !(v >= GAME_BASE && v < GAME_BASE + 0x10000000ull);
+    const bool t_ok = wanted && t && !(t >= GAME_BASE && t < GAME_BASE + 0x10000000ull);
     const bool a_ok =
         (AO2_GOT_SETATTR & ~0x3fffull) == page && cur && !(cur >= GAME_BASE && cur < GAME_BASE + 0x10000000ull);
     if (!v_ok && !t_ok && !a_ok)
@@ -305,8 +347,8 @@ static void vib_install(void)
     g_vib_hook_rc = (v_ok ? 0 : 4) | (t_ok ? 0 : 8);
     flog(VIVR_DIR "ps5-worker.txt",
          "vibration: scePadSetVibration %s, scePadSetTriggerEffect %s, sceAudioOut2PortSetAttributes %s\n",
-         v_ok ? "hooked" : logging ? "NOT hooked" : "not hooked (no log switch)",
-         t_ok ? "hooked" : logging ? "NOT hooked" : "not hooked (no log switch)", a_ok ? "hooked" : "NOT hooked");
+         v_ok ? "hooked" : wanted ? "NOT hooked" : "not hooked (ps5-fg-vib-hooks-off)",
+         t_ok ? "hooked" : wanted ? "NOT hooked" : "not hooked (ps5-fg-vib-hooks-off)", a_ok ? "hooked" : "NOT hooked");
 }
 /* the worker, twice a second: the ring's new events and the call counts, while the switch is there */
 static void vib_poll(void)

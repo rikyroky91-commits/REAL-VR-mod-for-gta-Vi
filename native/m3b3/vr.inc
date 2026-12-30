@@ -21,7 +21,7 @@
  *
  * Live switches: /data/vivr/ps5-fg-vr (file: on; its content = the window's half-width tangent, or `auto`: the game's
  * own field of view, so everything shows at its true size), /data/vivr/ps5-fg-vr-ipd (the eye baseline in mm, default
- * 63; 0 = flat), /data/vivr/ps5-fg-vr-cap (the largest disparity in eye px, default 128: lower flattens what is nearer
+ * 63; 0 = flat), /data/vivr/ps5-fg-vr-near (the largest disparity in eye px, default 128: lower flattens what is nearer
  * than ~0.35 m and narrows the smeared background beside it), /data/vivr/ps5-fg-vr-sharp (sharpening, 0 .. 1, default
  * 1.0), /data/vivr/ps5-fg-vr-head (file: the game camera follows the head, step 3; the facing when it appears is
  * straight ahead), /data/vivr/ps5-fg-vr-steady (the stereo depth steadied over frames: this frame's share, default 0.05;
@@ -61,12 +61,12 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_WARP_DEFAULT 1.3f
 #define VR_WARP_TAB 16384u /* floats a table (Hmd2 wants at least the eye's width or height) */
 #define VR_BILINEAR_FLAG VIVR_DIR "ps5-fg-vr-bilinear" /* exists: the frame read bilinear (else Catmull-Rom), live */
-#define VR_CAP_FLAG VIVR_DIR "ps5-fg-vr-cap" /* the largest disparity, eye px, live */
+#define VR_CAP_FLAG VIVR_DIR "ps5-fg-vr-near" /* the largest disparity, eye px, live (ps5-fg-vr-cap until v36: another curve) */
 /* in scale-1 eye px: nearer than k / cap shows at that one depth. 64 flattened a scooter's handlebars and the arms
  * into one cutout (everything nearer than ~0.7 m at the 74 degree vehicle FOV, console 2026-12-05); 128 gave them
  * depth (flat only nearer than ~0.35 m); with 160 "128 seemed ok too", and more costs strain and wider fill bands.
  * 160 is the default since v0.2.0 (owner 2026-12-06: his own setting) */
-#define VR_CAP_DEFAULT 35.0f /* tanh sweet-spot cap: balanced near+far 3D depth with clean narrow disocclusion */
+#define VR_CAP_DEFAULT 56.0f /* true depth down to ~0.85 m, then closing on this: the hands and the gun keep theirs nearly, their gaps stay narrow */
 #define VR_STEADY_FLAG VIVR_DIR "ps5-fg-vr-steady" /* this frame's share of the steadied stereo depth, live */
 #define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
@@ -82,7 +82,11 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_MODE_120HZ UINT64_C(0x2000f)
 #define VR_HZ_FLAG VIVR_DIR "ps5-fg-vr-hz" /* the headset's refresh: 120, else 90; read when the output starts */
 #define VR_FPS_FLAG VIVR_DIR "ps5-fg-vr-fps" /* the game's frame rate in VR mode (default refresh / 3); read then too */
-#define VR_AER_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-off" /* Phase 2: disable true geometric AER (ON by default -> Z3D fallback) */
+/* THE 3D (2026-12-30). Steady (the default again): one camera between the eyes, both eyes from its picture and depth, a
+ * frame made for every other refresh. AER (v33 - v36's default) draws one eye a frame: each eye had a new picture 22.5
+ * times a second and a moved one in between, over one upscaler history shared by two viewpoints, so every near edge
+ * changed 22 times a second - "e' tutto un tremolio" (owner, 2026-12-30). It is this switch now */
+#define VR_AER_FLAG VIVR_DIR "ps5-fg-vr-aer-on"
 #define VR_AER_RESET_HIST_FLAG VIVR_DIR "ps5-fg-vr-aer-reset-hist" /* A/B opt-in: force PSSR/TAA reset in AER */
 #define VR_AER_FPS_FLAG VIVR_DIR "ps5-fg-vr-aer-fps" /* the game's rate in AER (default hz / 2: every eye image shows for the same two refreshes; at full hz the game missed some and the eyes took uneven turns) */
 #define VR_IK_SEAT_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-seat-off" /* in a vehicle the game's own animation keeps the arms */
@@ -536,7 +540,7 @@ static volatile bool g_vr_ui_show = false;              /* VR_UI_DEPTH_SHOW_FLAG
 static volatile bool g_vr_aer_mv = true;                /* not VR_AER_MV_OFF_FLAG: vrstereo.comp pc.phase bit 10 */
 static volatile bool g_vr_aer_mid = true;               /* not VR_AER_MID_OFF_FLAG: a pair for every refresh (vr_record_pair_aer) */
 static uint64_t g_vr_aer_mids = 0;
-static volatile bool g_vr_aer_on = true;                /* !VR_AER_OFF_FLAG: live alternate-eye true stereo (default ON) */
+static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alternate-eye stereo */
 /* the hands on a wheel or a stick (sense.inc, bit 0 left, bit 1 right): the game's own animation holds them there and
  * turns them with it, so the arms leave them alone (ik.inc) */
 static volatile uint32_t g_sense_wheel_hands = 0;
@@ -1662,6 +1666,8 @@ struct sense_aim_snap
 };
 static bool sense_aim_get(sense_aim_snap *out);
 static bool sense_right_aim_ok(void);
+static void sense_log_line(void);
+static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us);
 /* SMOOTH: the world turn of the last camera call that turned the active matrix (new rows = W old rows), for the
  * publisher's position move in the head's axes */
 static float g_vr_late_w[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
@@ -1766,8 +1772,9 @@ static void vr_late_turn(const float old_rows[12], const float *frame)
         if (t.mode <= 2)
             vr_aim_turn_copy(t, old_rows, frame);
 }
-/* Compute roll-free GTA world matrix aiming along the right Sense controller's 15 m parallax-compensated ray.
+/* Compute roll-free GTA world matrix aiming along the right Sense controller's ray, to the point it meets.
  * head: the pose head_frame was turned by - the ray is brought into that head's axes, not the last eye pair's. */
+static volatile float g_vr_aim_dist = 15.0f; /* metres along the right hand's ray to what it meets (vr_hands_slot) */
 static bool vr_sense_hand_rows(const float *head_frame, const vr_pose &head, float hand_rows[12])
 {
     sense_aim_snap sa;
@@ -1775,9 +1782,12 @@ static bool vr_sense_hand_rows(const float *head_frame, const vr_pose &head, flo
         return false;
     float m[9];
     vr_quat_matrix(head.quat, m);
+    /* the game shoots from its camera, the ray starts at the hand: they meet where the dot is. (15 m for all until v36:
+     * at 3 m the shot landed a hand's width beside the dot) */
     float w[3];
+    const float dist = g_vr_aim_dist;
     for (int i = 0; i < 3; i++)
-        w[i] = sa.pt[1][i] - head.pos[i] + 15.0f * sa.aim_trk[i];
+        w[i] = sa.pt[1][i] - head.pos[i] + dist * sa.aim_trk[i];
     const float tx = m[0] * w[0] + m[3] * w[1] + m[6] * w[2]; /* R^T w */
     const float ty = m[1] * w[0] + m[4] * w[1] + m[7] * w[2];
     const float tz = m[2] * w[0] + m[5] * w[1] + m[8] * w[2];
@@ -3747,7 +3757,8 @@ static bool vr_record_begin(uint64_t seq)
         const float step = s_cap_t ? (float)TSC_NS(s_cap_t, now) / (float)VR_AIM_EYE_EASE_NS : 1.0f;
         s_cap_t = now;
         s_ads_mix = target > s_ads_mix ? fminf(target, s_ads_mix + step) : fmaxf(target, s_ads_mix - step);
-        const float ads_cap = fminf(g_vr_cap, 12.0f);
+        /* aimed by hand nothing comes up to the eye: the depth stays as it is when L2 goes down */
+        const float ads_cap = g_vr_aim_mode == VR_AIM_SENSE ? g_vr_cap : fminf(g_vr_cap, 12.0f);
         const float eff_cap = g_vr_cap + (ads_cap - g_vr_cap) * s_ads_mix;
         pc.cap = eff_cap * (float)g_vr_eye_w / 1920.0f;
     }
@@ -3880,6 +3891,39 @@ static void vr_pair_phase(VkCommandBuffer cmd, vr_stereo_push &pc, uint32_t phas
     g_blk_dispatches++;
     blk_stage(kind);
 }
+/* one pair's Sense slot (vrstereo.comp binding 10). First what the shader left in it the last time round (VR_EYES pairs
+ * ago): word 28, the metres along the right hand's ray to where it met the world. Then the hands of this pair, and
+ * bit 5: the game's own crosshair, which stands where the head looks, comes out of the picture - the ray's dot is the
+ * sight (owner 2026-12-30). A scope keeps its reticle; ps5-fg-sense-reticle keeps them all */
+#define SENSE_RETICLE_FLAG VIVR_DIR "ps5-fg-sense-reticle"
+static volatile bool g_vr_reticle_keep = false;
+static void vr_hands_slot(uint32_t *hw, const vr_pose &pose, uint64_t at_us)
+{
+    static uint32_t s_none = 0;
+    static bool s_ever = false;
+    ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+    if ((hw[0] & 12u) == 4u)
+    {
+        float d;
+        memcpy(&d, &hw[28], 4);
+        const float was = g_vr_aim_dist;
+        if (d > 0.5f && d < 300.0f)
+        {
+            s_none = 0, s_ever = true;
+            g_vr_aim_dist = 1.0f / (1.0f / was + 0.4f * (1.0f / d - 1.0f / was));
+        }
+        else if (s_ever && ++s_none > 30u) /* the sky, or nothing within the ray's length */
+            g_vr_aim_dist = 40.0f;
+    }
+    sense_hands_fill(hw, pose, at_us);
+    const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
+    memcpy(&hw[1], &ipd_m, 4);
+    const bool scope = g_fg_block_vfov > 0.01f && g_fg_block_vfov < VR_SCOPE_FOV_DEG * 0.017453293f;
+    if ((hw[0] & 2u) && g_vr_aim_mode == VR_AIM_SENSE && g_vr_ui_mapped && !g_vr_paused && !scope && !g_vr_reticle_keep)
+        hw[0] |= 32u;
+    ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+}
+
 
 /* the next frame's eye pair, into its slot (frame % VR_EYES): from generated frame `gen` (its output image and
  * per-time depth: read before the generator's next round overwrites them), or the real frame (gen < 0: its ring
@@ -3903,11 +3947,8 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
        * apart, the real frame (t = 1) last, so a pair at t shows (1 - t) of the block's span before it */
         uint32_t *const hw = g_vr_hands + pc.slot * VR_HANDS_SLOT_WORDS;
         const float early = gen >= 0 ? 1.0f - t : 0.0f;
-        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u],
-                         sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
-        const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
-        memcpy(&hw[1], &ipd_m, 4);
-        ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+        vr_hands_slot(hw, g_vr_frame_pose[frame & 7u],
+                      sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
     }
     pc.tg = gen >= 0 ? t : 1.0f;
     const uint32_t turned = turn && gen >= 0 && t < 1.0f ? 16u : 0u; /* vrstereo.comp: the window's turned edges */
@@ -3965,11 +4006,8 @@ static uint64_t vr_record_pair_aer(VkCommandBuffer cmd, float t)
     {
         uint32_t *const hw = g_vr_hands + slot * VR_HANDS_SLOT_WORDS;
         const float early = mid ? 1.0f - t : 0.0f;
-        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u],
-                         sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
-        const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
-        memcpy(&hw[1], &ipd_m, 4);
-        ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
+        vr_hands_slot(hw, g_vr_frame_pose[frame & 7u],
+                      sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
     }
     const uint32_t cur_r = (uint32_t)(g_fg_block_count % 3u);
     const uint32_t prev_r = (uint32_t)((g_fg_block_count + 2u) % 3u);
@@ -4537,7 +4575,7 @@ static bool vr_output_start(void)
     const int32_t crc = rrc == 0 ? sceVideoOutConfigureOutput(vh, vr_mode, nullptr, nullptr, nullptr) : -1;
     {
         const float hz = (float)g_vr_hz;
-        const bool aer = !sw_on(VR_AER_OFF_FLAG);
+        const bool aer = sw_on(VR_AER_FLAG);
         g_vr_aer_on = aer;
         g_vr_aer_keep_hist = !sw_on(VR_AER_RESET_HIST_FLAG);
         const float dflt_fps = aer ? 0.5f * hz : (g_vr_hz == 90u ? 45.0f : 40.0f);
@@ -6051,10 +6089,11 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "stereo: baseline %.1f mm%s\n", (double)ipd, ipd > 0.0f ? "" : " (flat: the TV's frame in both eyes)");
     }
     {
-        const bool aer = !sw_on(VR_AER_OFF_FLAG);
+        const bool aer = sw_on(VR_AER_FLAG);
         const bool keep_hist = !sw_on(VR_AER_RESET_HIST_FLAG);
         g_vr_aer_keep_hist = keep_hist;
         g_vr_aer_mv = !sw_on(VR_AER_MV_OFF_FLAG);
+        g_vr_reticle_keep = sw_on(SENSE_RETICLE_FLAG);
         g_vr_aer_mid = !sw_on(VR_AER_MID_OFF_FLAG);
         if (aer != g_vr_aer_on)
         {
@@ -6394,6 +6433,7 @@ static void vr_counters(const char *why)
          (unsigned long long)__atomic_load_n(&g_vr_ik_wpn_hits, __ATOMIC_RELAXED),
          (unsigned long long)g_vr_ik_applied,
          (unsigned long long)g_vr_ik_skel_miss, (unsigned long long)g_vr_ik_slot_miss);
+    sense_log_line();
     if (g_vr_ik_on)
         ik_log();
     g_vr_turn_max = 0.0f;

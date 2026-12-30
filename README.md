@@ -2,7 +2,7 @@
 <p align="center">
   <img src="https://img.shields.io/badge/Game-PPSA01547_(EU_01.003.001)-d63fb5" alt="Game: PPSA01547 EU 01.003.001">
   <img src="https://img.shields.io/badge/PS5_Firmware-14.42-5865F2" alt="PS5 Firmware: 14.42">
-  <img src="https://img.shields.io/badge/3D_Mode-AER_True_3D_%2B_Z3D-2ea043" alt="3D Mode: AER True 3D + Z3D">
+  <img src="https://img.shields.io/badge/3D_Mode-Steady_Z3D_%2B_AER-2ea043" alt="3D Mode: steady Z3D + AER">
   <img src="https://img.shields.io/badge/Controls-PS_VR2_Sense_6DoF_%2B_3D_Laser-0070d1" alt="PS VR2 Sense 6DoF + 3D Laser">
   <img src="https://img.shields.io/badge/Hands-3D_Arms_Skeleton_IK-8957e5" alt="3D Arms Skeleton IK">
   <img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License: GPL-3.0">
@@ -10,7 +10,7 @@
 
 # REAL VR mod for GTA VI (PS5 EU PPSA01547 · FW 14.42)
 
-**Full PlayStation VR2 mod for GTA VI on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: featuring **PS VR2 Sense 6DoF aiming with depth-tested 3D laser sight, virtual steering wheel, gestures & haptics**, **True Geometric Stereoscopic 3D via AER (Alternate-Eye Rendering)** alongside anti-ghosting **Z3D (`45 → 90 Hz` `2×`)**, and **Real 3D Arms, Hands & Weapon driven by analytical 2-bone Skeleton IK** on the game's RAGE 9 `crSkeleton`.
+**Full PlayStation VR2 mod for GTA VI on a jailbroken PS5 / PS5 Pro running firmware `14.42` (`26.08-14.42.00`) with EU `PPSA01547` (`01.003.001`)**: featuring **PS VR2 Sense 6DoF aiming with depth-tested 3D laser sight, virtual steering wheel, gestures & haptics**, **steady stereoscopic 3D from the picture's depth (`45 → 90 Hz`)**, with **AER (Alternate-Eye Rendering)** as a switch, and **Real 3D Arms, Hands & Weapon driven by analytical 2-bone Skeleton IK** on the game's RAGE 9 `crSkeleton`.
 
 > **Upstream project:** This repository builds upon [thenayr/vivr](https://github.com/thenayr/vivr) (originally targeting US `PPSA38500` `01.002.001` on FW `13.60`), [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg), and the EU `PPSA01547` / FW `14.42` port.
 
@@ -36,7 +36,7 @@
 
 ## REAL VR Architecture (Phases 1–3)
 
-> **Status note:** played twice on a PS5 Pro on 2026-12-30: AER stereo, head tracking and the arms ran, but the result was **not good** (judder, flat torn hands, the gun off the hand). Since then the queue, the arms, the held weapon and all hand controls were reworked; that version is checked **on a PC only** and has not been in a headset yet. Without a posed hand to work from, the game's own arms are shown. Reports: `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines).
+> **Status note:** played three times on a PS5 Pro on 2026-12-30, and not good yet: the 3D shimmered (AER), rumble and triggers stayed on the DualSense, the crosshair followed the head, and the wheel, punches and grabs did nothing without the grips held. All of these are reworked since; that version is checked **on a PC only** and has not been in a headset. Without a posed hand to work from, the game's own arms are shown. Reports: `/data/vivr/ps5-vr.txt` (its `sense:`, `ik:` and `aer:` lines).
 
 ### Phase 1 — Full PS VR2 Sense 6DoF Controls (`v25`)
 
@@ -47,12 +47,12 @@
 
 ### Phase 2 — True Geometric Stereoscopic 3D via AER (`v26`–`v30`)
 
-- **Alternate-Eye Rendering (`VR 3D & head → 3D mode: AER 3D` or `/data/vivr/ps5-fg-vr-aer`):** Renders alternating physical left and right eye viewpoints (`±IPD/2` lateral camera offset isolated strictly to the drawn camera copy after IK) with exact per-frame eye tagging (`vr_cam_rec.aer_eye`) and 4 m teleport/cut protection, eliminating Z3D disocclusion artifacts and flat close-range objects.
+- **Alternate-Eye Rendering (`VR 3D & head → 3D mode: AER` or `/data/vivr/ps5-fg-vr-aer-on`):** Renders alternating physical left and right eye viewpoints (`±IPD/2` lateral camera offset isolated strictly to the drawn camera copy after IK) with exact per-frame eye tagging (`vr_cam_rec.aer_eye`) and 4 m teleport/cut protection, eliminating Z3D disocclusion artifacts and flat close-range objects.
 - **True stereoscopic 3D HUD & subtitles (`1.8 m` comfort depth):** Minimap, bars, wanted stars, and pulled-up subtitles converge cleanly at `1.8 m` in both AER 3D and Z3D (plus upgraded 6-tap directional clean background fill in Z3D).
 - **PSSR / TAA history** is kept between the two eyes (`/data/vivr/ps5-fg-vr-aer-reset-hist` resets it at every eye change, for A/B testing).
 - **Reprojection of the older eye:** one eye's picture is always a game frame older. It is moved to the present by the camera's whole move and turn, and by the game's own motion vectors for what moves by itself (people, cars, your cockpit, your gun); `ps5-fg-vr-aer-mv-off` leaves the motion vectors out. Near things (hands, a gun, a person) are looked for first, from 0.2 m out, so they are not mistaken for the wall behind them. The frame generation passes are skipped.
 - **A picture for every refresh:** between two game frames (45 a second) both eyes are brought to the time in between, each from its own frame, so nothing shows twice at 90 Hz (`ps5-fg-vr-aer-mid-off` leaves it out).
-- **Live mode switching:** Toggle between **AER 3D** (the game at half the headset's rate, 45 fps at 90 Hz, so each eye gets a new picture 22.5 times a second; `ps5-fg-vr-aer-fps` changes it) and **Z3D (`45 → 90 Hz` `2×`)**.
+- **Steady 3D is the default, AER a switch (`VR 3D & head → 3D mode`, or `/data/vivr/ps5-fg-vr-aer-on`):** in AER each eye gets a new picture only 22.5 times a second and near edges shimmer at that rate. Steady 3D draws one picture from between the eyes, 45 a second plus a made one each, and gives both eyes theirs from its depth. Its limit: what a near thing hides from one eye was never drawn, so the narrow strip beside it is filled from the background.
 
 ### Phase 3 — Real 3D Arms, Hands & Weapon via Skeleton IK (`v27`)
 
@@ -203,16 +203,18 @@ whenever you like, and switch the DualSense off once you're playing if you want.
 
 | Sense | Does |
 |---|---|
-| **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
+| **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot, which is the sight: the game's own crosshair is taken out while the hand aims (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
 | **The grips are your hands** | A held grip closes that hand on what is there: a holster, the wheel, a magazine, the gun's fore-end, or nothing (a fist). It is not `L1` / `R1` to the game; a quick tap away from all of those still is |
 | **Holsters: right hip, or over the right shoulder** | Squeeze the right grip there to draw or put away the last weapon; hold it to open the loadout and pick with the right stick |
 | **Reload** | Close the left hand at the left of your belt (a magazine), keep it closed and bring it to the gun |
 | **Second hand** | Close the left hand on the gun, ahead of the right one: aim steadies until you open it |
-| **Punch / guard** | Fists shut (grips held), strike away from the chest (`□`, fast = heavy). After a punch, both fists before the face block (`✕`). An open hand does nothing |
+| **Punch / guard** | Strike away from the chest, hand closed or open (`□`, fast = heavy); a hand holding a gun hits only with its grip closed. After a punch, both hands before the face block (`✕`) |
 | **Overhead `L1 + R1` (both hands raised)** | Open / close the VR mod menu instantly from anywhere |
 | **Physical crouch / duck** | Crouch on foot (`○`) or duck in cars (`○` held); `ps5-fg-vr-crouch-off` disables |
-| **More on foot** | Enter vehicle (both hands forward, both grips at once → `△`), Phone / Map (left hand near the face, grip tap / `0.45 s` hold), left shoulder: explosive, reach out and grip: interact (`△`), hop or both hands thrown up: jump (`✕`), arm-swing run (`L3`) |
-| **Driving** | Close one or both hands on the wheel in front of you and turn it; looking around does not steer, and a hand can let go while the other keeps the wheel. **Shoot:** right hand off the wheel with its grip held aims, its trigger fires and the left stick is the pedals meanwhile. Left-door exit (left grip at the door → `△`), dashboard: the vehicle menu (right grip, low to the right), horn (tap the hub) |
+| **More on foot** | Enter vehicle (both hands forward, both grips at once → `△`), Phone / Map (left hand near the face, grip tap / `0.45 s` hold), left shoulder: explosive, hop or both hands thrown up: jump (`✕`), arm-swing run (`L3`) |
+| **Driving** | Hold both hands up as on a wheel and turn them: no grip needed. Or close one or both hands on the wheel, and a hand can let go while the other keeps it. Hands in the lap leave it alone, the left stick wins over it, and looking around does not steer. **Shoot:** right hand off the wheel with its grip held aims, its trigger fires and the left stick is the pedals meanwhile. Left-door exit (left grip at the door → `△`), dashboard: the vehicle menu (right grip, low to the right), horn (tap the hub) |
+| **Grab** | Reach out, or down, with either hand and close it: interact (`△`) for as long as it is shut; low down `L1` follows, the prompt for a weapon on the ground (not confirmed in the game yet) |
+| **Vibration and triggers** | The game's haptics, rumble and trigger effects play on the Sense controllers (L2's on the left, R2's on the right) and the DualSense is still meanwhile. The Sense have one motor each: strengths, not the DualSense's fine detail |
 | **Flying** | Close the right hand ahead of you: a flight stick (roll and pitch), `✕` shoots while you hold it |
 | **Menu laser (`R2` select / `L2` back)** | Point at the floating VR mod menu with hover highlight, `R2` to select and `L2` to go back, with haptic feedback |
 | **Hold both stick presses (`L3 + R3`)** | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
@@ -276,7 +278,7 @@ front of you as a panel with a green **VR** mark. Most rows apply at once; graph
 | Page | Rows |
 |---|---|
 | **VR picture** | Dark-area lift, HDR white (with HDR on), Edge fade, Eye resolution, HUD in view (OFF / NEAR / MID / EDGE), UI in front |
-| **VR 3D & head** | 3D mode (Z3D / AER 3D), 3D strength, Nearest depth, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Sense 3D arms (ON / OFF), Gaps, Head in generated frames, First-person start, Run direction, Tilt stereo |
+| **VR 3D & head** | 3D mode (STEADY / AER), 3D strength, Nearest depth, Screen size, Wide 3rd person, Stick turns, Head turns camera, More head & ride: Sense 3D arms (ON / OFF), Gaps, Head in generated frames, First-person start, Run direction, Tilt stereo |
 | **VR eyes** | Foveation (OFF, 5° – 20°), Foveation type (EYE TRACKED / STATIONARY), Gaze ring, Gaze height |
 | **VR aim** | Aim follows head (OFF / AIM / GUN / SMOOTH / SENSE), Aim in 3rd person, Aim zoom, Aim field of view, Aiming eye, Aim pull-back, Phone distance, Scope view |
 | **VR settings** | What this launch was, First person, Prone, Bike eye height, Car eye height, Clear picture (no vignette, dark edges, depth of field, motion blur), Exposure (fast eye adaptation), Heat haze |
