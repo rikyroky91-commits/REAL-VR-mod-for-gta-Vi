@@ -1,7 +1,7 @@
-# REAL VR — Feature Highlights
+# TRUE VR — Feature Highlights
 
 **VR for VI: the game in the PlayStation VR2 headset, in stereo 3D, at 90 Hz — plus frame generation and a box of
-extras for the TV.** REAL VR is an unofficial mod for the game (PPSA38500, version 01.002.001) on a jailbroken PS5 Pro
+extras for the TV.** TRUE VR is an unofficial mod for the game (PPSA38500, version 01.002.001) on a jailbroken PS5 Pro
 or PS5 running firmware 13.60. It builds on the ps5-mvfg frame-generation project and adds PS VR2 output, head
 tracking, a full in-game menu, built-in graphics patches, vehicle spawning and more. You need a jailbroken console on
 13.60, an ELF loader, your own copy of the game, and — for the VR part — a PS VR2. The VR side is experimental and has
@@ -305,7 +305,7 @@ files. At a VR launch a recommended set goes in automatically, and you keep your
 
 ## Disclaimer
 
-- **Unofficial.** REAL VR is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by
+- **Unofficial.** TRUE VR is an unofficial fan project. It is not affiliated with, endorsed by or sponsored by
   Rockstar Games, Take-Two Interactive, Sony Interactive Entertainment, or any of their subsidiaries or associated
   entities. All game titles, PlayStation, PS5 and PS VR2 are trademarks of their owners, and
   all rights to the game and its content belong to them. This mod ships no game files or assets: its patches are

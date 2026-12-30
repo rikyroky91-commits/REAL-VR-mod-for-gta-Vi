@@ -202,15 +202,15 @@ int one_verify_game(int pid, uintptr_t base, int native) {
         } else {
             char msg[256];
             if (have) {
-                out("game check: the game version is %s, not the supported " SUPPORTED_GAME_VER " - REAL VR is unlikely to "
+                out("game check: the game version is %s, not the supported " SUPPORTED_GAME_VER " - TRUE VR is unlikely to "
                     "load\n", ver);
-                snprintf(msg, sizeof(msg), "REAL VR: this game version (%s) is not supported.\nREAL VR needs " SUPPORTED_GAME_VER
-                         " - update the game, or expect REAL VR not to load.", ver);
+                snprintf(msg, sizeof(msg), "TRUE VR: this game version (%s) is not supported.\nTRUE VR needs " SUPPORTED_GAME_VER
+                         " - update the game, or expect TRUE VR not to load.", ver);
             } else {
                 out("game check: the game version could not be read and the fingerprint differs from "
-                    SUPPORTED_GAME_VER " - REAL VR is unlikely to load\n");
-                snprintf(msg, sizeof(msg), "REAL VR: this game build is not the supported one (" SUPPORTED_GAME_VER ").\n"
-                         "Update the game, or expect REAL VR not to load.");
+                    SUPPORTED_GAME_VER " - TRUE VR is unlikely to load\n");
+                snprintf(msg, sizeof(msg), "TRUE VR: this game build is not the supported one (" SUPPORTED_GAME_VER ").\n"
+                         "Update the game, or expect TRUE VR not to load.");
             }
             notify(msg);
         }

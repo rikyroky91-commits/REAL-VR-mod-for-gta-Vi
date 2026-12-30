@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/img/banner.jpg" alt="REAL VR mod for GTA VI"></p>
+<p align="center"><img src="docs/img/banner.jpg" alt="TRUE VR mod for GTA 6"></p>
 
 <p align="center">
   <a href="../../releases/latest"><img src="https://img.shields.io/github/v/release/rikyroky91-commits/REAL-VR-mod-for-gta-Vi?style=for-the-badge&label=Download&color=ff4f8b" alt="Download the latest release"></a>
@@ -18,7 +18,7 @@
   <a href="../../issues">Report a bug</a>
 </p>
 
-REAL VR turns GTA VI on a jailbroken PS5 into a PlayStation VR2 game: stereo 3D, 6DoF head tracking, your character's
+TRUE VR turns GTA VI on a jailbroken PS5 into a PlayStation VR2 game: stereo 3D, 6DoF head tracking, your character's
 real arms and hands on your Sense controllers, and gestures in place of buttons.
 
 > [!WARNING]
@@ -182,7 +182,7 @@ Every setting is in [docs/SETTINGS.md](docs/SETTINGS.md); how it works is in
 
 ## Where it stands
 
-**v2.1.0 passed its tests on a PC, including its shaders on a real GPU, but has not been in a headset yet.** The build
+**v2.1.1 passed its tests on a PC, including its shaders on a real GPU, but has not been in a headset yet.** The build
 in the clips is the one before it. New in this version:
 
 - Near objects: the second outline is gone, and what a hand uncovers comes from what was really there
@@ -212,7 +212,7 @@ The code is under [GPL-3.0](LICENSE). It is a derived work of [thenayr/vivr](htt
 [Swordpdf/ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg); everyone it owes something to is in
 [docs/CREDITS.md](docs/CREDITS.md).
 
-The **REAL VR** name, logo, icons, artwork and this page's text are not covered by that licence and may not be reused
+The **TRUE VR** name, logo, icons, artwork and this page's text are not covered by that licence and may not be reused
 without written permission. Anyone redistributing the code, changed or not, must publish the source under the same
 licence, keep the notices and not present it as their own. The terms are in [NOTICE.md](NOTICE.md).
 

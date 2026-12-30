@@ -36,7 +36,7 @@ static void cl_run_who(uint32_t va, uint32_t len, char *who, size_t cap, char *n
     }
     if ((s = gp_written_at(va, va + len))) {
         snprintf(name, ncap, "%s", s);
-        snprintf(who, cap, "\"%s\" (REAL VR's game patches)", s);
+        snprintf(who, cap, "\"%s\" (TRUE VR's game patches)", s);
         return;
     }
     for (size_t k = 0; k < CL_NKNOWN; k++)

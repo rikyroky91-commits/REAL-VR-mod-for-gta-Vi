@@ -329,9 +329,9 @@ static int gp_vr_launch(int pid) {
     out("launch: %s - %s%s%s%s: %s\n", kind ? "VR" : "flat", why, kind && !late ? " (" : "", kind && !late ? where : "",
         kind && !late ? ")" : "", kind ? "the VR patches go in by themselves" : "no VR patches");
     if (late)
-        notify("REAL VR: switch the PS VR2 on - the game starts in VR as soon as it is there.");
+        notify("TRUE VR: switch the PS VR2 on - the game starts in VR as soon as it is there.");
     if (hmd && !kind)
-        notify("REAL VR: no VR this time - the game is not marked as a PS VR2 app.\n"
+        notify("TRUE VR: no VR this time - the game is not marked as a PS VR2 app.\n"
                "Close it, send vr-enable.elf once, then start it again.");
     FILE *f = fopen(GP_VR_LAUNCH_FILE, "w");
     if (f) {

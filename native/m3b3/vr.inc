@@ -4331,7 +4331,7 @@ static bool vr_bind(void)
         {
             s_said = true;
             flog(VR_LOG, "VR: no firmware table matched the headset libraries - VR stays off\n");
-            vr_notify("REAL VR: VR could not start.\nThis system software's PS VR2 libraries are not in REAL VR's "
+            vr_notify("TRUE VR: VR could not start.\nThis system software's PS VR2 libraries are not in TRUE VR's "
                       "firmware table. The game stays on the TV.");
         }
         return false;
@@ -6613,7 +6613,7 @@ static void vr_hdr_hint(void)
         s_said_unsure = true;
         flog(VR_LOG, "VR: 10 s in VR and the HDR detector has no answer yet (%u / %u of 4096) - the headset is told\n",
              g_fg_hdr_ge_c0, g_fg_hdr_ff);
-        vr_say_show("Rainbow colours? REAL VR can't tell if HDR is on. Turn HDR off:|"
+        vr_say_show("Rainbow colours? TRUE VR can't tell if HDR is on. Turn HDR off:|"
                     "Settings > Screen and Video > Video Output > HDR",
                     10000000000ull);
     }

@@ -1,6 +1,6 @@
 # Credits
 
-REAL VR mod for GTA VI is a derived work. It builds on, and took references from, these projects and people:
+TRUE VR mod for GTA 6 is a derived work. It builds on, and took references from, these projects and people:
 
 - **[thenayr/vivr](https://github.com/thenayr/vivr)** — the original VIVR (VR for VI) project, PS VR2 stereo pipeline, head tracking, eye-tracked foveation, Sense / HOTAS / G29 support, and in-headset menu.
 

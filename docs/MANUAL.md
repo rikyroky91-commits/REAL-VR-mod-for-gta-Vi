@@ -1,4 +1,4 @@
-# REAL VR mod for GTA VI: the manual
+# TRUE VR mod for GTA 6: the manual
 
 Everything that did not fit on the [front page](../README.md): DualSense, flight stick and steering wheel controls, every
 menu page, picture tips, FAQ, troubleshooting, logs. The Sense gestures are on the [front page](../README.md#controls).
@@ -60,7 +60,7 @@ untested). It drives cars, bikes and boats; on foot it goes limp and only recent
 | **L3** | **Windows** all down / up. Off by default and unstable: the game crashed twice after a windows-down | in a vehicle |
 | Options, PS | Pause, the console's | |
 
-Each pedal calibrates itself: press it fully once after connecting. The game sends no force feedback, so REAL VR drives
+Each pedal calibrates itself: press it fully once after connecting. The game sends no force feedback, so TRUE VR drives
 the wheel's rumble (from the game's controller haptics) and its centring spring itself. A change shows on the RPM
 lights for 2 s. Rumble follows the game's DualSense vibration: if the DualSense stops vibrating (vibration intensity
 off, low battery), the wheel stops too. Pushing the DualSense's left stick past about 30 % overrides the wheel's
@@ -147,12 +147,12 @@ Your XML patches. The page also lists the PS Patch System's own entries: those s
   restart to enter VR, and VR graphics settings only apply at launch.
 - **Leave frame-rate patches off in VR** (40 FPS, 60 FPS, and the PS Patch System's 120 Hz forced). VR holds the game
   at an even 30 fps.
-- **Turn the PS Patch System's resolution entries off.** They overwrite REAL VR's render resolution.
+- **Turn the PS Patch System's resolution entries off.** They overwrite TRUE VR's render resolution.
 - **Busy places judder?** Pick PERFORMANCE, or lower Draw distance to 75 %.
 
 ### Recommended settings in the game's own menu
 
-These are the game's settings (its pause menu), not REAL VR's menu:
+These are the game's settings (its pause menu), not TRUE VR's menu:
 
 - **Cinematic vehicle crashes:** off (crash frequency 0 or 1). The camera cuts away from your view in a crash.
 - **UI elements:** as many off as you can. The HUD shows flat in the headset.
@@ -169,11 +169,11 @@ The full technical breakdown, with the timings: [HOW-IT-WORKS.md](HOW-IT-WORKS.m
 Yes — you can choose **both** modes live in **VR 3D & head → 3D mode**:
 
 - **AER 3D (true geometric stereo, Phase 2):** Alternate-Eye Rendering shifts the game's physical camera by `±IPD/2` on alternating frames, so each eye's picture is really rendered from that eye. One of the two is a game frame older and is moved to the present (camera move plus the game's motion vectors); what neither covers, such as glass, smoke and shadows, can still differ between the eyes.
-- **Z3D (single-pass depth stereo, `30 → 90 Hz` `3×`):** The game renders once and REAL VR builds both eye images from the picture and depth buffer, filling disocclusions via the Gaps setting. Effects without depth (glass, smoke, particles) sit at the depth of what's behind them.
+- **Z3D (single-pass depth stereo, `30 → 90 Hz` `3×`):** The game renders once and TRUE VR builds both eye images from the picture and depth buffer, filling disocclusions via the Gaps setting. Effects without depth (glass, smoke, particles) sit at the depth of what's behind them.
 
 ### What makes the frame generation? DLSS? FSR?
 
-Neither. REAL VR's default generator (MOTION, from [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) uses the game's
+Neither. TRUE VR's default generator (MOTION, from [ps5-mvfg](https://github.com/Swordpdf/ps5-mvfg)) uses the game's
 own motion vectors and depth to make two frames between every pair of real ones: 30 fps in, 90 Hz out. DLSS can't run
 on the PS5's AMD GPU. FSR 3.1 is available as a TV-only alternative. The PS5 Pro has no frame generation of its own:
 PSSR only upscales.
@@ -181,7 +181,7 @@ PSSR only upscales.
 ### Is this just reprojection? Isn't reprojection choppy?
 
 No to both. The choppiness people know comes from *repeated frames*: a game that misses the refresh rate has each
-frame shown several times, rotated to your head, so the world judders while head turns stay smooth. REAL VR shows a new
+frame shown several times, rotated to your head, so the world judders while head turns stay smooth. TRUE VR shows a new
 frame on every 90 Hz refresh. The headset's reprojection still runs, as in every PS VR2 game, but only to correct your
 head's rotation at the last moment (~7 ms before display), which is why looking around feels immediate.
 
@@ -204,31 +204,31 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
 
 ## Troubleshooting
 
-- **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: REAL VR
-  did not start. Look for a REAL VR notification at launch; it says why. Check the game version (on the home screen,
+- **The headset shows the game as a flat screen and the menu never opens.** That is the PS VR2's cinematic mode: TRUE VR
+  did not start. Look for a TRUE VR notification at launch; it says why. Check the game version (on the home screen,
   the game > Options > Information): it must be exactly **01.003.001**. Check the firmware (see [Requirements](../README.md#what-you-need)) and that you
   started the game within 2 minutes of sending `ps5-vi-vr-eu.elf`. Then send `ps5-fg-loader.txt` and
   **`ps5-fg-loader-prev.txt`** (see [Logs](#logs)).
-- **"REAL VR could not load: other patches fill the space its code needs"** (a notification listing patches). REAL VR's
+- **"TRUE VR could not load: other patches fill the space its code needs"** (a notification listing patches). TRUE VR's
   code goes into a small free area at the end of the game's code (11.5 KB), and patches that add code use the same
   area: in the PS Patch System's XML, entries such as FOV / Ultrawide, Weather fix, Freecam, First person, No Bloom and
   Dismemberment. They are written at every launch while switched on, even when the mod they came from (such as
   VI-Patch) is not running. Switch some of the listed ones off in the PS Patch System, or move its XML
-  (`/data/user/patches/xml_prospero/PPSA01547.xml`) out of that folder, and launch again. REAL VR applies its own first
+  (`/data/user/patches/xml_prospero/PPSA01547.xml`) out of that folder, and launch again. TRUE VR applies its own first
   person, no vignette and the rest of its VR set itself, and its *Your XML patches* page can apply XML patches
   without the PS Patch System, placing its code around them. `ps5-fg-loader.txt`'s `code area:` lines say what uses
   each part of the area.
 - **Rainbow colours in the headset** (blue, cyan and magenta speckle; the HUD looks right). The game outputs HDR and
-  REAL VR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
+  TRUE VR read it as SDR. Turn HDR off (Settings > Screen and Video > Video Output > HDR). To keep HDR on, create
   `/data/vivr/ps5-fg-hdr` instead (applies at once). The headset shows a hint when it can't tell.
 - **No VR this time** (a notification): the game lost its PS VR2 mark. Send `vr-enable-eu.elf` again with the game
   closed.
 - **Frame generation loads 25 s after the world** (a notification says so): a debugger payload (ps5debug) is
   running. That wait avoids a crash at launch with tools that write into the game; create
   `/data/vivr/ps5-fg-nodbgwait` to skip it.
-- **The FM radio mod** (mastersword64's): REAL VR shows its panel on the TV and passes it the controller there, as
-  upstream frame generation does; in VR the panel shows on the TV only. REAL VR keeps an empty `/data/ps5-lsfg/` folder
-  so the radio sees it — leave it there, or the radio writes over REAL VR's data in the game's memory.
+- **The FM radio mod** (mastersword64's): TRUE VR shows its panel on the TV and passes it the controller there, as
+  upstream frame generation does; in VR the panel shows on the TV only. TRUE VR keeps an empty `/data/ps5-lsfg/` folder
+  so the radio sees it — leave it there, or the radio writes over TRUE VR's data in the game's memory.
 
 ## Known issues
 
@@ -244,7 +244,7 @@ game at 40 fps exists (`ps5-fg-vr-hz`), but it goes over budget in busy places.
   changes with the scene. The HUD drawn in view is flat.
 - **Menus and pauses** show flat and smaller, fixed where you were looking.
 - **The phone.** Leaning with the phone out, nearby characters' hair can drift off their heads.
-- **Base PS5:** untested. HUD in view relies there on REAL VR finding the game's UI layer by itself (the VR log's
+- **Base PS5:** untested. HUD in view relies there on TRUE VR finding the game's UI layer by itself (the VR log's
   `hud:` lines say whether it did; [SETTINGS.md](SETTINGS.md), `ps5-fg-vr-uifind-off`, `ps5-fg-dcbdump`).
 
 ## Logs

@@ -1,6 +1,6 @@
 # Notice
 
-REAL VR mod for GTA VI
+TRUE VR mod for GTA 6
 Copyright (C) 2026 rikyroky91-commits, for the changes made in this repository.
 Portions copyright (C) their authors: thenayr/vivr, Swordpdf/ps5-mvfg and the projects in [docs/CREDITS.md](docs/CREDITS.md).
 
@@ -17,15 +17,15 @@ Distribution outside these terms is not permitted and ends the rights the licenc
 
 For the material added in this repository by its owner, these additional terms apply under section 7 of the licence:
 
-- **7(b)**: the attribution "Based on REAL VR mod for GTA VI by rikyroky91-commits", with a link to this repository, must
+- **7(b)**: the attribution "Based on TRUE VR mod for GTA 6 by rikyroky91-commits", with a link to this repository, must
   be preserved in the documentation and in any legal notices the program displays;
 - **7(c)**: the origin of the material may not be misrepresented, and modified versions must be marked as different from
   the original;
-- **7(e)**: no rights are granted to the REAL VR name or logo.
+- **7(e)**: no rights are granted to the TRUE VR name or logo.
 
 ## The name, artwork and text
 
-All rights reserved. The REAL VR logo, icons, banner and diagrams in `docs/img/` (game imagery excepted), and the text of
+All rights reserved. The TRUE VR logo, icons, banner and diagrams in `docs/img/` (game imagery excepted), and the text of
 `README.md`, may not be copied, changed or redistributed without written permission. Viewing them on GitHub and linking
 to them is fine. To ask, open an issue.
 
