@@ -544,8 +544,8 @@ struct ik_wpn_delta
 static ik_wpn_delta g_ik_wpn_ring[4] = {};
 static uint32_t g_ik_wpn_seq = 0;
 
-#define IK_VT_LO (GAME_BASE + 0x09000000ull) /* the eboot's read-only data, where every vtable is (PORT-SPEC) */
-#define IK_VT_HI (GAME_BASE + 0x0b740000ull)
+#define IK_VT_LO (GAME_BASE + 0x09000000ull) /* the eboot's read-only data, where every vtable is (its program headers: 0x8ecc000 .. 0xa34c000) */
+#define IK_VT_HI (GAME_BASE + 0x0a34c000ull)
 /* an object (entity type 4) whose place is known: its position */
 static bool ik_is_object(uint64_t p, float at[3])
 {

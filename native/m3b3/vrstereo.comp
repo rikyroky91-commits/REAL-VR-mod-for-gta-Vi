@@ -392,6 +392,22 @@ float texel_disparity(ivec2 r)
 }
 // the depth texel under the frame's 4K position q
 ivec2 texel_at(vec2 q) { return clamp(ivec2(q / vec2(pc.sx, pc.sy)), ivec2(0), ivec2(int(pc.rw) - 1, int(pc.rh) - 1)); }
+// AER: where a surface z ahead along the pair's ray t0 shows in the source picture, off that ray (tangents, y down)
+vec2 aer_shift(vec3 w1, float z, vec2 t0)
+{
+    const vec3 pa = w1 * z + vec3(pc.k, pc.cap, pc.tg);
+    return vec2(pa.x, -pa.y) / max(-pa.z, 0.1) - t0;
+}
+// the game's own motion (B to A, 4K px) less what a still thing at that depth does: what moves by itself - people,
+// cars, and the cockpit, arms and gun that travel with the camera. One of just the eyes' own distance is a motion
+// vector that left the eye's change out, not a move
+vec2 aer_own(vec2 m, vec2 sh, vec2 eo, float other, bool from_b, vec2 t2p)
+{
+    const vec2 o = sh * other + eo;
+    const vec2 d = m - (from_b ? o - sh : sh - o) * t2p;
+    const bool eye_only = abs(d.y) < 1.5 && abs(abs(d.x) - abs(eo.x) * t2p.x) < 1.5;
+    return eye_only ? vec2(0.0) : d * smoothstep(1.5, 3.0, length(d));
+}
 // each eye's share of the disparity: a half each, or while aiming (pc.stab bits 2-7, signed, vr.inc VR_AIM_EYE_FLAG)
 // all of it in one eye, so the other sees the frame as GTA drew it - the gun's sights over the target
 float eye_share(int e)
@@ -831,36 +847,52 @@ void main()
                 const vec3 w1 = wr / max(-wr.z, 1e-4);
                 // What lies along this ray, as B's depth knows it: B's eye sits one eye distance beside the older one, so
                 // a surface at z shows there ipd / z aside. sh = where it is in the source, off this ray; mv = its own
-                // move from A to B by the game's motion, in 4K px
+                // move from A to B by the game's motion, in 4K px.
+                // Near things first: a hand or a gun lies 100 - 250 px aside in B, and a search that starts from the
+                // far wall finds the wall again and moves the hand with it (34 - 118 px off while the head moves).
+                // So depths from 0.2 m out are asked in turn; the first that B's depth agrees with is the one seen.
+                // The newer eye's own picture has them all close by: there the places round the pixel are asked too,
+                // for what moves by itself
                 float z = 60.0, zp = 60.0;
-                vec2 sh = vec2(0.0), b = vec2(0.0), mv = vec2(0.0);
-                for (int i = 0; i < 4; ++i)
+                vec2 mv = vec2(0.0);
+                bool got = false;
+                const int steps = (pc.phase & 1024u) != 0u ? 12 : 0;
+                for (int i = 0; i < steps && !got; ++i)
                 {
-                    const vec3 pa = w1 * z + vec3(pc.k, pc.cap, pc.tg);
-                    sh = vec2(pa.x, -pa.y) / max(-pa.z, 0.1) - t0;
-                    const vec2 eo = vec2(side / z, 0.0);
-                    b = (t0 + (from_b ? sh : sh * other + (i == 0 ? vec2(0.0) : eo)) + half_t) * t2p - (1.0 - ct) * mv;
-                    if (i == 3)
-                        break; // sh for the depth settled on
-                    const vec4 bs = imageLoad(dep, texel_at(clamp(b, vec2(0.0), 0.999 * px)));
+                    const bool ring = from_b && i >= 4;
+                    const float ra = float(i) * 0.78539816;
+                    float c = ring ? 0.5 : 0.2 / (1.0 - (float(i) + 0.5) / (from_b ? 4.0 : 12.0));
+                    vec2 m = ring ? -40.0 * vec2(cos(ra), sin(ra)) / (1.0 - ct) : vec2(0.0);
+                    for (int r = 0; r < 3; ++r)
+                    {
+                        const vec2 o1 = aer_shift(w1, c, t0), oe = vec2(side / c, 0.0);
+                        const vec2 u = (t0 + (from_b ? o1 : o1 * other + oe) + half_t) * t2p - (1.0 - ct) * m;
+                        const vec4 bs = imageLoad(dep, texel_at(clamp(u, vec2(0.0), 0.999 * px)));
+                        const float d = bs.w > 0.5 && bs.z > 1e-6 ? clamp(pc.near_z / bs.z, 0.15, 60.0) : 60.0;
+                        if (d >= 4.0)
+                            break;
+                        got = r == 2 && abs(d - c) < 0.05 * c;
+                        c = d;
+                        m = aer_own(bs.xy * vec2(pc.sx, pc.sy), aer_shift(w1, d, t0), vec2(side / d, 0.0), other, from_b, t2p);
+                    }
+                    if (got)
+                        z = c, mv = m;
+                }
+                for (int i = 0; i < 3 && !got; ++i)
+                {
+                    const vec2 o1 = aer_shift(w1, z, t0), oe = vec2(side / z, 0.0);
+                    const vec2 u = (t0 + (from_b ? o1 : o1 * other + (i == 0 ? vec2(0.0) : oe)) + half_t) * t2p - (1.0 - ct) * mv;
+                    const vec4 bs = imageLoad(dep, texel_at(clamp(u, vec2(0.0), 0.999 * px)));
                     const bool there = bs.w > 0.5 && bs.z > 1e-6;
                     zp = z;
                     z = clamp(there ? pc.near_z / bs.z : 60.0, 0.15, 60.0);
-                    // the game's own motion against what stands still: the difference is what moves by itself - people,
-                    // cars, and the cockpit, arms and gun that travel with the camera. One of just the eyes' own
-                    // distance is a motion vector that left the eye's change out, not a move
-                    mv = vec2(0.0);
-                    if ((pc.phase & 1024u) != 0u && there)
-                    {
-                        const vec2 stat = (t0 + (from_b ? sh * other + eo : sh) + half_t) * t2p;
-                        const vec2 d = b + bs.xy * vec2(pc.sx, pc.sy) - stat + (1.0 - ct) * mv;
-                        const bool eye_only = abs(d.y) < 1.5 && abs(abs(d.x) - abs(eo.x) * t2p.x) < 1.5;
-                        if (!eye_only)
-                            mv = d * smoothstep(1.5, 3.0, length(d));
-                    }
+                    mv = (pc.phase & 1024u) != 0u && there
+                             ? aer_own(bs.xy * vec2(pc.sx, pc.sy), aer_shift(w1, z, t0), vec2(side / z, 0.0), other, from_b, t2p)
+                             : vec2(0.0);
                     if (i == 2 && abs(z - zp) >= 0.05 * zp)
                         z = max(z, zp), mv = vec2(0.0); // no agreement: this eye sees past an edge
                 }
+                const vec2 sh = aer_shift(w1, z, t0);
                 q = clamp((t0 + sh + half_t) * t2p + (from_b ? ct - 1.0 : ct) * mv, vec2(0.0), px - 1.0);
             }
         }
