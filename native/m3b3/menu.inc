@@ -2520,7 +2520,8 @@ static int32_t menu_pad_hook(int32_t handle, void *data)
         s_opt_tap_until = 0;
     /* SMOOTH aim (vr.inc vr_late_turn): aiming or firing - L2 or R2 past a quarter - turns the shot matrix with the
      * head, until 0.5 s after */
-    if (!g_menu_open && (d[8] > 64u || d[9] > 64u))
+    /* not in a seat with SENSE: the triggers are the pedals there (sense.inc) */
+    if (!g_menu_open && (d[8] > 64u || d[9] > 64u) && !(g_vr_aim_mode == VR_AIM_SENSE && vr_seated()))
         __atomic_store_n(&g_vr_aim_until, now + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
     /* the aiming eye (vr.inc VR_AIM_EYE_FLAG): L2 past a quarter, read each pad poll; 100 ms covers the gap to the next */
     if (!g_menu_open && d[8] > 64u)

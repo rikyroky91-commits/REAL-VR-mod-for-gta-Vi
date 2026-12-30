@@ -149,7 +149,9 @@ when frame generation loads.
 | `ps5-fg-vr-aer-off` | present = Z3D (both eyes from one picture and its depth) instead of AER 3D (each eye rendered, in turn) (menu: VR 3D & head > 3D mode) | AER 3D | yes |
 | `ps5-fg-vr-aer-fps` | the game's frame rate in AER 3D, `30` .. the headset's rate; each eye gets half of it | half the headset's rate | yes |
 | `ps5-fg-vr-aer-mv-off` | present = the older eye's picture is moved by the camera's move alone, not by the game's motion vectors. Try it if still things swim or show double in AER 3D | absent | yes |
+| `ps5-fg-vr-aer-mid-off` | present = no picture between two game frames in AER 3D: each shows for two refreshes (as v34) | absent | yes |
 | `ps5-fg-vr-ik-off` | present = the game's arms and weapon don't follow the Sense controllers (menu: More head & ride > Sense 3D arms) | arms follow | yes |
+| `ps5-fg-vr-ik-seat-off` | present = in a vehicle the game's own animation keeps the arms | arms follow | yes |
 | `ps5-fg-sense-off` | present = the Sense controllers are ignored | absent | yes |
 | `ps5-fg-sense-gestures-off` | present = no gestures: the Sense controllers' own buttons only | absent | yes |
 | `ps5-fg-sense-spheres` | present = the marker spheres stay at your hands while the arms follow | absent | yes |

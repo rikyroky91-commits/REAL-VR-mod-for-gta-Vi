@@ -66,7 +66,8 @@ static uint64_t vr_vehicle() { return 1; }
 static int hotas_kind(uint64_t) { return g_kind; }
 static bool vr_active() { return true; }
 static volatile bool g_vr_head_on = true, g_vr_head_direct = false, g_vr_paused = false, g_vr_cf_flying = false,
-                     g_vr_view_fp = true, g_vr_pos_reref = false, g_vr_ik_on = true, g_vr_ik_active = false;
+                     g_vr_view_fp = true, g_vr_pos_reref = false, g_vr_ik_on = true, g_vr_ik_active = false, g_vr_ik_seat = true;
+static volatile uint32_t g_sense_wheel_hands = 0;
 static volatile int g_vr_aim_mode = VR_AIM_SENSE;
 static float g_vr_ipd_mm = 63, g_vr_snap_deg = 30, g_vr_6dof_ref[3] = {0, 1.6f, 0}, g_vr_head_y = 1.6f;
 static uint64_t g_vr_aim_until = 0, g_vr_snap_req_tsc = 0, g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0,
@@ -219,9 +220,10 @@ static uint8_t fake_find(uintptr_t, uint32_t h, int32_t *o) { for (int i = 0; i 
 static uint8_t *g_mem;
 static ik_xform *g_loc, *g_obj, g_loc0[NB];
 static uintptr_t g_ped, g_gun;
+static float g_drawn2[16];
 static uint64_t dh_orig(void *, void *, uint64_t, void *, uint64_t, uint64_t) { return 7; }
 static float g_drawn[16];
-static uint64_t gun_orig(void *, void *e, uint64_t, void *, uint64_t, uint64_t) { memcpy(g_drawn, (uint8_t *)e + 0x40, 64); return 9; }
+static uint64_t gun_orig(void *, void *e, uint64_t, void *, uint64_t, uint64_t) { memcpy((uintptr_t)e == g_gun ? g_drawn : g_drawn2, (uint8_t *)e + 0x40, 64); return 9; }
 static void animate()
 {
     memcpy(g_loc, g_loc0, sizeof(g_loc0));
@@ -306,7 +308,7 @@ static void arms(float body)
     world(body);
     memset(&g_ik_c, 0, sizeof(g_ik_c));
     g_ik_dh_orig = (uint64_t)(uintptr_t)&dh_orig;
-    g_ik_obj_orig01 = (uint64_t)(uintptr_t)&gun_orig;
+    for (uint64_t &o : g_ik_obj_orig) o = (uint64_t)(uintptr_t)&gun_orig;
     float worst_pos = 0, worst_gun = 1, worst_up = 1, worst_len = 0, worst_loc = 0, worst_knuck = 1;
     for (int n = 0; n < 200; n++)
     {
@@ -330,12 +332,22 @@ static void arms(float body)
         camera(g_head, f);
         ik_cam_publish(f, g_head);
         /* gun first, ped second on odd frames: the order must not matter */
-        if (n & 1) ik_obj_dh01_hook(nullptr, (void *)g_gun, 0, nullptr, 0, 0);
+        if (n & 1) ik_obj_dh_hook<7>(nullptr, (void *)g_gun, 0, nullptr, 0, 0);
         const uint64_t rc = ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0);
         const ik_xform once = g_obj[RH];
         ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0); /* a second pass of the same frame */
         CHECK(rc == 7 && !memcmp(&once, &g_obj[RH], sizeof(once)), "frame %d: a second pass moved the arm", n);
-        ik_obj_dh01_hook(nullptr, (void *)g_gun, 0, nullptr, 0, 0);
+        ik_obj_dh_hook<7>(nullptr, (void *)g_gun, 0, nullptr, 0, 0);
+        { /* a silencer on it, its own object 40 cm down the barrel: still on the barrel once drawn */
+            const uintptr_t sil = g_gun + 0x400;
+            float *s = (float *)(sil + 0x40), *g = (float *)(g_gun + 0x40);
+            *(uint8_t *)(sil + 0x30) = 4, memcpy(s, g, 64);
+            for (int i = 0; i < 3; i++) s[12 + i] += 0.4f * g[i];
+            ik_obj_dh_hook<7>(nullptr, (void *)sil, 0, nullptr, 0, 0);
+            float want[3];
+            for (int i = 0; i < 3; i++) want[i] = g_drawn[12 + i] + 0.4f * g_drawn[i];
+            CHECK(dist(want, g_drawn2 + 12) < 0.002f, "frame %d: the silencer left the gun by %.1f mm", n, dist(want, g_drawn2 + 12) * 1000);
+        }
         if (n < 2) continue; /* the grip is measured on the first */
         const float *m = (const float *)(g_ped + 0x40);
         for (int k = 0; k < 2; k++)
@@ -407,11 +419,34 @@ static void solver()
         if (g_fail > 5) return;
     }
 }
+static void seat()
+{ /* a car: a hand on the wheel is the game's, the other one the player's; the pedals do not aim, a grip off the wheel does */
+    rest(), world(0), memset(&g_ik_c, 0, sizeof(g_ik_c));
+    g_seated = true, g_kind = 0;
+    const float c[2][3] = {{-0.15f, -0.25f, -0.35f}, {0.2f, -0.2f, -0.3f}};
+    memcpy(g_c, c, sizeof(c)), place();
+    g_vr_aim_until = 0;
+    btn(0, SB_L1);
+    for (int i = 0; i < 20; i++) step();
+    CHECK(g_sense_wheel_hands == 1 && !g_vr_aim_until, "one hand on the wheel: %u, aim %d", (unsigned)g_sense_wheel_hands, g_vr_aim_until != 0);
+    *(uint32_t *)(uintptr_t)VR_CAM_TIME_MS += 22;
+    animate();
+    const ik_xform l = g_obj[LH], r = g_obj[RH];
+    float f[16];
+    camera(g_head, f), ik_cam_publish(f, g_head);
+    ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0);
+    CHECK(!memcmp(&l, &g_obj[LH], sizeof(l)) && memcmp(&r, &g_obj[RH], sizeof(r)), "in a car: left kept %d, right moved %d",
+          !memcmp(&l, &g_obj[LH], sizeof(l)), memcmp(&r, &g_obj[RH], sizeof(r)) != 0);
+    btn(0, 0), btn(1, SB_R1), step();
+    CHECK(g_sense_wheel_hands == 0 && g_vr_aim_until, "a shot from the car: wheel %u, aim %d", (unsigned)g_sense_wheel_hands, g_vr_aim_until != 0);
+    btn(1, 0), g_seated = false, g_kind = -1;
+}
 int main()
 {
     solver();
     gestures();
     arms(0), arms(2.1f);
+    seat();
     puts(g_fail ? "hands: FAILED" : "hands: ok");
     return g_fail != 0;
 }

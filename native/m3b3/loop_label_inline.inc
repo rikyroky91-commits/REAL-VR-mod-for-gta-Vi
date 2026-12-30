@@ -1858,8 +1858,17 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             stereo = true;
             if (vr_aer_pair_ready() && !g_vr_freeze)
             {
-                vr_first = vr_record_pair_aer(cmd);
-                vr_n = 1;
+                /* a pair for every refresh of the block (vr_plan_block), the real one last */
+                for (uint32_t i = 0; i < plan.n && g_vr_aer_mid && !g_hide_gens; i++)
+                    if (plan.t[i] < 0.97f)
+                    {
+                        const uint64_t fr = vr_record_pair_aer(cmd, plan.t[i]);
+                        if (vr_n++ == 0)
+                            vr_first = fr;
+                    }
+                const uint64_t real = vr_record_pair_aer(cmd, 1.0f);
+                if (vr_n++ == 0)
+                    vr_first = real;
                 vr_real_last = true;
                 aer_pair = true;
             }

@@ -54,7 +54,8 @@ layout(push_constant) uniform PC
                   // periphery tinted red (a check that it follows the eyes); bits 8-15: the eye images' gamma - 1,
                   // hundredths (0 = as the game shows it); bits 16-23: lens matching, hundredths (0 = rectilinear);
                   // bits 24-31: the window's edges fade to black over this many tenths of a degree
-    uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bit 4: the window's
+    uint phase;   // bits 0-1: 0 mark where each depth texel lands, 1 the eye pair, 2 clear the marks; bits 3, 8-15: AER
+                  // (main: the source is B, the eye, the motion, the pair's time); bit 4: the window's
                   // turned edges; bit 5: edge-guided depth; bit 6 (phase 0): UI over the world in front (ui_disparity);
                   // bit 7 (phases 1, 3): the UI tinted green (a check of what ui_disparity counts as UI); bits 16-31:
                   // the pair's tag, which its marks carry
@@ -814,44 +815,53 @@ void main()
         }
         else
         {
-            // AER: the game drew this eye itself, half the eyes' distance aside. The newer eye shows its frame as it is.
-            // The older one (turned; frame A, the other eye's is B) is brought to B's time. What lies along this ray in
-            // the world as B's depth knows it: B's eye sits one eye distance beside this one, so a surface at z shows
-            // there ipd / z aside - two steps settle it, and where they do not agree this eye sees past an edge.
+            // AER: the game drew this eye itself, half the eyes' distance aside. The newer eye shows its frame (B) as it
+            // is; the older one's (A) is brought to the pair's time t: 1 = B's, or between the two (phase bits 11-15 =
+            // t x 16: the pair a refresh before the real one), where the newer eye's B is brought back too (bit 3).
+            // pc.rot turns the pair's rays into the source's (wr), pc.k / cap / tg is the pair's camera seen from it.
             q = q0;
             if (turned)
             {
-                const vec2 px = vec2(float(SRC_W), float(SRC_H)), half_t = vec2(pc.tw, th);
+                const vec2 px = vec2(float(SRC_W), float(SRC_H)), half_t = vec2(pc.tw, th), t2p = 0.5 * px / half_t;
                 const float side = s * uintBitsToFloat(hands.w[pc.slot * 32u + 1u]);
-                vec2 bt = t0;
-                float zb = 60.0, zp = 60.0;
-                vec4 bs = vec4(0.0);
-                for (int i = 0; i < 3; ++i)
+                const bool from_b = (pc.phase & 8u) != 0u;
+                const uint t16 = (pc.phase >> 11u) & 31u;
+                const float ct = t16 == 0u ? 1.0 : float(t16) / 16.0;
+                const float other = from_b ? -ct / (1.0 - ct) : (ct - 1.0) / ct; // the other frame's share of the shift
+                const vec3 w1 = wr / max(-wr.z, 1e-4);
+                // What lies along this ray, as B's depth knows it: B's eye sits one eye distance beside the older one, so
+                // a surface at z shows there ipd / z aside. sh = where it is in the source, off this ray; mv = its own
+                // move from A to B by the game's motion, in 4K px
+                float z = 60.0, zp = 60.0;
+                vec2 sh = vec2(0.0), b = vec2(0.0), mv = vec2(0.0);
+                for (int i = 0; i < 4; ++i)
                 {
-                    bt.x = t0.x + (i == 0 ? 0.0 : side / zb);
-                    bs = imageLoad(dep, texel_at(clamp((bt / half_t + 1.0) * 0.5, 0.0, 0.999) * px));
-                    zp = zb;
-                    zb = clamp(bs.w > 0.5 && bs.z > 1e-6 ? pc.near_z / bs.z : 60.0, 0.15, 60.0);
+                    const vec3 pa = w1 * z + vec3(pc.k, pc.cap, pc.tg);
+                    sh = vec2(pa.x, -pa.y) / max(-pa.z, 0.1) - t0;
+                    const vec2 eo = vec2(side / z, 0.0);
+                    b = (t0 + (from_b ? sh : sh * other + (i == 0 ? vec2(0.0) : eo)) + half_t) * t2p - (1.0 - ct) * mv;
+                    if (i == 3)
+                        break; // sh for the depth settled on
+                    const vec4 bs = imageLoad(dep, texel_at(clamp(b, vec2(0.0), 0.999 * px)));
+                    const bool there = bs.w > 0.5 && bs.z > 1e-6;
+                    zp = z;
+                    z = clamp(there ? pc.near_z / bs.z : 60.0, 0.15, 60.0);
+                    // the game's own motion against what stands still: the difference is what moves by itself - people,
+                    // cars, and the cockpit, arms and gun that travel with the camera. One of just the eyes' own
+                    // distance is a motion vector that left the eye's change out, not a move
+                    mv = vec2(0.0);
+                    if ((pc.phase & 1024u) != 0u && there)
+                    {
+                        const vec2 stat = (t0 + (from_b ? sh * other + eo : sh) + half_t) * t2p;
+                        const vec2 d = b + bs.xy * vec2(pc.sx, pc.sy) - stat + (1.0 - ct) * mv;
+                        const bool eye_only = abs(d.y) < 1.5 && abs(abs(d.x) - abs(eo.x) * t2p.x) < 1.5;
+                        if (!eye_only)
+                            mv = d * smoothstep(1.5, 3.0, length(d));
+                    }
+                    if (i == 2 && abs(z - zp) >= 0.05 * zp)
+                        z = max(z, zp), mv = vec2(0.0); // no agreement: this eye sees past an edge
                 }
-                const bool settled = abs(zb - zp) < 0.05 * zp;
-                const float z = settled ? zb : max(zb, zp);
-                // where a thing that stands still in the world was in A: the camera's own turn and move undone
-                const vec3 pa = (wr / max(-wr.z, 1e-4)) * z + vec3(pc.k, pc.cap, pc.tg);
-                const vec2 ta = clamp(vec2(pa.x, -pa.y) / max(-pa.z, 0.1), -0.999 * half_t, 0.999 * half_t);
-                q = (ta / half_t + 1.0) * 0.5 * px;
-                // where the game's own motion says that surface was: the same for what stands still, elsewhere for what
-                // moves - people, cars, and the cockpit, arms and gun that travel with the camera, which the line above
-                // smeared by the whole move. A difference of just the eyes' own distance is a motion vector that left
-                // the eye's change out, not a move
-                if ((pc.phase & 1024u) != 0u && settled && bs.w > 0.5 && bs.z > 1e-6)
-                {
-                    const vec2 qm = (bt / half_t + 1.0) * 0.5 * px + bs.xy * vec2(pc.sx, pc.sy);
-                    const vec2 df = qm - q;
-                    const float eyes = abs(side) / z / pc.tw * 0.5 * px.x;
-                    const bool eye_only = abs(df.y) < 1.5 && abs(abs(df.x) - eyes) < 1.5;
-                    if (!eye_only && all(greaterThanEqual(qm, vec2(0.0))) && all(lessThan(qm, px)))
-                        q = mix(q, qm, smoothstep(1.5, 3.0, length(df)));
-                }
+                q = clamp((t0 + sh + half_t) * t2p + (from_b ? ct - 1.0 : ct) * mv, vec2(0.0), px - 1.0);
             }
         }
         if (q.x < 0.0 || q.x >= float(SRC_W) || q.y < 0.0 || q.y >= float(SRC_H))

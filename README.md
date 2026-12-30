@@ -36,7 +36,7 @@
 
 ## REAL VR Architecture (Phases 1–3)
 
-> **Status note:** the hands, gestures and AER stereo below are written and checked on a PC (`native/m3b3/tests/run_arm_math_test.sh`, CI builds). **They have not been confirmed in the headset yet**: treat them as experimental, and send `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines) with a report.
+> **Status note:** played on a PS5 Pro on 2026-12-30: AER stereo, head tracking and the arms ran, with four faults seen there: everything near showed double when the head moved, the wrists did not turn with the controllers, the gun floated off the hand, and in a car the head aimed. The fixes below are checked on a PC only (`native/m3b3/tests/run_arm_math_test.sh`, CI builds) and **not yet confirmed in the headset**. Reports: `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines).
 
 ### Phase 1 — Full PS VR2 Sense 6DoF Controls (`v25`)
 
@@ -53,12 +53,14 @@
 - **True stereoscopic 3D HUD & subtitles (`1.8 m` comfort depth):** Minimap, bars, wanted stars, and pulled-up subtitles converge cleanly at `1.8 m` in both AER 3D and Z3D (plus upgraded 6-tap directional clean background fill in Z3D).
 - **PSSR / TAA temporal history reset (`mvview.inc`):** Resets temporal history cleanly between left and right eyes (optional override flag `/data/vivr/ps5-fg-vr-aer-keep-hist` for A/B testing), synced instantaneously on pause/unpause.
 - **Reprojection of the older eye:** one eye's picture is always a game frame older. It is moved to the present by the camera's whole move and turn, and by the game's own motion vectors for what moves by itself (people, cars, your cockpit, your gun); `ps5-fg-vr-aer-mv-off` leaves the motion vectors out. The frame generation passes are skipped.
+- **A picture for every refresh:** between two game frames (45 a second) both eyes are brought to the time in between, each from its own frame, so nothing shows twice at 90 Hz (`ps5-fg-vr-aer-mid-off` leaves it out).
 - **Live mode switching:** Toggle between **AER 3D** (the game at half the headset's rate, 45 fps at 90 Hz, so each eye gets a new picture 22.5 times a second; `ps5-fg-vr-aer-fps` changes it) and **Z3D (`45 → 90 Hz` `2×`)**.
 
 ### Phase 3 — Real 3D Arms, Hands & Weapon via Skeleton IK (`v27`)
 
 - **Analytical 2-bone Inverse Kinematics (`native/m3b3/ik.inc`):** Directly drives the player's EU `PPSA01547` RAGE 9 `crSkeleton` (`SKEL_R_UpperArm`, `SKEL_R_Forearm`, `SKEL_R_Hand`, `PH_R_Hand`, and left-arm counterparts) with anatomical elbow pole vectors and rigid descendant propagation for fingers and held weapons.
 - **Hands and weapon follow the controllers:** the palm sits at the controller and turns with it, wrist roll included; the gun's barrel lies along the right Sense's ray. The shoulders reach up to 12 cm for far targets and no bone is stretched.
+- **In a vehicle:** the arms follow the controllers there too, except a hand that grips the wheel (L1 left, R1 right; both to steer), which stays on it with the game's animation. The head only looks; a grip off the wheel aims with the right hand (`ps5-fg-vr-ik-seat-off` gives the arms back to the game).
 - **Live toggle & automatic marker hiding:** Toggle under `VR 3D & head → More head & ride → Sense 3D arms: ON / OFF` (or `/data/vivr/ps5-fg-vr-ik-off`). The marker spheres hide while the arms are active (`ps5-fg-sense-spheres` keeps them); the laser stays.
 
 ## Differences and improvements vs upstream VIVR

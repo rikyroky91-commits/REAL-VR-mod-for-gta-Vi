@@ -536,7 +536,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     const bool l1_held = s.ok[0] && (s.buttons[0] & SB_L1);
     const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
     /* Refresh VR_AIM_SENSE firing window immediately on Sense L2/R2 pull (zero 1-frame trigger lag). */
-    if (!menu_open && ((s.ok[0] && s.trig[0] > SENSE_TRIG_TOUCH) || (s.ok[1] && s.trig[1] > SENSE_TRIG_TOUCH)))
+    if (!menu_open && !vr_seated() &&
+        ((s.ok[0] && s.trig[0] > SENSE_TRIG_TOUCH) || (s.ok[1] && s.trig[1] > SENSE_TRIG_TOUCH)))
         __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
     const bool l1_edge = l1_held && !s_prev_l1;
     const bool r1_edge = r1_held && !s_prev_r1;
@@ -731,6 +732,13 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     }
     else
         s_fstick_grab = false;
+    { /* the hands that hold the controls, for the arms; a grip of the other one in a seat is a shot from the window: it
+       * goes where that hand's gun points (the triggers are the pedals there) */
+        const uint32_t held = wheel_steer ? (s_wheel_grab ? 3u : 1u) : fstick_steer ? 2u : 0u;
+        g_sense_wheel_hands = held;
+        if (!menu_open && seated_now && have_aim && aim.ok[1] && ((r1_held && !(held & 2u)) || (l1_held && !(held & 1u))))
+            __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
+    }
     /* Natural AAA VR gestures on foot */
     if (!menu_open && !seated_now && have_aim && gestures_on)
     {
@@ -1180,7 +1188,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         h[8] = COLOUR[k];
         w[0] |= 1u << k;
     }
-    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (!vr_seated() && g_vr_aim_mode == VR_AIM_SENSE)))
+    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (g_vr_aim_mode == VR_AIM_SENSE && !(g_sense_wheel_hands & 2u))))
     {
         const float llen = sa.menu_hit ? sa.menu_dist : (menu_open ? 2.0f : 25.0f);
         const uint32_t lcol = menu_open     ? 0xffd62fffu /* neon magenta */

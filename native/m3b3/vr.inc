@@ -85,6 +85,8 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_AER_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-off" /* Phase 2: disable true geometric AER (ON by default -> Z3D fallback) */
 #define VR_AER_RESET_HIST_FLAG VIVR_DIR "ps5-fg-vr-aer-reset-hist" /* A/B opt-in: force PSSR/TAA reset in AER */
 #define VR_AER_FPS_FLAG VIVR_DIR "ps5-fg-vr-aer-fps" /* the game's rate in AER (default hz / 2: every eye image shows for the same two refreshes; at full hz the game missed some and the eyes took uneven turns) */
+#define VR_IK_SEAT_OFF_FLAG VIVR_DIR "ps5-fg-vr-ik-seat-off" /* in a vehicle the game's own animation keeps the arms */
+#define VR_AER_MID_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-mid-off" /* AER: no pair between two game frames; each shows twice (v34) */
 #define VR_AER_MV_OFF_FLAG VIVR_DIR "ps5-fg-vr-aer-mv-off" /* AER: the older eye by the camera's move alone, moving things left where they were */
 #define VR_HEAD_OFF_FLAG VIVR_DIR "ps5-fg-vr-head-off" /* step 3: the game camera follows the head (vr_cam_hook) unless it exists (on by default since v0.2.0), live */
 #define VR_HEAD_LAG_FLAG VIVR_DIR "ps5-fg-vr-head-lag" /* step 3: submit the pose this many camera calls before the tag's (negative: after), live */
@@ -532,7 +534,13 @@ static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (a
 static volatile bool g_vr_ui_depth = true;              /* not VR_UI_DEPTH_OFF_FLAG: vrstereo.comp pc.phase bit 6 */
 static volatile bool g_vr_ui_show = false;              /* VR_UI_DEPTH_SHOW_FLAG: vrstereo.comp pc.phase bit 7 */
 static volatile bool g_vr_aer_mv = true;                /* not VR_AER_MV_OFF_FLAG: vrstereo.comp pc.phase bit 10 */
+static volatile bool g_vr_aer_mid = true;               /* not VR_AER_MID_OFF_FLAG: a pair for every refresh (vr_record_pair_aer) */
+static uint64_t g_vr_aer_mids = 0;
 static volatile bool g_vr_aer_on = true;                /* !VR_AER_OFF_FLAG: live alternate-eye true stereo (default ON) */
+/* the hands on a wheel or a stick (sense.inc, bit 0 left, bit 1 right): the game's own animation holds them there and
+ * turns them with it, so the arms leave them alone (ik.inc) */
+static volatile uint32_t g_sense_wheel_hands = 0;
+static volatile bool g_vr_ik_seat = true;               /* not VR_IK_SEAT_OFF_FLAG: the arms follow the controllers in a seat too */
 static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
 static volatile bool g_vr_ik_active = false;            /* Phase 3: true when IK drove >=1 arm last frame */
 static uint64_t g_vr_ik_applied = 0, g_vr_ik_skel_miss = 0, g_vr_ik_slot_miss = 0;
@@ -546,6 +554,7 @@ static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 
 static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
 static float g_vr_aer_rot_prev[9] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
 static float g_vr_aer_dp_prev[3] = {0.0f, 0.0f, 0.0f};  /* 6DoF camera translation (B - A) in Frame A shader space */
+static float g_vr_aer_q[4] = {0.0f, 0.0f, 0.0f, 1.0f};  /* g_vr_aer_rot_prev as a turn: B's rays -> A's */
 static bool g_vr_aer_rot_ok = false;
 static uint64_t g_vr_aer_pairs = 0, g_vr_aer_fallbacks = 0;
 static volatile uint32_t g_vr_hud_pull = 55;            /* VR_HUD_PULL_FLAG in hundredths (pc.stab bits 8-15) */
@@ -3263,7 +3272,7 @@ static void vr_block_head(uint64_t seq, uint32_t near_bits, uint32_t cam_latest)
     if (s_rows_run >= 2u && dp2 < 16.0f && g_vr_aer_cur_eye != 0u && g_vr_aer_prev_eye != 0u &&
         g_vr_aer_cur_eye != g_vr_aer_prev_eye)
     {
-        g_vr_aer_rot_ok = vr_cam_rel_matrix(ra, rows, g_vr_aer_rot_prev);
+        g_vr_aer_rot_ok = vr_cam_rel_matrix(ra, rows, g_vr_aer_rot_prev) && vr_cam_turn_quat(ra, rows, g_vr_aer_q);
         /* 6DoF translational delta (pos_B - pos_A) in Frame A's shader basis (+x right, +y up, -z fwd): under 4 m (dp2), whole -
          * held to 0.35 m, everything outside a car past ~55 km/h was drawn too near its old place. */
         const float d[3] = {pos[0] - pa[0], pos[1] - pa[1], pos[2] - pa[2]};
@@ -3938,15 +3947,25 @@ static bool vr_aer_pair_ready(void)
 
 /* Phase 2 AER: build one true geometric stereo eye pair from Frame A (previous opposite eye, rotationally
  * reprojected to Frame B's pose) and Frame B (current eye, identity rotation). Skips splat/clear/Z3D warp. */
-static uint64_t vr_record_pair_aer(VkCommandBuffer cmd)
+/* t < 1: the pair between the two frames, a refresh (or two) before the real one: both eyes brought to that time, each
+ * from its own frame. Without it the game's 45 pictures a second show twice each at 90 Hz, and whatever moves in the
+ * view - near things with every step or lean - is seen double (owner 2026-12-30: ghosting the TV's recording does not
+ * have). t in 16ths, as the shader takes it. */
+static uint64_t vr_record_pair_aer(VkCommandBuffer cmd, float t)
 {
     const uint64_t frame = g_vr_next_frame++;
-    g_vr_frame_pose[frame & 7u] = g_vr_pose_cur;
+    const uint32_t t16 = t >= 1.0f ? 0u : (uint32_t)fmaxf(1.0f, fminf(15.0f, floorf(t * 16.0f + 0.5f)));
+    const bool mid = t16 != 0u;
+    if (mid)
+        t = (float)t16 / 16.0f;
+    g_vr_frame_pose[frame & 7u] = mid ? vr_pose_lerp(g_vr_pose_prev, g_vr_pose_cur, t) : g_vr_pose_cur;
     const uint32_t slot = (uint32_t)(frame % VR_EYES);
     if (g_vr_hands)
     {
         uint32_t *const hw = g_vr_hands + slot * VR_HANDS_SLOT_WORDS;
-        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u], sceKernelGetProcessTime() + VR_RENDER_AHEAD_US);
+        const float early = mid ? 1.0f - t : 0.0f;
+        sense_hands_fill(hw, g_vr_frame_pose[frame & 7u],
+                         sceKernelGetProcessTime() + VR_RENDER_AHEAD_US - (uint64_t)(early * (float)g_vr_block_span_us));
         const float ipd_m = g_vr_ipd_mm > 0.0f ? g_vr_ipd_mm * 0.001f : 0.0f;
         memcpy(&hw[1], &ipd_m, 4);
         ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
@@ -3965,8 +3984,16 @@ static uint64_t vr_record_pair_aer(VkCommandBuffer cmd)
     pc_prev.cap = g_vr_aer_dp_prev[1];
     pc_prev.tg = g_vr_aer_dp_prev[2];
     memcpy(pc_prev.rot, g_vr_aer_rot_prev, sizeof(pc_prev.rot));
+    vr_pose id = {}, turn = {};
+    id.quat[3] = 1.0f;
+    memcpy(turn.quat, g_vr_aer_q, sizeof(turn.quat));
+    if (mid)
+    { /* the pair's camera t of the way from A to B, seen from A */
+        vr_quat_matrix(vr_pose_lerp(id, turn, t).quat, pc_prev.rot);
+        pc_prev.k *= t, pc_prev.cap *= t, pc_prev.tg *= t;
+    }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &g_vr_st_real[prev_r], 0, nullptr);
-    const uint32_t prev_flag = ((uint32_t)g_vr_aer_prev_eye << 8u) | 16u | (g_vr_aer_mv ? 1024u : 0u) | show;
+    const uint32_t prev_flag = ((uint32_t)g_vr_aer_prev_eye << 8u) | 16u | (g_vr_aer_mv ? 1024u : 0u) | (t16 << 11u) | show;
     vr_pair_phase(cmd, pc_prev, 1u | prev_flag, half_gx, eye_gy, BLK_PAIR);
     vr_pair_phase(cmd, pc_prev, 3u | prev_flag, blk_gx, blk_gy, BLK_PAIR);
     /* Eye 2: current frame (current eye), identity rotation. */
@@ -3974,11 +4001,22 @@ static uint64_t vr_record_pair_aer(VkCommandBuffer cmd)
     pc_cur.slot = slot;
     pc_cur.k = 0.0f;
     pc_cur.tg = 1.0f;
+    if (mid)
+    { /* and from B: the rest of the turn and of the move undone, the move in B's axes (R^T d) */
+        for (int i = 0; i < 3; i++)
+            turn.quat[i] = -turn.quat[i];
+        vr_quat_matrix(vr_pose_lerp(id, turn, 1.0f - t).quat, pc_cur.rot);
+        const float *const r = g_vr_aer_rot_prev, *const d = g_vr_aer_dp_prev;
+        pc_cur.k = (t - 1.0f) * (r[0] * d[0] + r[3] * d[1] + r[6] * d[2]);
+        pc_cur.cap = (t - 1.0f) * (r[1] * d[0] + r[4] * d[1] + r[7] * d[2]);
+        pc_cur.tg = (t - 1.0f) * (r[2] * d[0] + r[5] * d[1] + r[8] * d[2]);
+    }
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &g_vr_st_real[cur_r], 0, nullptr);
-    const uint32_t cur_flag = ((uint32_t)g_vr_aer_cur_eye << 8u) | show;
+    const uint32_t cur_flag = ((uint32_t)g_vr_aer_cur_eye << 8u) | show |
+                              (mid ? 8u | 16u | (g_vr_aer_mv ? 1024u : 0u) | (t16 << 11u) : 0u);
     vr_pair_phase(cmd, pc_cur, 1u | cur_flag, half_gx, eye_gy, BLK_PAIR);
     vr_pair_phase(cmd, pc_cur, 3u | cur_flag, blk_gx, blk_gy, BLK_PAIR);
-    g_vr_aer_pairs++;
+    (mid ? g_vr_aer_mids : g_vr_aer_pairs)++;
     return frame;
 }
 
@@ -6016,6 +6054,7 @@ static bool vr_poll_flag(void)
         const bool keep_hist = !sw_on(VR_AER_RESET_HIST_FLAG);
         g_vr_aer_keep_hist = keep_hist;
         g_vr_aer_mv = !sw_on(VR_AER_MV_OFF_FLAG);
+        g_vr_aer_mid = !sw_on(VR_AER_MID_OFF_FLAG);
         if (aer != g_vr_aer_on)
         {
             g_vr_aer_on = aer;
@@ -6035,6 +6074,7 @@ static bool vr_poll_flag(void)
     }
     {
         const bool ik = !sw_on(VIVR_DIR "ps5-fg-vr-ik-off");
+        g_vr_ik_seat = !sw_on(VR_IK_SEAT_OFF_FLAG);
         if (ik != g_vr_ik_on)
         {
             g_vr_ik_on = ik;
@@ -6271,14 +6311,17 @@ static bool vr_poll_flag(void)
                                 (!s_sense_ok_tsc || TSC_NS(s_sense_ok_tsc, now_p) > 2000000000ull);
         if (sense_drop)
             mode = VR_AIM_LOOK;
-        const bool seat_drop = want && (mode == VR_AIM_LOOK || mode == VR_AIM_SENSE) && seated_now;
+        /* seated, SENSE stays: the head only looks (owner 2026-12-30: "la mira ... non deve funzionare con la testa ...
+         * anche nella guida"). GUN goes to AIM there, and so does SENSE without a tracked right controller */
+        const bool sense_lost = !s_ok && (!s_sense_ok_tsc || TSC_NS(s_sense_ok_tsc, now_p) > 2000000000ull);
+        const bool seat_drop = want && seated_now && (mode == VR_AIM_LOOK || (mode == VR_AIM_SENSE && sense_lost));
         if (seat_drop)
             mode = 2;
         static bool s_seat_drop = false;
         if (seat_drop != s_seat_drop)
         {
             s_seat_drop = seat_drop;
-            flog(VR_LOG, "head tracking: %s\n", seat_drop ? "in a vehicle - GUN/SENSE aim off, AIM until on foot" : "GUN/SENSE aim again");
+            flog(VR_LOG, "head tracking: %s\n", seat_drop ? "in a vehicle without a tracked right controller - AIM (the head)" : "GUN/SENSE aim again");
         }
         g_vr_aim_mode = mode;
         g_vr_aim_want = want;
@@ -6340,9 +6383,9 @@ static void vr_counters(const char *why)
          (unsigned long long)g_vr_snap_cuts, g_vr_snap_cut ? "" : " (marking off: ps5-fg-vr-snap-nocut)",
          (unsigned long long)g_mv_cuts);
     flog(VR_LOG,
-         "aer: on=%d active=%d pairs=%llu fallbacks=%llu | ik: on=%d active=%d dh=%llu/%llu ped=%llu wpn=%llu applied=%llu "
+         "aer: on=%d active=%d pairs=%llu between=%llu fallbacks=%llu | ik: on=%d active=%d dh=%llu/%llu ped=%llu wpn=%llu applied=%llu "
          "skel_miss=%llu slot_miss=%llu\n",
-         (int)g_vr_aer_on, (int)g_vr_aer_active, (unsigned long long)g_vr_aer_pairs, (unsigned long long)g_vr_aer_fallbacks,
+         (int)g_vr_aer_on, (int)g_vr_aer_active, (unsigned long long)g_vr_aer_pairs, (unsigned long long)g_vr_aer_mids, (unsigned long long)g_vr_aer_fallbacks,
          (int)g_vr_ik_on, (int)g_vr_ik_active,
          (unsigned long long)__atomic_load_n(&g_vr_ik_dh_calls, __ATOMIC_RELAXED),
          (unsigned long long)__atomic_load_n(&g_vr_ik_dh2_calls, __ATOMIC_RELAXED),
