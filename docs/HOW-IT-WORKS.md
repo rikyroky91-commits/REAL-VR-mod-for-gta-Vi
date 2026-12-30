@@ -1,10 +1,10 @@
-# How VIVR works: stereo, frame generation, reprojection and latency
+# How REAL VR works: stereo, frame generation, reprojection and latency
 
 A technical breakdown of how a frame gets from the game into the PS VR2, and what that means for smoothness and input
-lag. The [README's FAQ](../README.md#faq) has the short answers.
+lag. The [manual's FAQ](MANUAL.md#faq) has the short answers.
 
 Numbers marked *estimate* come from how the pipeline schedules frames (the code paths named), not from a measurement
-of light leaving the headset. Nothing in VIVR measures motion-to-photon yet.
+of light leaving the headset. Nothing in REAL VR measures motion-to-photon yet.
 
 ## The pipeline at a glance
 
@@ -19,7 +19,7 @@ flowchart LR
 
 ## Stereo from one rendered view
 
-The game renders **once** per frame, from one camera. VIVR builds both eye images from that picture and the game's
+The game renders **once** per frame, from one camera. REAL VR builds both eye images from that picture and the game's
 own depth buffer: every pixel is shifted left or right by a disparity computed from its depth (near things shift
 more). This is depth-based ("Z-buffer") stereo.
 
@@ -61,16 +61,16 @@ once frame k+1 has rendered.
 
 Every frame the PS VR2 shows passes through Sony's VR runtime last. Shortly before the display scans out, the runtime
 reads your **newest** head orientation (predicted for when the image lights up) and **rotates the finished image** to
-match it. VIVR gives the runtime each frame's render pose (the head pose it was drawn from) and asks for its longest
+match it. REAL VR gives the runtime each frame's render pose (the head pose it was drawn from) and asks for its longest
 lead, **7 ms before scan-out** (`VR_REP_LEAD_US`, the runtime's maximum; 3 ms was too short).
 
-- **Head rotation is not delayed by frame generation.** VIVR draws the generated frames from the real frame's head
+- **Head rotation is not delayed by frame generation.** REAL VR draws the generated frames from the real frame's head
   pose and leaves the turn to the runtime, so looking around responds at the headset's own rate. Interpolating head
   turns like other motion is available as an option (Head in generated frames, `ps5-fg-vr-head-raw`) but left off: it
   put halos round everything.
 - **Fast turns** can briefly show the edge of the image: the rotated frame was drawn for where you were looking about
   60 ms earlier *(estimate, see below)*.
-- **Position:** whether the runtime also corrects head *position* (leaning) late is not known. VIVR moves the game's
+- **Position:** whether the runtime also corrects head *position* (leaning) late is not known. REAL VR moves the game's
   camera for 6DoF, which reaches the headset at the game's pace.
 
 ### Why reprojection has a reputation for choppiness
@@ -80,7 +80,7 @@ more times, re-rotated each time. Head turns stay smooth, but anything **moving 
 refreshes and then jumps. Your eyes track it smoothly, so you see judder and double images. Rotating an image adds no
 delay; the choppiness is the repeated content.
 
-VIVR does not repeat frames: every 90 Hz refresh has new content from frame generation, and reprojection only corrects
+REAL VR does not repeat frames: every 90 Hz refresh has new content from frame generation, and reprojection only corrects
 your head. Without frame generation, each real frame would be shown three times: smooth head turns, a 30 Hz juddering
 world. The test switch `ps5-fg-hidegens` shows exactly that (real frames only, live) for comparison.
 
@@ -110,7 +110,7 @@ movement starts arriving earlier than the full frame.
 
 Flat, a frame goes to the TV at its next refresh after rendering, then through the TV's own processing (roughly
 10–20 ms in Game Mode, more outside it). In the headset there is no TV processing, but the frame-generation hold
-above applies. So for controller actions VIVR adds very roughly **40–60 ms** over flat play on a fast TV, less on a slow
+above applies. So for controller actions REAL VR adds very roughly **40–60 ms** over flat play on a fast TV, less on a slow
 one, on top of the game's own input delay at 30 fps (upstream measured ~84–95 ms from a pad read to the GPU, base PS5,
 flat, [ps5-mvfg #178](https://github.com/Swordpdf/ps5-mvfg/pull/178)).
 
@@ -118,6 +118,6 @@ flat, [ps5-mvfg #178](https://github.com/Swordpdf/ps5-mvfg/pull/178)).
 
 - **Inside the pipeline:** log, per real frame, the time from "the game rendered it" to "scanned out", with and without
   `ps5-fg-hidegens`. Not logged yet.
-- **End to end:** film a controller press and the screen with a phone at 240 fps: flat (VIVR off), in the headset
+- **End to end:** film a controller press and the screen with a phone at 240 fps: flat (REAL VR off), in the headset
   (through a lens), and in the headset with `ps5-fg-hidegens`. Count frames from the press to the first reaction over
   about ten presses each.
