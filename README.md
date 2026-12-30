@@ -191,6 +191,9 @@ in the clips is the one before it. New in this version:
 - Resting hands stay on the wheel, and the gun stays in the palm while it is put away
 - First person comes back only once the car moves
 
+Built and tested on a PC, not yet confirmed in play: reloading by hand, the two-handed hold, grabbing, blocking and the
+aircraft stick.
+
 Known limits: car doors and grenades have no gesture of their own, weapons stay in the right hand, long gun slots are
 unconfirmed, busy places can judder, and the game can crash now and then. More in
 [known issues](docs/MANUAL.md#known-issues).
