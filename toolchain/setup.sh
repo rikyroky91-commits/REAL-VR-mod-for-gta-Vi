@@ -86,6 +86,18 @@ for lib in libSceAgc libSceAgcDriver; do
   "$LLD_BIN" -m elf_x86_64 --shared -soname="$lib.sprx" --hash-style=both -o "$TC/sdk285/target/lib/$lib.so" "$obj"
   rm -f "$src" "$obj"
 done
+# libScePad: the SDK's stub, made again with the Sense calls it lacks (toolchain/stubs/libScePad-extra.txt; the names are in
+# the console's own library, by their NIDs: FW 14.42, 2026-12-30)
+pad="$TC/sdk285/target/lib/libScePad.so"
+"$(command -v llvm-nm || command -v nm)" -D --defined-only "$pad" | awk '{print $NF}' | sed 's/@.*//' > "$TC/dl/pad-names.txt"
+[ "$(wc -l < "$TC/dl/pad-names.txt")" -gt 40 ] || { echo "FAIL: $pad gave no export names" >&2; exit 1; }
+tr -d '\r' < "$TC/stubs/libScePad-extra.txt" | cat "$TC/dl/pad-names.txt" - | sort -u | grep . \
+  | sed 's/.*/__attribute__((visibility("default"))) void &(void){}/' > "$TC/dl/stub-pad.c"
+"$CLANG_BIN" --target=x86_64-sie-ps5 -fPIC -fvisibility=default -fno-visibility-from-dllstorageclass -c \
+  -o "$TC/dl/stub-pad.o" "$TC/dl/stub-pad.c"
+rm -f "$pad"
+"$LLD_BIN" -m elf_x86_64 --shared -soname=libScePad.sprx --hash-style=both -o "$pad" "$TC/dl/stub-pad.o"
+rm -f "$TC/dl/stub-pad.c" "$TC/dl/stub-pad.o" "$TC/dl/pad-names.txt"
 mkdir -p "$TC/bin"
 "$CLANGXX_BIN" -O2 -std=c++20 "$TC"/../native/tool/*.cpp -lz -o "$TC/bin/ps5-native-tool"
 echo "toolchain ready: $TC (source toolchain/env.sh, or run toolchain/build-all.sh)"

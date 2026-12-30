@@ -147,7 +147,7 @@ static ao_port g_ao[AO_SLOTS] = {{0xffffffffu}, {0xffffffffu}, {0xffffffffu}, {0
 static uint64_t g_ao2_setattr_orig = 0;
 static uint32_t g_hap_peak_milli = 0;    /* the haptics port's loudest sample since the last send, x1000 */
 static uint32_t g_hap_grains = 0;        /* its buffers since the last send */
-alignas(64) static const float g_hap_silence[16384] = {}; /* longer than any grain the port takes (2048 frames, 8 channels) */
+alignas(64) static const float g_hap_silence[8192] = {}; /* 32 KiB: 2048 frames of 4 channels, longer than any grain the port takes */
 static const void *const g_hap_silence_at = g_hap_silence;
 /* a haptics buffer's loudest sample, the even and the odd ones: left and right [INFERENCE: two channels, interleaved] */
 static void hap_peak_lr(const float *pf, float m[2])
