@@ -239,6 +239,9 @@ int main(void) {
     CHECK(fw_profile_for_game(&FW_GENERIC, 1, FW_SDK_STOCK, 1) == &FW_GENERIC,
           "an untested firmware keeps the generic recipe whatever the eboot says");
     CHECK(fw_profile_for_game(0, 1, FW_SDK_STOCK, 1) == 0, "no row stays no row");
+    const struct fw_profile *p1442 = fw_profile_for(0x14420001u);
+    CHECK(p1442 && p1442->fw == 0x14420000u && p1442->want_mod_region == 1 && p1442->alloc2_fallback == 0,
+          "14.42 row (EU 01.003.001, verified on a PS5 Pro): early placement, no library-address fallback");
     CHECK(fw_profile_for(0) == 0, "0 (version unreadable) must be refused");
     CHECK(fw_profile_for(0x0000ffffu) == 0, "a version with only the low word set must be refused");
     CHECK(FW_GENERIC.alloc2_fallback == 0 && FW_GENERIC.nbuf == 4 && FW_GENERIC.mod_mem_type == 12 &&
@@ -246,8 +249,8 @@ int main(void) {
           "the generic recipe: no fallback address, 4 buffers, type 12, no early region");
     for (unsigned i = 0; i < sizeof(FW_PROFILES) / sizeof(FW_PROFILES[0]); i++)
         CHECK(FW_PROFILES[i].nbuf == FW_GENERIC.nbuf && FW_PROFILES[i].mod_mem_type == FW_GENERIC.mod_mem_type &&
-                  FW_PROFILES[i].want_mod_region == FW_GENERIC.want_mod_region,
-              "every row shares the generic recipe (only alloc2_fallback may differ) - else unknown firmware is not "
+                  FW_PROFILES[i].want_mod_region == (FW_PROFILES[i].fw == 0x14420000u ? 1 : FW_GENERIC.want_mod_region),
+              "every row shares the generic recipe (only alloc2_fallback may differ; 14.42 places the module early) - else unknown firmware is not "
               "covered by what the rows proved");
     CHECK(FW_PROFILES[0].alloc2_fallback == UINT64_C(0x800299610) && FW_PROFILES[0].nbuf == 4 &&
               FW_PROFILES[0].mod_mem_type == 12 && FW_PROFILES[0].want_mod_region == 0,
