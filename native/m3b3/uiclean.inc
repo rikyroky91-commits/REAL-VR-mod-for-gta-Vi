@@ -187,7 +187,8 @@ static void uiclean_record(VkCommandBuffer cmd, int ring)
         s_run = 0, g_fg_no_hud = false;
         return;
     }
-    g_fg_no_hud = ++s_run >= 2u; /* A and B both */
+    s_run = g_uh == UH_LIVE || g_vr_uc_hud ? s_run + 1u : 0u;
+    g_fg_no_hud = s_run >= 2u; /* A and B both */
     vr_ui_take(); /* a new UI-layer descriptor, before this block's first use of it */
     struct
     {
