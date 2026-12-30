@@ -1472,7 +1472,7 @@ struct vr_plan
 };
 static uint64_t g_vr_cursor = 0, g_vr_last_block = 0;
 static uint64_t g_vr_block_span_us = 0; /* this block's real frame after the last one's (vr_plan_block); 0: a first */
-static uint64_t g_vr_plan_resets = 0, g_vr_plan_skips = 0, g_vr_plan_locked = 0, g_vr_plan_shed = 0,
+static uint64_t g_vr_plan_resets = 0, g_vr_plan_skips = 0, g_vr_plan_locked = 0, g_vr_plan_shed = 0, g_vr_plan_snapped = 0,
                 g_vr_plan_n[4] = {0, 0, 0, 0};
 
 static inline bool vr_active(void)
@@ -3556,6 +3556,15 @@ static vr_plan vr_plan_block(uint64_t now)
      * generated frames would need a second round (+1.55 ms a block at 1.40) and keep it there - the game never got back
      * to its locked rate (console 2026-12-06: 36 of 90 flips; 90 of 90 whenever it fell back into the lock). The third
      * grid point is dropped instead (the headset repeats a frame), and the time saved lets the lock come back */
+    /* three points and none of them the real frame: a second round of the generator (rounds+), whose cost kept a game just
+     * over two refreshes from getting back under them - 38 fps for a minute, a second round in a quarter of the blocks
+     * (console 2026-12-30, Z3D at 45). The last one is the real frame when that is at most half a refresh from it:
+     * nothing more to make, and the cleanest picture there is, a few ms ahead of its time */
+    if (p.n == 3u && p.t[2] < 1.0f && (1.0 - (double)p.t[2]) * span <= 0.5 * (double)period)
+    {
+        p.t[2] = 1.0f;
+        g_vr_plan_snapped++;
+    }
     if (p.n == 3u && p.t[2] < 1.0f && span > 3.09 * (double)period)
     {
         p.n = 2u;
@@ -6226,7 +6235,8 @@ static bool vr_poll_flag(void)
         flog(VR_LOG, "head tracking: the camera's pose %s\n",
              direct ? "asked of the tracker in the game's thread" : "published by the VR thread");
     }
-    g_vr_timing_on = sw_on(VR_TIMING_FLAG);
+    /* three seconds of every thirty without the flag too: a session's report then says what each stage cost */
+    g_vr_timing_on = sw_on(VR_TIMING_FLAG) || TSC_NS(0, tsc()) / 1000000000ull % 30u < 3u;
     g_vr_menu_scale = vr_read_number(VR_MENU_SCALE_FLAG, VR_MENU_SCALE_DEFAULT, 0.3f, 1.0f);
     g_vr_gaze_on = sw_on(VR_GAZE_FLAG);
     g_vr_turn_mode = (uint32_t)(vr_read_number(VR_TURN_FLAG, 1.0f, 0.0f, 2.0f) + 0.5f);
@@ -6391,7 +6401,7 @@ static void vr_counters(const char *why)
          "hooks %llu, poses found %llu missing %llu, camera calls behind at flip 0/1/2/3+ %llu %llu %llu %llu, pose "
          "offset %d (not there %llu) | %u Hz, vblank "
          "%llu late %llu, queue drops %llu holds %llu trims %llu stale %llu | plans 1/2/3 frames %llu %llu %llu, "
-         "resets %llu skips %llu shed %llu locked %llu, rounds+ %llu | flips vs game frame time %.2f ms, one behind %.2f ms (%llu)\n",
+         "resets %llu skips %llu shed %llu to the real frame %llu locked %llu, rounds+ %llu | flips vs game frame time %.2f ms, one behind %.2f ms (%llu)\n",
          why, g_vr_state, (int)g_vr_output, (unsigned long long)g_vr_starts, (unsigned long long)g_vr_frames,
          (unsigned long long)g_vr_ok, (unsigned long long)g_vr_stereo_frames, (unsigned long long)g_vr_begin_fails,
          (unsigned)g_vr_last_begin_rc, (unsigned long long)g_vr_queue_full, (unsigned long long)g_vr_no_frame,
@@ -6409,7 +6419,7 @@ static void vr_counters(const char *why)
          (unsigned long long)g_vr_q_dropped, (unsigned long long)g_vr_q_holds, (unsigned long long)g_vr_q_trims,
          (unsigned long long)g_vr_q_stale,
          (unsigned long long)g_vr_plan_n[1], (unsigned long long)g_vr_plan_n[2], (unsigned long long)g_vr_plan_n[3],
-         (unsigned long long)g_vr_plan_resets, (unsigned long long)g_vr_plan_skips, (unsigned long long)g_vr_plan_shed,
+         (unsigned long long)g_vr_plan_resets, (unsigned long long)g_vr_plan_skips, (unsigned long long)g_vr_plan_shed, (unsigned long long)g_vr_plan_snapped,
          (unsigned long long)g_vr_plan_locked,
          (unsigned long long)g_fg_extra_rounds,
          g_fg_clock_n ? (double)g_fg_clock_err_us[0] / 1000.0 / (double)g_fg_clock_n : 0.0,

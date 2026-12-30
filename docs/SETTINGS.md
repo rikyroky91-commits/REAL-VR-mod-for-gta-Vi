@@ -145,7 +145,7 @@ when frame generation loads.
 | `ps5-fg-vr-hz` | `120` = the headset's 120 Hz mode (the game at 40 fps: over the GPU budget in busy places). On no menu page | 90 Hz | no (next VR start) |
 | `ps5-fg-vr-8bit` | present = 8-bit eye images instead of 10-bit | 10-bit | no |
 | `ps5-fg-vr-gen92` | present = upstream's frame generator in VR (more GPU time; for comparisons) | the VR generator | yes |
-| `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured only while present (2026-12-05: no measuring work by default) | off | yes |
+| `ps5-fg-vr-timing` | present = per-stage GPU timings, the headset's flip timing and its catch-ups in the VR log, measured all the time while present; without it, 3 seconds of every 30 (2026-12-30) | off | yes |
 | `ps5-fg-vr-aer-on` | present = AER 3D (each eye rendered, in turn) instead of steady 3D (both eyes from one picture and its depth) (menu: VR 3D & head > 3D mode). `ps5-fg-vr-aer-off` is no longer read | steady | yes |
 | `ps5-fg-vr-aer-fps` | the game's frame rate in AER 3D, `30` .. the headset's rate; each eye gets half of it | half the headset's rate | yes |
 | `ps5-fg-vr-aer-mv-off` | present = the older eye's picture is moved by the camera's move alone, not by the game's motion vectors. Try it if still things swim or show double in AER 3D | absent | yes |
