@@ -549,6 +549,7 @@ struct vr_pose;
 static void ik_cam_publish(const float *cam_frame, const vr_pose &head);
 static void ik_hook_install(void);
 static void ik_log(void);
+static void ik_held_tick(void);
 static uint32_t g_vr_aer_cam_ms = 0;
 static uint8_t g_vr_aer_cam_eye = 0;                    /* 0 = left (-IPD/2), 1 = right (+IPD/2) */
 static uint8_t g_vr_aer_cur_eye = 0, g_vr_aer_prev_eye = 0; /* 0 = Z3D, 1 = left, 2 = right */
@@ -6570,6 +6571,7 @@ static void *vr_thread(void *arg)
         if (g_vr_head_on && !g_vr_head_direct)
             vr_head_publish(); /* the camera hook's pose (step 3), after the flip */
         sense_tick();
+        ik_held_tick(); /* which object the right hand holds */
         if (g_vr_timing_on && tsc() >= next_timing)
         {
             vr_timing_log();

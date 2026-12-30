@@ -29,12 +29,17 @@
 #define SENSE_GESTURES_OFF_FLAG VIVR_DIR "ps5-fg-sense-gestures-off"
 #define SENSE_HAPTICS_OFF_FLAG VIVR_DIR "ps5-fg-sense-haptics-off"
 #define SENSE_SPHERES_FLAG VIVR_DIR "ps5-fg-sense-spheres" /* the marker spheres stay while the arms follow */
+/* THE GRIPS ARE THE HANDS (2026-12-30), as in Resident Evil 4's and Alyx's VR: a held grip closes that hand on what is
+ * there - a holster, the wheel, the magazine, the gun's fore-end, or nothing, a fist - and is not L1 / R1 to the game
+ * (its cover and holster on foot, its drive-by shot in a car: a fist used to take cover, a hand off the wheel fired).
+ * A quick tap away from all of those still is that button, for what the game asks for by it (pick up, drink, dive). */
 /* What the gestures press: GTA VI's own default layout, not GTA V's (until v33 they were GTA V's: a punch crouched, a
  * jump punched, a sprint jumped, a crouch ran). On foot: circle crouch, square melee (held: heavy), cross jump and, in
  * a fight, block; L3 run; triangle interact; L1 loadout (held) / holster; aiming, R1 reload, held the last explosive.
  * Driving: cross handbrake, circle lights (held: duck), L3 horn, triangle out, D-pad left held the vehicle menu.
- * [Published control tables of December 2026, and docs/FEATURES.md's wheel list for the driving ones; reload while
- * aiming from one source only - INFERENCE until tried on the console] */
+ * Driving R2 / L2 are the pedals and R1 shoots; flying R1 shoots. [Tables read off the
+ * game's own controls screen, November 2026, and docs/FEATURES.md's wheel list; reload while aiming from one source only
+ * - INFERENCE until tried on the console] */
 #define SENSE_KEY_CROUCH SB_CIRCLE
 #define SENSE_KEY_MELEE SB_SQUARE
 #define SENSE_KEY_JUMP SB_CROSS
@@ -45,6 +50,9 @@
 /* punches: metres a second away from the chest, the head's own move and turn taken out */
 #define SENSE_PUNCH_MPS 1.9f
 #define SENSE_PUNCH_HEAVY_MPS 3.6f
+#define SENSE_TAP_NS 220000000ull /* a grip let go sooner was a press of the button */
+#define SENSE_WHEEL_FULL 1.08f    /* radians of the wheel for the whole stick, 62 degrees */
+#define SENSE_WHEEL_R 0.17f       /* m: the rim from its hub, for one hand */
 #define SENSE_PUNCH_REARM_MPS 0.7f /* the hand must slow to this before it punches again */
 #define SENSE_CROUCH_OFF_FLAG VIVR_DIR "ps5-fg-vr-crouch-off"
 #define SENSE_LOG VIVR_DIR "ps5-sense.txt"
@@ -80,6 +88,8 @@ struct sense_vib_param
 
 /* Updated by menu.inc so sense_hands_fill and sense_tick know if the floating VR menu is open. */
 static volatile bool g_sense_menu_open = false;
+static volatile int g_sense_armed = -1;        /* ik.inc: 1 the right hand holds a weapon, 0 it does not, -1 not known */
+static volatile bool g_sense_mag = false;      /* a magazine in the left hand: it is not the gun's second hand */
 
 /* Lock-free one-shot haptic pulse queue per hand (drained on VR thread in sense_tick). */
 static volatile uint32_t g_sense_hap_val[2] = {0u, 0u};
@@ -434,6 +444,15 @@ static void sense_tick(void)
 }
 
 /* a stick as a D-pad press: the axis pushed furthest, past SENSE_DPAD_TILT; 0 when neither is */
+static void sense_qrot(const float q[4], const float v[3], float o[3])
+{
+    const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]), ty = 2.0f * (q[2] * v[0] - q[0] * v[2]),
+                tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
+    o[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
+    o[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
+    o[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
+}
+
 static uint32_t sense_dpad(uint8_t x, uint8_t y)
 {
     const int dx = (int)x - 128, dy = (int)y - 128; /* y down */
@@ -509,17 +528,48 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     sense_aim_snap aim = {};
     const uint32_t an = __atomic_load_n(&g_sense_aim_seq, __ATOMIC_ACQUIRE);
     const bool have_aim = an && ((aim = g_sense_aim[an & 1u]).t != 0) && TSC_NS(aim.t, now_tsc) <= 200000000ull;
+    vr_pose hp = {};
+    const bool have_head = have_aim && vr_head_published(&hp);
+    /* the player's right and ahead, level, as the head is turned now */
+    const auto level_axes = [&](float right[3], float ahead[3]) {
+        static const float X[3] = {1.0f, 0.0f, 0.0f};
+        sense_qrot(hp.quat, X, right);
+        right[1] = 0.0f;
+        const float l = sqrtf(right[0] * right[0] + right[2] * right[2]);
+        right[0] = l > 0.1f ? right[0] / l : 1.0f, right[2] = l > 0.1f ? right[2] / l : 0.0f;
+        ahead[0] = right[2], ahead[1] = 0.0f, ahead[2] = -right[0];
+    };
+    if (have_head)
+    { /* the hands from the eyes along the BODY's axes - right, straight up, ahead (-z) - not the head's: a holster looked
+       * down at stays where it is */
+        float r[3], f[3];
+        level_axes(r, f);
+        for (int k = 0; k < 2; k++)
+            if (aim.ok[k])
+            {
+                const float d[3] = {aim.pt[k][0] - hp.pos[0], aim.pt[k][1] - hp.pos[1], aim.pt[k][2] - hp.pos[2]};
+                float v[3];
+                sense_qrot(hp.quat, aim.vel[k], v);
+                aim.c[k][0] = d[0] * r[0] + d[2] * r[2], aim.c[k][1] = d[1], aim.c[k][2] = -(d[0] * f[0] + d[2] * f[2]);
+                aim.vel[k][0] = v[0] * r[0] + v[2] * r[2], aim.vel[k][1] = v[1], aim.vel[k][2] = -(v[0] * f[0] + v[2] * f[2]);
+            }
+    }
     static bool s_prev_trig0 = false, s_prev_trig1 = false, s_prev_l1 = false, s_prev_r1 = false;
     static bool s_prev_two_handed = false;
-    static bool s_wheel_grab = false, s_wheel1_grab = false, s_fstick_grab = false;
-    static float s_wheel_ref = 0.0f, s_wheel1_ref = 0.0f, s_fstick_ref[2] = {0.0f, 0.0f};
+    static uint32_t s_wheel_by = 0; /* the hands on the wheel: 1 left, 2 right */
+    static bool s_fstick_grab = false;
+    static float s_wheel_ref = 0.0f, s_wheel_base = 0.0f, s_wheel_now = 0.0f, s_wheel_ax[3] = {}, s_wheel_hub[3] = {};
+    static float s_fstick_ref[3] = {}, s_fstick_ax[2][3] = {};
+    static uint64_t s_grip_t[2] = {0, 0}; /* a grip closed on nothing yet, since when */
+    static bool s_holster = false;
     static bool s_crouched = false;
     static uint64_t s_face_l1_t = 0;
     static bool s_face_map_fired = false;
-    static uint64_t s_mag_until = 0;
+    static bool s_mag = false;
     static uint64_t s_pulse_up = 0, s_pulse_right = 0, s_pulse_left = 0, s_pulse_circle = 0;
     static uint64_t s_pulse_cross = 0, s_pulse_block = 0;
-    static uint64_t s_pulse_triangle = 0, s_pulse_square = 0, s_pulse_l3 = 0, s_pulse_l1 = 0, s_pulse_tp = 0;
+    static uint64_t s_pulse_triangle = 0, s_pulse_square = 0, s_pulse_l3 = 0, s_pulse_tp = 0;
+    static uint64_t s_pulse_grip[2] = {0, 0};
     /* a press of R1 while aiming, made whole: L2 down to s_aim_until, R1 up until s_aim_r1_from, then down to _to */
     static uint64_t s_aim_until = 0, s_aim_r1_from = 0, s_aim_r1_to = 0;
     static uint64_t s_melee_t = 0;
@@ -532,7 +582,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     };
     static uint64_t s_sprint_until = 0, s_menu_chord_until = 0;
     static uint64_t s_cd_phone = 0, s_cd_reload = 0, s_cd_melee = 0, s_cd_menu = 0, s_cd_door = 0;
-    static uint64_t s_cd_jump = 0, s_cd_interact = 0, s_cd_grenade = 0, s_cd_holster = 0, s_cd_radio = 0, s_cd_horn = 0;
+    static uint64_t s_cd_jump = 0, s_cd_interact = 0, s_cd_grenade = 0, s_cd_radio = 0, s_cd_horn = 0;
     const bool l1_held = s.ok[0] && (s.buttons[0] & SB_L1);
     const bool r1_held = s.ok[1] && (s.buttons[1] & SB_R1);
     /* Refresh VR_AIM_SENSE firing window immediately on Sense L2/R2 pull (zero 1-frame trigger lag). */
@@ -551,11 +601,33 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     const bool seated_now = vr_seated();
     const int veh_kind = seated_now ? hotas_kind(vr_vehicle()) : -1;
     const bool gestures_on = !sw_on(SENSE_GESTURES_OFF_FLAG);
+    /* the grips are hands from here on; what they close on says so with `took` */
+    const bool grips = gestures_on && !menu_open && !g_vr_cf_flying /* L1 / R1 sink and rise there */ && have_aim && (aim.ok[0] || aim.ok[1]);
+    const auto took = [&](int k) { s_grip_t[k] = 0; };
+    if (grips)
+    {
+        sb &= ~((aim.ok[0] ? SB_L1 : 0u) | (aim.ok[1] ? SB_R1 : 0u));
+        const bool edge[2] = {l1_edge, r1_edge}, held[2] = {l1_held, r1_held};
+        for (int k = 0; k < 2; k++)
+        {
+            const float *const v = aim.vel[k];
+            if (edge[k] && aim.ok[k])
+                s_grip_t[k] = now_tsc;
+            else if (s_grip_t[k] && (!aim.ok[k] || v[0] * v[0] + v[1] * v[1] + v[2] * v[2] > 1.0f ||
+                                     TSC_NS(s_grip_t[k], now_tsc) > SENSE_TAP_NS))
+                s_grip_t[k] = 0; /* a fist on the move, or one that stays shut */
+            if (s_grip_t[k] && !held[k])
+                s_grip_t[k] = 0, s_pulse_grip[k] = seated_now && k ? 0 : now_tsc /* R1 is a shot in a seat */ + NS_TO_TSC(110000000ull);
+        }
+    }
+    else
+        s_grip_t[0] = s_grip_t[1] = 0;
     /* Anywhere: Overhead quick VR menu toggle (both hands raised + L1 + R1) */
     if (gestures_on && have_aim && aim.ok[0] && aim.ok[1] && aim.c[0][1] > 0.22f && aim.c[1][1] > 0.22f &&
         ((l1_edge && r1_held) || (r1_edge && l1_held)) && now_tsc >= s_cd_menu)
     {
         s_menu_chord_until = now_tsc + NS_TO_TSC(120000000ull);
+        took(0), took(1);
         s_cd_menu = now_tsc + NS_TO_TSC(1000000000ull);
         sense_haptic_pulse(0, 50, 150, 55);
         sense_haptic_pulse(1, 50, 150, 55);
@@ -614,6 +686,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     if (two_h_now)
     {
         sb &= ~SB_L1;
+        took(0);
         if (!s_prev_two_handed)
         {
             sense_haptic_pulse(0, 25, 95, 35);
@@ -624,76 +697,90 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     /* Vehicle VR gestures: virtual steering wheel (2-hand / 1-hand), left-door exit, radio dial, horn & flight stick */
     bool wheel_steer = false, fstick_steer = false;
     uint8_t wheel_x = 128, fstick_x = 128, fstick_y = 128;
-    const bool wheel_on = !menu_open && seated_now && veh_kind == 0 && !sw_on(SENSE_WHEEL_OFF_FLAG);
-    if (wheel_on && have_aim && aim.ok[0] && aim.ok[1] && l1_held && r1_held &&
-        aim.c[0][2] < -0.10f && aim.c[1][2] < -0.10f)
+    /* THE WHEEL turns with the hands on it about its hub, in the room, not in the head's axes (until 2026-12-30: a look
+     * at the mirror steered). Two hands: the line between them; one: that hand round the hub beside it. A hand that
+     * comes or goes takes the wheel over as it stands; both off, it runs back to the middle. */
+    const bool wheel_on = !menu_open && seated_now && veh_kind == 0 && have_head && !sw_on(SENSE_WHEEL_OFF_FLAG);
+    uint32_t by = 0;
+    if (wheel_on)
     {
-        const float theta = atan2f(aim.c[0][1] - aim.c[1][1], aim.c[1][0] - aim.c[0][0]);
-        if (!s_wheel_grab)
+        const bool edge[2] = {l1_edge, r1_edge}, held[2] = {l1_held, r1_held};
+        for (int k = 0; k < 2; k++)
         {
-            s_wheel_grab = true;
-            s_wheel_ref = theta;
-            sense_haptic_pulse(0, 35, 110, 40);
-            sense_haptic_pulse(1, 35, 110, 40);
+            const float side = k ? aim.c[k][0] : -aim.c[k][0]; /* to its own side */
+            if (aim.ok[k] && held[k] &&
+                ((s_wheel_by >> k & 1u) ||
+                 (edge[k] && aim.c[k][2] < -0.16f && aim.c[k][2] > -0.70f && aim.c[k][1] < 0.02f && aim.c[k][1] > -0.55f &&
+                  side < 0.30f && side > -0.12f)))
+                by |= 1u << k;
         }
-        float delta = theta - s_wheel_ref;
-        if (delta > 3.14159265f)
-            delta -= 6.2831853f;
-        else if (delta < -3.14159265f)
-            delta += 6.2831853f;
-        const float dz = 0.07f; /* ~4 deg deadzone */
-        if (fabsf(delta) < dz)
-            delta = 0.0f;
-        else
-            delta = delta > 0.0f ? delta - dz : delta + dz;
-        const float norm = fmaxf(-1.0f, fminf(1.0f, delta / 1.08f));
-        wheel_x = (uint8_t)(128 + (int)lroundf(norm * 127.0f));
-        wheel_steer = true;
-        s_wheel1_grab = false;
-        sb &= ~(SB_L1 | SB_R1);
     }
-    else
+    if (by)
     {
-        s_wheel_grab = false;
-        /* One-handed virtual steering (left hand forward + L1, right hand free for drive-by shooting) */
-        if (wheel_on && have_aim && aim.ok[0] && l1_held && !r1_held && aim.c[0][2] < -0.12f && aim.c[0][0] > -0.30f)
+        if (by != s_wheel_by)
         {
-            if (!s_wheel1_grab)
+            for (int k = 0; k < 2; k++)
+                if (by & ~s_wheel_by & (1u << k))
+                    took(k), sense_haptic_pulse(k, 35, 110, 40);
+            s_wheel_base = s_wheel_by ? s_wheel_now : 0.0f;
+            float ahead[3];
+            level_axes(s_wheel_ax, ahead);
+            if (by == 3u)
             {
-                s_wheel1_grab = true;
-                s_wheel1_ref = aim.c[0][0];
-                sense_haptic_pulse(0, 30, 95, 35);
+                float a[3] = {aim.pt[1][0] - aim.pt[0][0], 0.0f, aim.pt[1][2] - aim.pt[0][2]};
+                const float l = sqrtf(a[0] * a[0] + a[2] * a[2]);
+                if (l > 0.08f)
+                    s_wheel_ax[0] = a[0] / l, s_wheel_ax[2] = a[2] / l;
             }
-            float dx = aim.c[0][0] - s_wheel1_ref;
-            if (fabsf(dx) < 0.015f)
-                dx = 0.0f;
             else
-                dx = dx > 0.0f ? dx - 0.015f : dx + 0.015f;
-            const float norm = fmaxf(-1.0f, fminf(1.0f, dx / 0.18f));
-            wheel_x = (uint8_t)(128 + (int)lroundf(norm * 127.0f));
-            wheel_steer = true;
-            sb &= ~SB_L1;
+            {
+                const int k = by == 2u;
+                const float r = k ? -SENSE_WHEEL_R : SENSE_WHEEL_R; /* the hand is on the rim where the wheel's turn has it */
+                for (int i = 0; i < 3; i++)
+                    s_wheel_hub[i] = aim.pt[k][i] + r * cosf(s_wheel_base) * s_wheel_ax[i];
+                s_wheel_hub[1] -= r * sinf(s_wheel_base);
+            }
         }
+        float d[3];
+        if (by == 3u)
+            for (int i = 0; i < 3; i++)
+                d[i] = aim.pt[1][i] - aim.pt[0][i];
         else
-            s_wheel1_grab = false;
+            for (int i = 0; i < 3; i++)
+                d[i] = by == 2u ? aim.pt[1][i] - s_wheel_hub[i] : s_wheel_hub[i] - aim.pt[0][i];
+        /* clockwise from above the hub's level line: positive turns right */
+        const float theta = atan2f(-d[1], d[0] * s_wheel_ax[0] + d[2] * s_wheel_ax[2]);
+        if (by != s_wheel_by)
+            s_wheel_ref = theta;
+        float turn = theta - s_wheel_ref;
+        if (turn > 3.14159265f)
+            turn -= 6.2831853f;
+        else if (turn < -3.14159265f)
+            turn += 6.2831853f;
+        s_wheel_now = fmaxf(-1.6f, fminf(1.6f, s_wheel_base + turn));
+        const float dz = 0.05f; /* 3 degrees */
+        const float a = fabsf(s_wheel_now) < dz ? 0.0f : s_wheel_now > 0.0f ? s_wheel_now - dz : s_wheel_now + dz;
+        wheel_x = (uint8_t)(128 + (int)lroundf(fmaxf(-1.0f, fminf(1.0f, a / SENSE_WHEEL_FULL)) * 127.0f));
+        wheel_steer = true;
     }
+    s_wheel_by = by;
     if (!menu_open && seated_now && veh_kind == 0 && gestures_on && have_aim)
     {
         /* Left-door exit vehicle (△) */
-        if (!r1_held && l1_edge && aim.ok[0] && aim.c[0][0] < -0.32f && aim.c[0][2] < -0.08f && now_tsc >= s_cd_door)
+        if (!by && !r1_held && l1_edge && aim.ok[0] && aim.c[0][0] < -0.32f && aim.c[0][2] < -0.08f && now_tsc >= s_cd_door)
         {
             s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
             s_cd_door = now_tsc + NS_TO_TSC(1000000000ull);
-            sb &= ~SB_L1;
+            took(0);
             sense_haptic_pulse(0, 60, 150, 55);
         }
         /* Dashboard dial: the vehicle menu (D-pad left held; a tap is the indicator) */
-        if (!l1_held && r1_edge && aim.ok[1] && aim.c[1][0] > 0.10f && aim.c[1][0] < 0.36f && aim.c[1][2] < -0.28f &&
-            aim.c[1][1] < -0.08f && now_tsc >= s_cd_radio)
+        if (!(by & 2u) && r1_edge && aim.ok[1] && aim.c[1][0] > 0.28f && aim.c[1][0] < 0.55f && aim.c[1][2] < -0.32f &&
+            aim.c[1][1] < -0.28f && now_tsc >= s_cd_radio)
         {
             s_pulse_left = now_tsc + NS_TO_TSC(650000000ull);
             s_cd_radio = now_tsc + NS_TO_TSC(900000000ull);
-            sb &= ~SB_R1;
+            took(1);
             sense_haptic_pulse(1, 35, 130, 35);
         }
         /* Steering wheel center horn (L3) */
@@ -701,7 +788,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         {
             for (int k = 0; k < 2; k++)
             {
-                if (aim.ok[k] && fabsf(aim.c[k][0]) < 0.14f && aim.c[k][2] < -0.22f && aim.c[k][1] > -0.24f &&
+                if (aim.ok[k] && !(by >> k & 1u) && fabsf(aim.c[k][0]) < 0.14f && aim.c[k][2] < -0.22f && aim.c[k][1] > -0.24f &&
                     aim.c[k][1] < 0.06f && -aim.vel[k][2] > 1.4f)
                 {
                     s_pulse_l3 = now_tsc + NS_TO_TSC(150000000ull);
@@ -712,34 +799,60 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             }
         }
     }
-    /* Aircraft virtual VR flight stick (right hand forward + R1) */
-    if (!menu_open && seated_now && veh_kind > 0 && !sw_on(SENSE_WHEEL_OFF_FLAG) && have_aim && aim.ok[1] && r1_held &&
-        aim.c[1][2] < -0.10f)
+    /* Aircraft: the stick between the knees or at the side, in the right hand while its grip is held; cross fires */
+    if (!menu_open && seated_now && veh_kind > 0 && have_head && !sw_on(SENSE_WHEEL_OFF_FLAG) && aim.ok[1] && r1_held &&
+        (s_fstick_grab || (r1_edge && aim.c[1][2] < -0.10f)))
     {
         if (!s_fstick_grab)
         {
             s_fstick_grab = true;
-            s_fstick_ref[0] = aim.c[1][0];
-            s_fstick_ref[1] = aim.c[1][2];
+            memcpy(s_fstick_ref, aim.pt[1], 12);
+            level_axes(s_fstick_ax[0], s_fstick_ax[1]);
+            took(1);
             sense_haptic_pulse(1, 40, 120, 45);
         }
-        const float rx = fmaxf(-1.0f, fminf(1.0f, (aim.c[1][0] - s_fstick_ref[0]) / 0.16f));
-        const float py = fmaxf(-1.0f, fminf(1.0f, (aim.c[1][2] - s_fstick_ref[1]) / 0.14f));
+        float mv[2] = {};
+        for (int a = 0; a < 2; a++)
+            for (int i = 0; i < 3; i++)
+                mv[a] += (aim.pt[1][i] - s_fstick_ref[i]) * s_fstick_ax[a][i];
+        const float rx = fmaxf(-1.0f, fminf(1.0f, mv[0] / 0.16f)), py = fmaxf(-1.0f, fminf(1.0f, -mv[1] / 0.14f));
         fstick_x = (uint8_t)(128 + (int)lroundf(rx * 127.0f));
         fstick_y = (uint8_t)(128 + (int)lroundf(py * 127.0f));
         fstick_steer = true;
-        sb &= ~SB_R1;
+        if (sb & SB_CROSS)
+            sb = (sb & ~SB_CROSS) | SB_R1;
     }
     else
         s_fstick_grab = false;
+    bool car_aim = false;
     { /* the hands that hold the controls, for the arms; a grip of the other one in a seat is a shot from the window: it
        * goes where that hand's gun points (the triggers are the pedals there) */
-        const uint32_t held = wheel_steer ? (s_wheel_grab ? 3u : 1u) : fstick_steer ? 2u : 0u;
+        const uint32_t held = wheel_steer ? by : fstick_steer ? 2u : 0u;
         g_sense_wheel_hands = held;
-        if (!menu_open && seated_now && have_aim && aim.ok[1] && ((r1_held && !(held & 2u)) || (l1_held && !(held & 1u))))
+        car_aim = grips && seated_now && veh_kind == 0 && aim.ok[1] && r1_held && !(held & 2u) && !s_grip_t[1] && !s_holster;
+        if (grips && seated_now && aim.ok[1] && r1_held && !(held & 2u) && !s_holster)
             __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
+        if (car_aim)
+        { /* the right trigger is the gun's, not the accelerator's: the left stick drives meanwhile */
+            sb &= ~SB_R2;
+            if (s_trig[1])
+                sb |= SB_R1;
+        }
     }
-    /* Natural AAA VR gestures on foot */
+    /* THE HOLSTERS: the right hip and over the right shoulder. A grip there is the game's L1 for as long as it is held:
+     * a squeeze draws or puts away the last weapon, held it opens the loadout, picked from with the right stick */
+    if (grips && aim.ok[1] && r1_edge && !g_sense_wheel_hands &&
+        ((aim.c[1][1] < -0.40f && aim.c[1][0] > 0.10f && aim.c[1][2] > -0.30f) ||
+         (aim.c[1][1] > -0.16f && aim.c[1][2] > -0.12f && aim.c[1][0] > 0.10f)))
+    {
+        s_holster = true;
+        took(1);
+        sense_haptic_pulse(1, 50, 145, 50);
+    }
+    s_holster = s_holster && grips && r1_held;
+    if (s_holster)
+        sb |= SB_L1;
+    /* On foot */
     if (!menu_open && !seated_now && have_aim && gestures_on)
     {
         /* Enter vehicle (△): both hands forward + simultaneous L1 + R1 tap */
@@ -749,7 +862,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         {
             s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
             s_cd_door = now_tsc + NS_TO_TSC(1000000000ull);
-            sb &= ~(SB_L1 | SB_R1);
+            took(0), took(1);
             sense_haptic_pulse(0, 60, 150, 55);
             sense_haptic_pulse(1, 60, 150, 55);
         }
@@ -759,13 +872,12 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         {
             s_face_l1_t = now_tsc;
             s_face_map_fired = false;
-            sb &= ~SB_L1;
+            took(0);
         }
         else if (s_face_l1_t)
         {
             if (l1_held)
             {
-                sb &= ~SB_L1;
                 if (!s_face_map_fired && TSC_NS(s_face_l1_t, now_tsc) >= 450000000ull)
                 {
                     s_face_map_fired = true;
@@ -785,36 +897,25 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 s_face_l1_t = 0;
             }
         }
-        /* Pavlov belt-to-gun tactical reload: grab mag at left belt, then bring to right hand */
-        if (l1_edge && aim.ok[0] && aim.c[0][1] < -0.34f && aim.c[0][0] < -0.10f)
+        /* RELOAD, as in Resident Evil 4: a grip at the left of the belt takes a magazine, held there until it is brought to
+         * the gun; let go before, it is dropped */
+        if (l1_edge && aim.ok[0] && aim.c[0][1] < -0.42f && aim.c[0][0] < -0.08f && aim.c[0][2] > -0.28f && g_sense_armed != 0)
         {
-            s_mag_until = now_tsc + NS_TO_TSC(2500000000ull);
-            sb &= ~SB_L1;
+            s_mag = true;
+            took(0);
             sense_haptic_pulse(0, 35, 130, 45);
         }
-        if (now_tsc < s_mag_until && aim.ok[0] && aim.ok[1] && now_tsc >= s_cd_reload)
+        s_mag = s_mag && l1_held && aim.ok[0];
+        if (s_mag && aim.ok[1] && now_tsc >= s_cd_reload)
         {
             const float dx = aim.c[0][0] - aim.c[1][0], dy = aim.c[0][1] - aim.c[1][1], dz = aim.c[0][2] - aim.c[1][2];
-            if (dx * dx + dy * dy + dz * dz < 0.18f * 0.18f)
+            if (dx * dx + dy * dy + dz * dz < 0.16f * 0.16f)
             {
-                s_mag_until = 0;
+                s_mag = false;
                 aim_r1(110);
                 s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
                 sense_haptic_pulse(0, 85, 200, 75);
                 sense_haptic_pulse(1, 85, 200, 75);
-            }
-        }
-        /* Classic mag-well reload: left hand brought within 15 cm of right hand + L1 tap */
-        if (l1_edge && !s_trig[0] && aim.ok[0] && aim.ok[1] && now_tsc >= s_cd_reload)
-        {
-            const float dx = aim.c[0][0] - aim.c[1][0], dy = aim.c[0][1] - aim.c[1][1], dz = aim.c[0][2] - aim.c[1][2];
-            if (dx * dx + dy * dy + dz * dz < 0.15f * 0.15f)
-            {
-                aim_r1(110);
-                s_cd_reload = now_tsc + NS_TO_TSC(1000000000ull);
-                sb &= ~SB_L1;
-                sense_haptic_pulse(0, 70, 160, 70);
-                sense_haptic_pulse(1, 90, 180, 70);
             }
         }
         /* Left shoulder: the last explosive (aiming, R1 held) */
@@ -823,39 +924,26 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         {
             aim_r1(700);
             s_cd_grenade = now_tsc + NS_TO_TSC(800000000ull);
-            sb &= ~SB_L1;
+            took(0);
             sense_haptic_pulse(0, 60, 160, 55);
-        }
-        /* Right shoulder quick-swap / holster (L1 tap) */
-        if (r1_edge && aim.ok[1] && aim.c[1][1] > -0.05f && aim.c[1][2] > -0.12f && aim.c[1][0] > 0.10f &&
-            now_tsc >= s_cd_holster)
-        {
-            s_pulse_l1 = now_tsc + NS_TO_TSC(120000000ull);
-            s_cd_holster = now_tsc + NS_TO_TSC(600000000ull);
-            sb &= ~SB_R1;
-            sense_haptic_pulse(1, 50, 145, 50);
-        }
-        /* Hip holster / Weapon Wheel: right hand at right hip + R1 hold */
-        if (r1_held && aim.ok[1] && aim.c[1][1] < -0.36f && aim.c[1][0] > 0.12f)
-        {
-            sb |= SB_L1;
-            sb &= ~SB_R1;
-            if (r1_edge)
-                sense_haptic_pulse(1, 45, 130, 50);
         }
         /* Reach-out world context interact (triangle): right hand extended forward + R1 tap */
         if (r1_edge && !s_trig[0] && !l1_held && aim.ok[1] && aim.c[1][2] < -0.38f && aim.c[1][1] > -0.30f &&
-            aim.c[1][1] < 0.15f && now_tsc >= s_cd_interact)
+            aim.c[1][1] < 0.15f && now_tsc >= s_cd_interact &&
+            aim.vel[1][0] * aim.vel[1][0] + aim.vel[1][1] * aim.vel[1][1] + aim.vel[1][2] * aim.vel[1][2] < 0.25f)
         {
             s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
             s_cd_interact = now_tsc + NS_TO_TSC(600000000ull);
-            sb &= ~SB_R1;
+            took(1);
             sense_haptic_pulse(1, 40, 130, 45);
         }
         /* Pumping both arms with the stick forward is running, not boxing */
         const bool pumping = s.ok[0] && s.stick[0][1] < 55 && aim.ok[0] && aim.ok[1] &&
                              (aim.vel[0][1] * aim.vel[1][1] < -0.25f || aim.vel[0][2] * aim.vel[1][2] < -0.25f);
-        /* Punch: a hand driven away from the chest, straight, hooked or upwards, well out in front. Fast ones are heavy
+        /* A closed hand with nothing in it is a fist: its trigger is not the game's (R2 there grabs the opponent, L2 aims) */
+        if (g_sense_armed == 0)
+            sb &= ~((l1_held ? SB_L2 : 0u) | (r1_held ? SB_R2 : 0u));
+        /* Punch: a FIST - its grip held - driven away from the chest, straight, hooked or upwards, well out in front. Fast ones are heavy
          * (the button held). The hand must slow down before it can hit again; the other one need not wait */
         for (int k = 0; k < 2; k++)
         {
@@ -883,7 +971,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                     sense_haptic_pulse(k, 255, 230, 140);
                 }
             }
-            if (s_punch_ready[k] && !pumping && !s_trig[0] && !s_trig[1] && !aim.two_handed && now_tsc >= s_cd_melee &&
+            if ((k ? r1_held : l1_held) && s_punch_ready[k] && !pumping && !(g_sense_armed != 0 && s_trig[1]) && !s_mag &&
+                !(aim.two_handed && g_sense_armed == 1) && now_tsc >= s_cd_melee &&
                 out > SENSE_PUNCH_MPS && rl > 0.30f && aim.c[k][2] < -0.18f)
             {
                 s_punch_ready[k] = false;
@@ -896,7 +985,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
             }
         }
         /* Guard: both fists up before the face within 5 s of a punch blocks (outside a fight cross would jump) */
-        if (s_melee_t && TSC_NS(s_melee_t, now_tsc) < 5000000000ull && !s_trig[0] && !s_trig[1] && aim.ok[0] && aim.ok[1] &&
+        if (s_melee_t && TSC_NS(s_melee_t, now_tsc) < 5000000000ull && l1_held && r1_held && aim.ok[0] && aim.ok[1] &&
             now_tsc >= s_pulse_square)
         {
             bool up = true;
@@ -926,7 +1015,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         }
     }
     else
-        s_face_l1_t = 0, s_mag_until = 0, s_melee_t = 0, s_aim_until = 0, s_aim_r1_to = 0;
+        s_face_l1_t = 0, s_mag = false, s_melee_t = 0, s_aim_until = 0, s_aim_r1_to = 0;
+    g_sense_mag = s_mag;
     if (now_tsc < s_pulse_up)
         sb |= SB_UP;
     if (now_tsc < s_pulse_right)
@@ -945,8 +1035,10 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         sb |= SENSE_KEY_BLOCK;
     if (now_tsc < s_pulse_l3)
         sb |= SENSE_KEY_RUN;
-    if (now_tsc < s_pulse_l1)
+    if (now_tsc < s_pulse_grip[0] && !menu_open)
         sb |= SB_L1;
+    if (now_tsc < s_pulse_grip[1] && !menu_open)
+        sb |= SB_R1;
     if (now_tsc < s_pulse_tp)
         sb |= SB_TOUCHPAD;
     const bool made_aim = now_tsc < s_aim_until;
@@ -961,7 +1053,8 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
      * one step and must come back under 45 before the next (GTAVXR's thresholds); its y still goes to the game. In a
      * vehicle, the menu or the fly it is the game's right stick as before */
     static bool s_snap_armed = true;
-    const bool snap = right_stick && s.ok[1] && g_vr_snap_deg > 0.0f && !menu_open && !vr_seated() && !g_vr_cf_flying;
+    const bool snap = right_stick && s.ok[1] && g_vr_snap_deg > 0.0f && !menu_open && !vr_seated() && !g_vr_cf_flying &&
+                      !s_holster; /* the stick picks from the loadout */
     if (snap)
     {
         const int dx = (int)s.stick[1][0] - 128;
@@ -1003,9 +1096,19 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     for (int k = 0; k < 2; k++)
         if (s.ok[k])
         {
-            uint8_t &tr = d[k ? 9 : 8];
-            tr = s.trig[k] > tr ? s.trig[k] : tr;
+            const bool own = !(car_aim && k) && !(grips && !seated_now && g_sense_armed == 0 && (k ? r1_held : l1_held));
+            uint8_t &tr = d[k ? 9 : 8]; /* a gun's or a fist's trigger is not the pedal or the game's */
+            tr = own && s.trig[k] > tr ? s.trig[k] : tr;
         }
+    if (car_aim && s.ok[0])
+    { /* the left stick is the pedals: up the accelerator, down the brake */
+        const int y = (int)s.stick[0][1] - 128;
+        const int p = y > 24 || y < -24 ? (abs(y) - 24) * 255 / 103 : 0;
+        uint8_t &tr = d[y < 0 ? 9 : 8];
+        tr = p > 255 ? 255 : p > tr ? (uint8_t)p : tr;
+        if (p > (int)SENSE_TRIG_ON)
+            b |= y < 0 ? SB_R2 : SB_L2;
+    }
     if (made_aim)
         d[8] = 255;
     memcpy(d, &b, 4);
@@ -1014,14 +1117,6 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
 }
 
 /* v turned by the unit quaternion q (xyzw) */
-static void sense_qrot(const float q[4], const float v[3], float o[3])
-{
-    const float tx = 2.0f * (q[1] * v[2] - q[2] * v[1]), ty = 2.0f * (q[2] * v[0] - q[0] * v[2]),
-                tz = 2.0f * (q[0] * v[1] - q[1] * v[0]);
-    o[0] = v[0] + q[3] * tx + (q[1] * tz - q[2] * ty);
-    o[1] = v[1] + q[3] * ty + (q[2] * tx - q[0] * tz);
-    o[2] = v[2] + q[3] * tz + (q[0] * ty - q[1] * tx);
-}
 /* M3a: the pair's hands slot (vr.inc vr_record_pair; vrstereo.comp hands_at) - each tracked controller as a sphere
  * (SENSE_BALL_R) at its pose and a pointer (SENSE_POINTER_M long) along its own -z tipped SENSE_POINTER_DOWN, in the
  * frame of the head pose this pair is drawn from: x = R_render^T (p - p_render). Hmd2 then turns them with the
@@ -1107,12 +1202,19 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     /* Two-handed weapon stabilization when left grip is held with left hand ahead of right hand. */
     float raw_aim_t[3];
     float raw_aim[3] = {hdir[1][0], hdir[1][1], hdir[1][2]};
-    if (sa.ok[0] && sa.ok[1] && l1_down && !g_sense_menu_open && !vr_seated())
+    /* the left hand on the gun: closed ahead of the right one and near it, and until it opens. Two fists are not that */
+    static bool s_two = false, s_l1_was = false;
+    const bool l1_new = l1_down && !s_l1_was;
+    s_l1_was = l1_down;
+    s_two = s_two && l1_down;
+    if (sa.ok[0] && sa.ok[1] && l1_down && (s_two || l1_new) && g_sense_armed != 0 && !g_sense_mag && !g_sense_menu_open &&
+        !vr_seated())
     {
         const float d[3] = {hc[0][0] - hc[1][0], hc[0][1] - hc[1][1], hc[0][2] - hc[1][2]};
         const float dist = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         const float fwd = d[0] * hdir[1][0] + d[1] * hdir[1][1] + d[2] * hdir[1][2];
-        if (dist >= 0.10f && dist <= 0.65f && fwd > 0.08f)
+        s_two = dist >= 0.10f && dist <= (s_two ? 0.75f : 0.55f) && fwd > (s_two ? 0.04f : 0.08f);
+        if (s_two)
         {
             sa.two_handed = true;
             raw_aim[0] = d[0] / dist;

@@ -36,15 +36,13 @@
 
 ## REAL VR Architecture (Phases 1–3)
 
-> **Status note:** played twice on a PS5 Pro on 2026-12-30. AER stereo, head tracking and the arms run, but the result is **not good yet**: the second build queued more pictures than the headset shows (judder; fixed since), the wrists still did not turn (the knuckles carry no spread there; read from the palm since), and the held gun was still not found among the drawn objects (open). The two fixes are checked on a PC only. Reports: `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines).
+> **Status note:** played twice on a PS5 Pro on 2026-12-30: AER stereo, head tracking and the arms ran, but the result was **not good** (judder, flat torn hands, the gun off the hand). Since then the queue, the arms, the held weapon and all hand controls were reworked; that version is checked **on a PC only** and has not been in a headset yet. Without a posed hand to work from, the game's own arms are shown. Reports: `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines).
 
 ### Phase 1 — Full PS VR2 Sense 6DoF Controls (`v25`)
 
 - **Decoupled 6DoF aiming (`VR aim → Aim follows head: SENSE`):** Uses the right Sense controller's tracked 6DoF pose with a 15 m parallax-compensated shot matrix while keeping head-tracked spatial audio decoupled. Automatically falls back to `GUN` if Sense tracking is lost, or `AIM` while seated in vehicles.
 - **Depth-tested 3D stereo laser sight & impact dot (`vrstereo.comp`):** Renders a true-stereo 3D laser beam and glowing world-depth impact dot anchored directly to the right Sense ray, occluded cleanly by scene depth.
-- **Two-handed stabilization & virtual gunstock:** Hold `L1` with the left hand ahead of the right hand for steadied two-handed aiming (suppressing the weapon wheel), or bring the right controller near your cheek for steadied one-handed ADS.
-- **Virtual VR steering wheel & flight stick:** Grab with `L1 + R1` (or one-handed `L1` to keep right hand free for drive-by) in cars/bikes/boats, and hold `R1` with your right hand forward in helicopters/planes for a virtual flight stick.
-- **VR gestures:** physical crouch/car duck (`ps5-fg-vr-crouch-off` opts out), belt-to-gun & mag-well reload, phone tap / quick map hold, reach-out interact, vehicle doors, dashboard dial, steering wheel horn, left-shoulder grenade, right-shoulder holster, hip weapon wheel, arm-swing run, punches (fast ones are heavy), guard, hop or double-hand jump/vault, and overhead quick VR menu toggle. They press GTA VI's **default** button layout: with the "Classic" layout some do something else.
+- **Hands, not buttons:** two-handed aiming, holsters, reload, fists, the steering wheel and the flight stick all go by the grips; the table under [Controls](#ps-vr2-sense-controllers-vr--phase-1-6dof--phase-3-3d-skeleton-ik) has them. Physical crouch / car duck (`ps5-fg-vr-crouch-off` opts out).
 - **VR menu laser pointer & native audio haptics:** Point at the floating in-headset mod menu (`R2` select / `L2` back) with row hover highlight, backed by native EU `PPSA01547` GTA VI audio haptics (`sceAudioOut2PortSetAttributes`) routed directly to both Sense controllers and the G29 wheel.
 
 ### Phase 2 — True Geometric Stereoscopic 3D via AER (`v26`–`v30`)
@@ -59,7 +57,7 @@
 ### Phase 3 — Real 3D Arms, Hands & Weapon via Skeleton IK (`v27`)
 
 - **Analytical 2-bone Inverse Kinematics (`native/m3b3/ik.inc`):** Directly drives the player's EU `PPSA01547` RAGE 9 `crSkeleton` (`SKEL_R_UpperArm`, `SKEL_R_Forearm`, `SKEL_R_Hand`, `PH_R_Hand`, and left-arm counterparts) with anatomical elbow pole vectors and rigid descendant propagation for fingers and held weapons.
-- **Hands and weapon follow the controllers:** the palm sits at the controller and turns with it, wrist roll included; the gun's barrel lies along the right Sense's ray. The shoulders reach up to 12 cm for far targets and no bone is stretched.
+- **Hands and weapon follow the controllers:** the palm sits at the controller and turns with it, wrist roll included; the gun's barrel lies along the right Sense's ray. The fingers stay as the game poses them, the elbow goes where the wrist bends least, and the forearm shares the hand's roll. The shoulders reach up to 12 cm for far targets and no bone is stretched. The held weapon is found through the player's own data, whichever it is.
 - **In a vehicle:** the arms follow the controllers there too, except a hand that grips the wheel (L1 left, R1 right; both to steer), which stays on it with the game's animation. The head only looks; a grip off the wheel aims with the right hand (`ps5-fg-vr-ik-seat-off` gives the arms back to the game).
 - **Live toggle & automatic marker hiding:** Toggle under `VR 3D & head → More head & ride → Sense 3D arms: ON / OFF` (or `/data/vivr/ps5-fg-vr-ik-off`). The marker spheres hide while the arms are active (`ps5-fg-sense-spheres` keeps them); the laser stays.
 
@@ -206,12 +204,16 @@ whenever you like, and switch the DualSense off once you're playing if you want.
 | Sense | Does |
 |---|---|
 | **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
-| **Left grip ahead of right / Cheek-weld** | Two-handed weapon grip stabilization (suppresses `L1` wheel even in hipfire) & virtual gunstock ADS damping |
+| **The grips are your hands** | A held grip closes that hand on what is there: a holster, the wheel, a magazine, the gun's fore-end, or nothing (a fist). It is not `L1` / `R1` to the game; a quick tap away from all of those still is |
+| **Holsters: right hip, or over the right shoulder** | Squeeze the right grip there to draw or put away the last weapon; hold it to open the loadout and pick with the right stick |
+| **Reload** | Close the left hand at the left of your belt (a magazine), keep it closed and bring it to the gun |
+| **Second hand** | Close the left hand on the gun, ahead of the right one: aim steadies until you open it |
+| **Punch / guard** | Fists shut (grips held), strike away from the chest (`□`, fast = heavy). After a punch, both fists before the face block (`✕`). An open hand does nothing |
 | **Overhead `L1 + R1` (both hands raised)** | Open / close the VR mod menu instantly from anywhere |
 | **Physical crouch / duck** | Crouch on foot (`○`) or duck in cars (`○` held); `ps5-fg-vr-crouch-off` disables |
-| **On-foot gestures** | Enter vehicle (`L1+R1` forward → `△`), Phone / Map (left hand near face + `L1` tap / `0.45 s` hold), belt-to-gun & mag-well reload (`L2` + `R1` tap), Left shoulder grenade (`L2` + `R1` held), Right shoulder quick-swap/holster (`L1`), Right hip weapon wheel (`R1` hold), Reach-out interact (`R1` forward → `△`), Punch away from the chest (`□`, fast = heavy, `□` held), Both fists up after a punch: guard (`✕`), Hop or both hands thrown up: jump/vault (`✕`), Arm-swing run (`L3`) |
-| **Vehicle gestures (car/bike/boat)** | Two-handed wheel (`L1+R1` forward), one-handed wheel (`L1` left hand forward — drive-by ready), left-door exit (`L1` at door → `△`), dashboard dial: the vehicle menu (`R1` dash → `D-pad Left` held), wheel center horn (tap forward → `L3`) |
-| **Aircraft gesture** | Virtual VR flight stick (`R1` hold right hand forward: roll & pitch) |
+| **More on foot** | Enter vehicle (both hands forward, both grips at once → `△`), Phone / Map (left hand near the face, grip tap / `0.45 s` hold), left shoulder: explosive, reach out and grip: interact (`△`), hop or both hands thrown up: jump (`✕`), arm-swing run (`L3`) |
+| **Driving** | Close one or both hands on the wheel in front of you and turn it; looking around does not steer, and a hand can let go while the other keeps the wheel. **Shoot:** right hand off the wheel with its grip held aims, its trigger fires and the left stick is the pedals meanwhile. Left-door exit (left grip at the door → `△`), dashboard: the vehicle menu (right grip, low to the right), horn (tap the hub) |
+| **Flying** | Close the right hand ahead of you: a flight stick (roll and pitch), `✕` shoots while you hold it |
 | **Menu laser (`R2` select / `L2` back)** | Point at the floating VR mod menu with hover highlight, `R2` to select and `L2` to go back, with haptic feedback |
 | **Hold both stick presses (`L3 + R3`)** | The right stick is the D-pad while held. Let go quickly without tilting: a touchpad tap (the map). Hold 0.6 s: open / close the menu |
 | **Right stick left / right, on foot** | Snap turn: 30° a push (let the stick back towards the middle before the next) |
