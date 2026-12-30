@@ -54,7 +54,9 @@ struct ik_cache
     uintptr_t skel;
     uint32_t m_bones;
     int32_t ua[2], fa[2], h[2], ph[2]; /* 0 = left, 1 = right */
-    int32_t kn[2][3];                  /* index, middle, little knuckles */
+    int32_t kn[2][3];                  /* index, middle, little: the bone the hash names, inside the palm (below) */
+    int32_t fb[2][3][8];               /* that bone and what hangs from it, nearest first: the knuckle is one of these */
+    int n_fb[2][3];
     int32_t sub[2][IK_MAX_SUB];        /* ALL descendants of UpperArm, sorted strictly by tree depth (parent first) */
     int n_sub[2];
 };
@@ -196,6 +198,17 @@ static bool ik_bind(uintptr_t ped, uintptr_t skel, uint32_t m_bones, uint32_t n_
             }
         }
     }
+    for (int k = 0; k < 2; k++)
+        for (int i = 0; i < 3; i++)
+        {
+            int &n = g_ik_c.n_fb[k][i];
+            if (g_ik_c.kn[k][i] < 0)
+                continue;
+            g_ik_c.fb[k][i][n++] = g_ik_c.kn[k][i];
+            for (int j = 0; j < g_ik_c.n_sub[k] && n < 8; j++) /* sub[]: parents first */
+                if (ik_desc_depth(parent_idx, m_bones, g_ik_c.sub[k][j], g_ik_c.kn[k][i]))
+                    g_ik_c.fb[k][i][n++] = g_ik_c.sub[k][j];
+        }
     const int32_t nsubs = *(const volatile int32_t *)(skel + 0x14u);
     const uint8_t *const buf = (const uint8_t *)(uintptr_t)*(const volatile uint64_t *)(skel + 0x00u);
     const uint32_t *const hbits = (const uint32_t *)(buf + 0x30u + 96u * (size_t)n_slots + 4u * (size_t)m_bones);
@@ -253,7 +266,7 @@ static inline int16_t ik_slot(const int16_t *b2s, uint32_t m_bones, uint32_t n_s
     return s >= 0 && (uint32_t)s < n_slots ? s : (int16_t)-1;
 }
 
-static float g_ik_seen[2][3] = {}; /* for the log: per side, the index knuckle in the hand's space */
+static float g_ik_seen[2][4][3] = {}; /* for the log: per side, the index finger's first bones in the hand's space */
 static uint64_t g_ik_posed[2] = {}, g_ik_unposed[2] = {}, g_ik_again[2] = {};
 static float g_ik_bend[2] = {}, g_ik_roll[2] = {}; /* for the log: the most a wrist was asked for, degrees */
 
@@ -307,19 +320,31 @@ static void ik_restore(int side, ik_xform *local, ik_xform *obj, const int16_t *
 static bool ik_obj_posed(int side, const ik_xform *obj, const int16_t *b2s, uint32_t m_bones, uint32_t n_slots,
                          float fing[3], float down[3])
 {
-    int16_t s[3];
-    for (int i = 0; i < 3; i++)
-        if ((s[i] = ik_slot(b2s, m_bones, n_slots, g_ik_c.kn[side][i])) < 0)
-            return false;
     const int16_t sh = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[side]);
     if (sh < 0)
         return false;
     float hq[4];
     memcpy(hq, obj[sh].quat, 16);
     ik_qnorm(hq);
-    const float d[3] = {obj[s[0]].pos[0] - obj[sh].pos[0], obj[s[0]].pos[1] - obj[sh].pos[1],
-                        obj[s[0]].pos[2] - obj[sh].pos[2]};
-    ik_qrot_inv(hq, d, g_ik_seen[side]);
+    /* the bones the hashes name begin 2.3 cm from the wrist, inside the palm (index, console 2026-12-30): the knuckle is
+     * the first one along the finger that is a knuckle's distance out */
+    int16_t s[3] = {-1, -1, -1};
+    for (int i = 0; i < 3; i++)
+        for (int n = 0; n < g_ik_c.n_fb[side][i]; n++)
+        {
+            const int16_t b = ik_slot(b2s, m_bones, n_slots, g_ik_c.fb[side][i][n]);
+            if (b < 0)
+                continue;
+            const float d[3] = {obj[b].pos[0] - obj[sh].pos[0], obj[b].pos[1] - obj[sh].pos[1],
+                                obj[b].pos[2] - obj[sh].pos[2]};
+            const float l2 = ik_dot3(d, d);
+            if (i == 0 && n < 4)
+                ik_qrot_inv(hq, d, g_ik_seen[side][n]);
+            if (s[i] < 0 && l2 > 0.055f * 0.055f && l2 < 0.14f * 0.14f)
+                s[i] = b;
+        }
+    if (s[0] < 0 || s[1] < 0 || s[2] < 0)
+        return false;
     return ik_hand_axes(hq, obj[sh].pos, obj[s[0]].pos, obj[s[1]].pos, obj[s[2]].pos, fing, down);
 }
 
@@ -1082,8 +1107,12 @@ static void ik_log(void)
     flog(VR_LOG, "ik: hands posed by the game L %llu R %llu, not posed (its own arm shown) L %llu R %llu, drawn again L %llu R %llu",
          (unsigned long long)g_ik_posed[0], (unsigned long long)g_ik_posed[1], (unsigned long long)g_ik_unposed[0],
          (unsigned long long)g_ik_unposed[1], (unsigned long long)g_ik_again[0], (unsigned long long)g_ik_again[1]);
-    flog(VR_LOG, " | right index (%.3f,%.3f,%.3f) | wrist at most L %.0f / %.0f R %.0f / %.0f deg (bend / roll) | objects drawn %u, "
-         "under 2 m of the palm %u", (double)g_ik_seen[1][0], (double)g_ik_seen[1][1], (double)g_ik_seen[1][2],
+    flog(VR_LOG, " | right index (%.3f,%.3f,%.3f) (%.3f,%.3f,%.3f) (%.3f,%.3f,%.3f) (%.3f,%.3f,%.3f) | wrist at most L %.0f / %.0f R %.0f / %.0f deg (bend / roll) | objects drawn %u, "
+         "under 2 m of the palm %u", 
+         (double)g_ik_seen[1][0][0], (double)g_ik_seen[1][0][1], (double)g_ik_seen[1][0][2],
+         (double)g_ik_seen[1][1][0], (double)g_ik_seen[1][1][1], (double)g_ik_seen[1][1][2],
+         (double)g_ik_seen[1][2][0], (double)g_ik_seen[1][2][1], (double)g_ik_seen[1][2][2],
+         (double)g_ik_seen[1][3][0], (double)g_ik_seen[1][3][1], (double)g_ik_seen[1][3][2],
          (double)g_ik_bend[0], (double)g_ik_roll[0], (double)g_ik_bend[1], (double)g_ik_roll[1], n.calls, n.near2m);
     g_ik_bend[0] = g_ik_bend[1] = g_ik_roll[0] = g_ik_roll[1] = 0.0f;
     flog(VR_LOG, " | held %#llx (way %d, armed %d, handler at +%#x, hook %d) drawn %llu, nodes moved %llu, not as the matrix %llu", (unsigned long long)g_ik_held,

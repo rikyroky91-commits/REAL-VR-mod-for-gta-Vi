@@ -357,11 +357,12 @@ static void driving()
 }
 
 /* ---- the skeleton: ped at the origin, facing +y; T pose-ish arms, GTA-like bones, a mirrored left hand ---- */
-enum { ROOT, LUA, LFA, LH, LPH, LK1, LK2, LK4, RUA, RFA, RH, RPH, RK1, RK2, RK4, RTW, RTW2, NB };
-static const int16_t PAR[NB] = {-1, 0, LUA, LFA, LH, LH, LH, LH, 0, RUA, RFA, RH, RH, RH, RH, RFA, RFA};
-static const uint32_t HASH[NB] = {1, IK_BONE_L_UPPERARM, IK_BONE_L_FOREARM, IK_BONE_L_HAND, IK_BONE_L_PH, IK_BONE_L_INDEX,
-                                  IK_BONE_L_MIDDLE, IK_BONE_L_PINKY, IK_BONE_R_UPPERARM, IK_BONE_R_FOREARM, IK_BONE_R_HAND,
-                                  IK_BONE_R_PH, IK_BONE_R_INDEX, IK_BONE_R_MIDDLE, IK_BONE_R_PINKY, 2, 3};
+enum { ROOT, LUA, LFA, LH, LPH, LK1, LK2, LK4, RUA, RFA, RH, RPH, RK1, RK2, RK4, RTW, RTW2, LM1, LM2, LM4, RM1, RM2, RM4, NB };
+static const int16_t PAR[NB] = {-1, 0, LUA, LFA, LH, LM1, LM2, LM4, 0, RUA, RFA, RH, RM1, RM2, RM4, RFA, RFA, LH, LH, LH, RH, RH, RH};
+/* the hashes name the bones inside the palm, 2.3 cm from the wrist, as on the console: the knuckles hang from them */
+static const uint32_t HASH[NB] = {1, IK_BONE_L_UPPERARM, IK_BONE_L_FOREARM, IK_BONE_L_HAND, IK_BONE_L_PH, 4, 5, 6,
+                                  IK_BONE_R_UPPERARM, IK_BONE_R_FOREARM, IK_BONE_R_HAND, IK_BONE_R_PH, 7, 8, 9, 2, 3,
+                                  IK_BONE_L_INDEX, IK_BONE_L_MIDDLE, IK_BONE_L_PINKY, IK_BONE_R_INDEX, IK_BONE_R_MIDDLE, IK_BONE_R_PINKY};
 static uint8_t fake_find(uintptr_t, uint32_t h, int32_t *o) { for (int i = 0; i < NB; i++) if (HASH[i] == h) return *o = i, 1; return 0; }
 uint8_t *g_mem;
 static ik_xform *g_loc, *g_obj, g_loc0[NB];
@@ -374,8 +375,9 @@ static bool g_posed = false; /* the game has written the fingers' object poses a
 static void animate()
 {
     memcpy(g_loc, g_loc0, sizeof(g_loc0));
-    for (int b = 0; b < NB; b++)
+    for (int n = 0; n < 2 * NB; n++) /* twice: a knuckle stands before its parent in the list */
     {
+        const int b = n % NB;
         if (PAR[b] < 0) { g_obj[b] = g_loc[b]; continue; }
         const ik_xform &p = g_obj[PAR[b]];
         ik_qmul(p.quat, g_loc[b].quat, g_obj[b].quat);
@@ -435,6 +437,12 @@ static void world(float w)
         set(o + 3, 0.09f, 0, -0.02f); /* toward the palm on both */
         set(o + 4, 0.09f, 0.03f, 0), set(o + 5, 0.095f, 0.005f, 0), set(o + 6, 0.08f, -0.04f, 0);
         if (!s) for (int k = 4; k < 7; k++) g_loc0[o + k].pos[1] *= -1; /* mirrored */
+        const float mc[3][3] = {{0.018f, 0.013f, -0.004f}, {0.022f, 0.002f, 0}, {0.018f, -0.012f, 0}};
+        for (int k = 0; k < 3; k++)
+        {
+            set((s ? RM1 : LM1) + k, mc[k][0], mc[k][1] * (s ? 1 : -1), mc[k][2]);
+            for (int a = 0; a < 3; a++) g_loc0[o + 4 + k].pos[a] -= g_loc0[(s ? RM1 : LM1) + k].pos[a];
+        }
     }
     set(RTW, 0.13f, 0, 0), set(RTW2, 0.26f, 0, 0); /* halfway down the forearm, and at the wrist */
 }
@@ -504,7 +512,9 @@ static void arms(float body)
                 float d[3], h[3];
                 for (int i = 0; i < 3; i++) d[i] = g_obj[o + k].pos[i] - g_obj[o + 2].pos[i];
                 ik_qrot_inv(g_obj[o + 2].quat, d, h);
-                CHECK(dist(h, g_loc0[o + k].pos) < 0.0005f, "frame %d: a finger left its pose by %.1f mm", n, dist(h, g_loc0[o + k].pos) * 1000);
+                float want[3]; /* from the wrist: the bone in the palm, then the knuckle */
+                for (int c = 0; c < 3; c++) want[c] = g_loc0[o + k].pos[c] + g_loc0[(o == RUA ? RM1 : LM1) + k - 4].pos[c];
+                CHECK(dist(h, want) < 0.0005f, "frame %d: a finger left its pose by %.1f mm", n, dist(h, g_loc0[o + k].pos) * 1000);
             }
         { /* the elbow a hinge: the forearm turned against the upper arm about their common normal only */
             for (int o = LUA; o <= RUA; o += RUA - LUA)
