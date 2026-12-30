@@ -208,6 +208,24 @@ void main()
      * close people, objects, and weapons by +5 4K pixels in lvl0 and vrstereo.comp! */
     const float z_own_out = (d0 > 0.0) ? d0 : 0.0;
     vec2 m_out = unpackHalf2x16(w0.x);
+    /* A NEAR THING WHOSE MOTION IS NOT ITS OWN: the arms and the gun are where the mod puts them, not where the game's
+     * animation had them. Should its motion be reckoned from there, it points at the bare scene in A, and the hand would be
+     * drawn somewhere else in every generated frame. Within a metre, a motion that does not end on anything as near in A,
+     * where the place itself (after the head's turn) had something as near: no motion */
+    if (z_own_out > pc.near_z && (pc.stab & STAB_HIST) != 0u && dot(m_out, m_out) > 4.0)
+    {
+        const uint pb = slot_of(pc.seq - 1u) * RN;
+        const vec2 c = vec2(o) + 0.5, stay = head_on() ? head_map(pc.q_ab, c, vec2(pc.rw, pc.rh)) : c;
+        const ivec2 g = ivec2(floor(c + m_out)), h = ivec2(floor(stay));
+        const bool g_in = all(greaterThanEqual(g, ivec2(0))) && all(lessThanEqual(g, lim));
+        const float zg = g_in ? uintBitsToFloat(snap.px[pb + uint(g.y) * MAX_RW + uint(g.x)].y) : 0.0;
+        if (zg < 0.6 * z_own_out && all(greaterThanEqual(h, ivec2(0))) && all(lessThanEqual(h, lim)))
+        {
+            const float zh = uintBitsToFloat(snap.px[pb + uint(h.y) * MAX_RW + uint(h.x)].y);
+            if (zh > 0.6 * z_own_out && zh < 1.6 * z_own_out)
+                m_out = stay - c;
+        }
+    }
     if (head_on())
     { /* B's motion less the head's turn: where A, seen with B's head orientation, has the point */
         const vec2 c = vec2(o) + 0.5;
@@ -377,11 +395,7 @@ layout(set = 0, binding = 1) uniform sampler2D frameB; // frame j   (t = 1)
 layout(set = 0, binding = 2, rgba16f) uniform readonly image2D lvl0; // motion at time t, holes filled
 layout(std430, set = 0, binding = 3) readonly buffer Keys { uint k[]; } keys;
 layout(std430, set = 0, binding = 4) readonly buffer Snap { uvec2 px[]; } snap;
-#if PASS == 7
-layout(std430, set = 0, binding = 5) buffer Tags { uint tag[4]; } tags;
-#else
-layout(std430, set = 0, binding = 5) readonly buffer Tags { uint tag[4]; } tags;
-#endif
+layout(std430, set = 0, binding = 5) buffer Tags { uint tag[16]; } tags; // [8], [9]: near_count, for the log
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D outImg;
 float metres(float d) { return d > 0.0 ? pc.near_z / d : 1e5; }
 /* HDR output: the game's display buffers are then 2:10:10:10 packed words, not four bytes. The frame images stay
@@ -594,6 +608,20 @@ void main()
     const vec2 m = v.xy * S2;
     const vec2 qA = head_on() ? head_map(pc.q_ab, c + pc.t * m, lim) : c + pc.t * m; // where frame A holds it
     const vec2 qB = c - (1.0 - pc.t) * m;
+    /* for the VR log: of the near texels (a grid of them), how many had a motion in A that ends on nothing as near */
+    if (pc.half_ == 0u && (p.x & 31) == 0 && (p.y & 31) == 0 && prev_ok)
+    {
+        const uvec2 sb = snap.px[slot_of(pc.seq) * RN + uint(r.y) * MAX_RW + uint(r.x)];
+        const float zb = uintBitsToFloat(sb.y);
+        const vec2 mb = unpackHalf2x16(sb.x);
+        if (zb > pc.near_z && dot(mb, mb) > 4.0)
+        {
+            const ivec2 g = clamp(ivec2(floor(vec2(r) + 0.5 + mb)), ivec2(0), rlim);
+            atomicAdd(tags.tag[8], 1u);
+            if (uintBitsToFloat(snap.px[prev_slot * RN + uint(g.y) * MAX_RW + uint(g.x)].y) < 0.6 * zb)
+                atomicAdd(tags.tag[9], 1u);
+        }
+    }
     const vec4 cA = bilinear(frameA, qA, fsz);
     const vec4 cB = bilinear(frameB, qB, fsz);
     const bool inA = all(greaterThanEqual(qA, vec2(0.0))) && all(lessThan(qA, lim));

@@ -34,7 +34,7 @@
 #define MD_TILE_TEXELS 16384u
 #define MD_BUF_TPR 30u /* tiles in a display-buffer row (3840 / 128) */
 #ifndef MD_VERSION
-#define MD_VERSION "V0.2.5" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
+#define MD_VERSION "V2.1.0" /* the mod's release (its vr-vX.Y.Z tag), under the title: bump it with each release */
 #endif
 #ifndef G6_FSR3
 #define G6_FSR3 1 /* PC menu_preview.cpp builds without g6_build_config.h */
@@ -280,7 +280,7 @@ static const md_item MD_IT[IT_COUNT] = {
      "The eyes' distance the depth is made for; FLAT is the\nTV picture in both eyes. Applies at once."},
     {"◷", "Nearest depth", 5, {"56", "72", "100", "128", "150", "OTHER"},
      "How near things may come out of the screen (eye\npixels): lower is calmer. Applies at once."},
-    {"≈", "Gaps", 2, {"CLEAN", "BLUR"},
+    {"≈", "Gaps", 2, {"SEEN", "MADE UP"},
      "What fills the gaps beside near things: clean\nbackground stretch (fast), or 2D blur. Applies at once."},
     {"▣", "Screen size", 3, {"100%", "120%", "140%", "OTHER"},
      "The screen against the game's field of view: 100% is\ntrue size. Applies at once."},
@@ -1002,7 +1002,7 @@ static void md_render(uint16_t *cv, const md_view &v)
 
     /* header: title, subtitle, sparkle */
     const float L = MD_L;
-    md_text(cv, MF_TITLE, L, MD_INSET + 34, "VIVR", MD_WHITE, 3.f, MD_TITLE_GRAD);
+    md_text(cv, MF_TITLE, L, MD_INSET + 34, "REAL VR", MD_WHITE, 3.f, MD_TITLE_GRAD);
     md_text(cv, MF_SUB, L + 2, MD_INSET + 136,
             v.page == MD_AIM_PAGE ? "VR AIM"
             : v.page == MD_PERIPH_PAGE ? "PERIPHERALS"

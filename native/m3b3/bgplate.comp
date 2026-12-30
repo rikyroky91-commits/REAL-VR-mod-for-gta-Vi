@@ -1,0 +1,112 @@
+#version 450
+// bgplate.comp - WHAT IS BEHIND THE NEAR THINGS (vr.inc vr_plate_record: once a block, before the eye pairs; the eye
+// pass's own set layout). gen_vrstereo_spv_h.sh -> bgplate_spv.h.
+//
+// Each eye sees a strip beside a hand, a gun, a wheel that the one picture GTA draws does not have: the picture's camera is
+// between the eyes. The eye pass made it up from the background next to it, mirrored - another one in each eye, moving with
+// the hand: the "ghosting" round near things (owner 2026-12-30). But what the hand covers now was in the picture a moment
+// ago. This keeps it: a 1920x1080 plate of the scene, each texel the real frame's own unless something nearer has come in
+// front of what it held; then it goes on holding that, moved as the background around it moves. The eye pass takes the
+// strips from here (vrstereo.comp plate_at) where the plate knows them, and only makes up the rest.
+// Two plates, read one and write the other. A texel: .x = 10:10:10 colour as the frame holds it, .y = the reversed-Z depth, half
+// float | age << 16 | where in the texel the held piece really lies << 24 (x, y: 4 bits each, 16ths of a texel, 8 = its
+// centre) - without it every move of a fraction of a texel was rounded and the held scene slid off the real one; .y = 0
+// nothing known.
+#extension GL_EXT_samplerless_texture_functions : require
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(push_constant) uniform PC
+{
+    uint seq;     // the plate written is seq & 1
+    uint flags;   // bit 0: the frame holds packed 2:10:10:10 words; bit 1: the other plate is the last block's
+    uint rw, rh;  // the depth's and motion's active size
+    float near_z; // metres
+    float k;      // eye px x metres: disparity = k / z (vrstereo.comp)
+    float tan_x, tan_y; // the picture's half-width and half-height tangents
+    vec4 q_ab;    // turns view rays seen with this frame's head orientation into the last one's (mvfg_classic.comp HEAD)
+} pc;
+layout(set = 0, binding = 0) uniform sampler2D src;                 // the real frame, 3840x2160
+layout(set = 0, binding = 1, rgba16f) uniform readonly image2D dep; // .xy its motion (render px, to the last frame, less the head's turn), .z depth
+layout(std430, set = 0, binding = 11) buffer Plate { uvec2 v[]; } plate;
+const int PW = 1920, PH = 1080;
+const uint MAX_AGE = 240u; // blocks a texel is held without being seen: 8 s
+const uint CENTRE = 0x88000000u;
+vec2 within(uint y) { return (vec2(float((y >> 24) & 15u), float(y >> 28)) - 8.0) / 16.0; }
+uint cell(uint which, ivec2 p) { return which * uint(PW * PH) + uint(p.y * PW + p.x); }
+float disp(float z) { return pc.k * z / pc.near_z; }
+vec4 at(vec2 r) { return imageLoad(dep, clamp(ivec2(r), ivec2(0), ivec2(int(pc.rw), int(pc.rh)) - 1)); }
+uint colour(ivec2 p) // the frame's word there; an SDR frame's as 10:10:10 too
+{
+    const vec4 b = texelFetch(src, p, 0);
+    if ((pc.flags & 1u) == 0u)
+    {
+        const uvec3 q = uvec3(b.rgb * 1023.0 + 0.5);
+        return q.r | (q.g << 10) | (q.b << 20);
+    }
+    const uvec4 u = uvec4(b * 255.0 + 0.5);
+    return u.r | (u.g << 8) | (u.b << 16) | (u.a << 24);
+}
+void main()
+{
+    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= PW || p.y >= PH)
+        return;
+    const uint cur = pc.seq & 1u, i = cell(cur, p);
+    const vec2 p2r = vec2(pc.rw, pc.rh) / vec2(PW, PH), c = (vec2(p) + 0.5) * p2r; // in render px
+    const vec4 here = at(c);
+    const float d = disp(max(here.z, 0.0));
+    // the texels round it: next to something nearer the colour is a mix of the two (and the depth's edge a texel off)
+    float dn = d;
+    for (int j = 0; j < 8; ++j)
+    {
+        const vec2 o = vec2[8](vec2(-1.6, 0.0), vec2(1.6, 0.0), vec2(0.0, -1.6), vec2(0.0, 1.6), vec2(-3.0, 0.0), vec2(3.0, 0.0),
+                               vec2(0.0, -3.0), vec2(0.0, 3.0))[j];
+        dn = max(dn, disp(max(at(c + o).z, 0.0)));
+    }
+    const bool rim = dn > d + max(3.0, 0.25 * d);
+    uvec2 now = uvec2(colour(p * 2), rim ? 0u : (CENTRE | (1u << 16) | (packHalf2x16(vec2(max(here.z, 1e-7), 0.0)) & 0xffffu)));
+    if ((pc.flags & 2u) != 0u && (rim || d > 10.0))
+    {
+        // how the background here moves: that of the nearest farther texels left, right, up and down
+        const float mine = rim ? dn : d, lim = mine - max(3.0, 0.25 * mine);
+        vec2 mv = vec2(0.0);
+        float w = 0.0;
+        for (int s = 0; s < 4; ++s)
+        {
+            const vec2 dir = vec2[4](vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0))[s];
+            for (int j = 0; j < 6; ++j)
+            {
+                const float r = float[6](5.0, 14.0, 32.0, 64.0, 120.0, 210.0)[j];
+                const vec2 q = c + dir * r;
+                if (any(lessThan(q, vec2(0.0))) || q.x >= float(pc.rw) || q.y >= float(pc.rh))
+                    break;
+                const vec4 v = at(q);
+                if (disp(max(v.z, 0.0)) < lim)
+                {
+                    mv += v.xy / r, w += 1.0 / r;
+                    break;
+                }
+            }
+        }
+        if (w > 0.0)
+        {
+            // where the last frame had it: the motion, then the head's turn (mvfg_classic.comp head_map)
+            const vec2 rs = vec2(pc.rw, pc.rh), g = (c + mv / w) / rs * 2.0 - 1.0, t = vec2(pc.tan_x, pc.tan_y);
+            const vec3 v = vec3(g.x * t.x, -g.y * t.y, -1.0);
+            const vec3 e = v + 2.0 * cross(pc.q_ab.xyz, cross(pc.q_ab.xyz, v) + pc.q_ab.w * v);
+            const vec2 o = (vec2(e.x, -e.y) / max(-e.z, 1e-3) / t + 1.0) * 0.5 * vec2(PW, PH);
+            if (all(greaterThanEqual(o, vec2(0.0))) && o.x < float(PW) && o.y < float(PH))
+            {
+                // the texel whose piece lies nearest o
+                const ivec2 lim_p = ivec2(PW, PH) - 1;
+                const ivec2 t0 = ivec2(clamp(o - within(plate.v[cell(cur ^ 1u, ivec2(o))].y), vec2(0.0), vec2(lim_p)));
+                const uvec2 was = plate.v[cell(cur ^ 1u, t0)];
+                const uint age = (was.y >> 16) & 255u;
+                const uvec2 sub = uvec2(clamp(round((vec2(t0) + 0.5 + within(was.y) - o) * 16.0) + 8.0, 0.0, 15.0));
+                const float dw = disp(unpackHalf2x16(was.y & 0xffffu).x);
+                if (was.y != 0u && age < MAX_AGE && dw < lim)
+                    now = uvec2(was.x, (sub.x << 24) | (sub.y << 28) | ((age + 1u) << 16) | (was.y & 0xffffu));
+            }
+        }
+    }
+    plate.v[i] = now;
+}

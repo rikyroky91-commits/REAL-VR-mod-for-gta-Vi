@@ -386,10 +386,10 @@ int main(void) {
     printf("ps5-fg-auto: resident. Launch the game whenever you like; frame generation comes on by itself.\n"
            "Log: %s\n", LOG_PATH);
     fflush(stdout);
-    notify("VIVR is running.\nStart the game whenever you like.");
+    notify("REAL VR is running.\nStart the game whenever you like.");
     /* the disclaimer (README), until it is accepted in the in-game menu (owner 2026-12-05: "disclaimer on first launch") */
     if (!exists(VIVR_DIR "ps5-fg-disclaimer-ok"))
-        notify("VIVR is an unofficial fan mod, not affiliated with Rockstar Games, Take-Two or Sony.\n"
+        notify("REAL VR is an unofficial fan mod, not affiliated with Rockstar Games, Take-Two or Sony.\n"
                "Use at your own risk: the authors are not responsible for your console, saves or account.");
     for (unsigned cycle = 1;; cycle++) {
         if (find_game() > 0) {
@@ -449,9 +449,9 @@ int main(void) {
                 logf_("cycle %u: the payload stopped before the launch%s%s - see %s\n", cycle, reason[0] ? ": " : "",
                       reason, LOADER_LOG);
                 if (reason[0])
-                    snprintf(msg, sizeof(msg), "VIVR: frame generation could not arm -\n%s.", reason);
+                    snprintf(msg, sizeof(msg), "REAL VR: frame generation could not arm -\n%s.", reason);
                 else
-                    snprintf(msg, sizeof(msg), "VIVR: frame generation could not arm.\nSee " VIVR_DIR
+                    snprintf(msg, sizeof(msg), "REAL VR: frame generation could not arm.\nSee " VIVR_DIR
                              "ps5-fg-loader.txt.");
                 notify(msg);
             }

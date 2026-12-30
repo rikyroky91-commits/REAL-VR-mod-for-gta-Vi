@@ -68,7 +68,7 @@ static int hotas_kind(uint64_t) { return g_kind; }
 static bool vr_active() { return true; }
 static volatile bool g_vr_head_on = true, g_vr_head_direct = false, g_vr_paused = false, g_vr_cf_flying = false,
                      g_vr_view_fp = true, g_vr_pos_reref = false, g_vr_ik_on = true, g_vr_ik_active = false, g_vr_ik_seat = true;
-static volatile uint32_t g_sense_wheel_hands = 0;
+static volatile uint32_t g_sense_wheel_hands = 0, g_sense_wheel_drawn = 0;
 static volatile bool g_sense_prop = false;
 static volatile int g_vr_aim_mode = VR_AIM_SENSE;
 static float g_vr_ipd_mm = 63, g_vr_snap_deg = 30, g_vr_6dof_ref[3] = {0, 1.6f, 0}, g_vr_head_y = 1.6f;
@@ -247,7 +247,7 @@ static void gestures()
     {
         static const struct { int hand; float at[3]; int x, y; uint32_t also; const char *what; } H[4] = {
             {1, {0.22f, -0.55f, -0.05f}, 128, 1, 0, "right hip"}, {1, {0.2f, -0.05f, 0.05f}, 128, 255, 0, "right shoulder"},
-            {0, {-0.2f, -0.05f, 0.05f}, 38, 38, 0, "left shoulder"}, {0, {-0.22f, -0.55f, -0.05f}, 128, 128, SB_SQUARE, "left hip"}};
+            {0, {-0.2f, -0.05f, 0.05f}, 38, 38, 0, "left shoulder"}, {0, {-0.22f, -0.55f, -0.05f}, 218, 38, 0, "left hip"}};
         for (const auto &h : H)
             for (int up = 0; up < 2; up++) /* the game's wheel flag never seen, seen after 0.2 s */
             {
@@ -267,17 +267,31 @@ static void gestures()
                 CHECK(p.seen == (SB_L1 | h.also) && !p.last && l1 > (up ? 35 : 55) && l1 < 90 && (h.also || (stick > 15 && loose < 8)),
                       "%s (flag %d): %#x then %#x, L1 %d, at the slot %d, after it %d", h.what, up, p.seen, p.last, l1, stick, loose);
             }
-        /* the pistol again within 2.5 s: the other one; later: a tap of L1 */
-        rest(), g_sense_armed = 0, at(1, 0.22f, -0.55f, -0.05f), still(300, nullptr);
+        /* the long gun again within 2.5 s: the other one; later: a tap of L1 */
+        rest(), g_sense_armed = 0, at(1, 0.2f, -0.05f, 0.05f), still(300, nullptr);
         btn(1, SB_R1), still(80, nullptr), btn(1, 0), g_sense_armed = 1, still(20, nullptr);
         btn(1, SB_R1);
         int second = 0;
-        for (int i = 0; i < 80; i++) step(), second += g_out[6] > 200 && g_out[7] < 50;
-        CHECK(second > 15, "the second pistol: %d", second);
+        for (int i = 0; i < 80; i++) step(), second += g_out[6] < 5 && abs((int)g_out[7] - 128) < 3;
+        CHECK(second > 15, "the second long gun: %d", second);
         btn(1, 0), still(300, nullptr), p = {}, btn(1, SB_R1);
         int l1 = 0;
         for (int i = 0; i < 60; i++) l1 += (step(&p) & SB_L1) != 0;
         CHECK(p.seen == SB_L1 && l1 < 14, "put away: %#x, L1 %d", p.seen, l1);
+        /* either pistol again, a second after: away; the other hip meanwhile: the other pistol */
+        for (int k = 0; k < 2; k++)
+        {
+            btn(1, 0), btn(0, 0), rest(), g_sense_armed = 0, at(k, k ? 0.22f : -0.22f, -0.55f, -0.05f), still(300, nullptr);
+            btn(k, k ? SB_R1 : SB_L1), still(80, nullptr), btn(k, 0), g_sense_armed = 1, still(30, nullptr);
+            at(!k, k ? -0.22f : 0.22f, -0.55f, -0.05f), still(20, nullptr), btn(!k, k ? SB_L1 : SB_R1);
+            int other = 0;
+            for (int i = 0; i < 80; i++) step(), other += k ? g_out[6] > 200 && g_out[7] < 50 : g_out[6] == 128 && g_out[7] < 5;
+            CHECK(other > 15, "from pistol %d to the other: %d", k, other);
+            btn(!k, 0), still(60, nullptr), p = {}, btn(!k, k ? SB_L1 : SB_R1), l1 = 0;
+            for (int i = 0; i < 60; i++) l1 += (step(&p) & SB_L1) != 0;
+            CHECK(p.seen == SB_L1 && l1 < 14, "pistol %d put away: %#x, L1 %d", !k, p.seen, l1);
+            btn(!k, 0), at(!k, k ? -0.17f : 0.17f, -0.35f, -0.3f);
+        }
         btn(1, 0), g_sense_armed = -1, still(20, nullptr);
     }
     /* the same hip, looked down at (50 degrees): the hand has not moved */
@@ -455,6 +469,7 @@ static void driving()
     { const float lap[2][3] = {{-0.13f, -0.55f, -0.24f}, {0.13f, -0.58f, -0.25f}}; memcpy(g_c, lap, sizeof(lap)), place(); }
     go(120);
     CHECK(go(1) == 0 && !g_sense_wheel_hands, "the lap steers: %d", go(1));
+    CHECK(g_sense_wheel_drawn == 3, "hands in the lap are drawn on the wheel: %u", (unsigned)g_sense_wheel_drawn);
     rim(0, 3), go(5), btn(0, SB_L1), btn(1, SB_R1);
     CHECK(abs(go(10)) < 2 && d.b == 0, "straight: %d, %#x", go(1), d.b);
     rim(0.6f, 3);
@@ -473,6 +488,7 @@ static void driving()
     rim(0, 1), go(10);
     g_hand[1].pos[0] = 0.45f, g_hand[1].pos[1] = 1.4f, g_hand[1].pos[2] = -0.4f, go(20);
     g_vr_aim_until = 0, btn(1, SB_R1), go(40);
+    CHECK(g_sense_wheel_drawn == 1, "the gun's hand drawn on the wheel: %u", (unsigned)g_sense_wheel_drawn);
     CHECK(!d.b && g_vr_aim_until && g_sense_wheel_hands == 1, "aiming from the seat pressed %#x, aim %d, wheel %u", d.b, g_vr_aim_until != 0, (unsigned)g_sense_wheel_hands);
     g_pad[1][9] = 255, g_pad[0][5] = 0, go(10);
     CHECK((d.b & SB_R1) && d.d[9] > 200, "shooting from the seat: %#x, accelerator %d", d.b, d.d[9]);
@@ -776,6 +792,7 @@ static void weapon()
     const uintptr_t hip = GAME_BASE + 0x21000;
     *(uint64_t *)g_gun = GAME_BASE + 0x0a000000, *(uint64_t *)hip = GAME_BASE + 0x0a000000, *(uint8_t *)(hip + 0x30) = 4;
     bool drawn = false, away = false, phone = false;
+    float slips = 0.0f;
     { /* its skeleton: the grip, the slide, the muzzle, and a magazine under it */
         const uintptr_t ext = GAME_BASE + 0x23000, skel = GAME_BASE + 0x24000, buf = GAME_BASE + 0x25000;
         *(uint64_t *)(g_gun + 0xf0) = ext, *(uint64_t *)(ext + 0x10) = skel, *(uint64_t *)skel = buf, *(uint64_t *)(skel + 8) = g_gun + 0x40;
@@ -791,6 +808,7 @@ static void weapon()
         float *const g = (float *)(g_gun + 0x40), *const h = (float *)(hip + 0x40);
         if (!n) memcpy(h, g, 64), h[12] -= 0.02f, h[14] -= 0.18f;
         if (away) g[14] -= 0.6f; /* put away on the back */
+        g[14] += slips; /* the animation takes it out of the hand */
         if (phone)
         { /* turned in the hand by a third of a turn about its own diagonal's neighbour: no axis near the fingers */
             const float q[4] = {0.0f, 0.38268343f * 0.8f, 0.38268343f * 0.6f, 0.92387953f}, r[4] = {0.38268343f, 0, 0, 0.92387953f};
@@ -819,6 +837,19 @@ static void weapon()
     ik_obj_to_world((float *)(g_ped + 0x40), g_obj[RPH].pos, palm);
     CHECK(dist(g_drawn + 12, palm) < 0.001f, "drawn %.1f mm off the palm", dist(g_drawn + 12, palm) * 1000);
     CHECK(dist(g_drawn2 + 12, (float *)(hip + 0x40) + 12) < 1e-4f, "the holstered gun went with the hand");
+    { /* the game's animation takes the gun away: it stays in the player's palm, then is where the game has it */
+        for (int i = 0; i < 20; i++) frame(++n);
+        static const float BY[4] = {0.05f, 0.15f, 0.25f, 0.40f};
+        for (const float by : BY)
+        {
+            slips = by, frame(++n);
+            ik_obj_to_world((float *)(g_ped + 0x40), g_obj[RPH].pos, palm);
+            const float off = dist(g_drawn + 12, palm), game = dist(g_drawn + 12, (float *)(g_gun + 0x40) + 12);
+            CHECK(by < 0.3f ? off < 0.012f : game < 1e-4f, "taken %.0f cm away: %.1f mm off the palm, %.1f off the game's", by * 100, off * 1000, game * 1000);
+        }
+        slips = 0.0f;
+        for (int i = 0; i < 20; i++) frame(++n);
+    }
     { /* the laser leaves the muzzle: 21 cm down the barrel, 4 over it, on the gun as drawn (its slide's bone is nearer) */
         frame(++n);
         sense_aim_snap sa;
@@ -996,7 +1027,7 @@ static void seat()
 { /* a car: a hand on the wheel is the game's, the other one the player's; the pedals do not aim, a grip off the wheel does */
     rest(), world(0), memset(&g_ik_c, 0, sizeof(g_ik_c));
     g_seated = true, g_kind = 0;
-    const float c[2][3] = {{-0.15f, -0.25f, -0.35f}, {0.2f, -0.2f, -0.3f}};
+    const float c[2][3] = {{-0.15f, -0.25f, -0.35f}, {0.2f, 0.0f, -0.3f}}; /* the right one held up: not at rest */
     memcpy(g_c, c, sizeof(c)), place();
     g_vr_aim_until = 0;
     step(), btn(0, SB_L1);
@@ -1008,6 +1039,17 @@ static void seat()
     float f[16];
     camera(g_head, f), ik_cam_publish(f, g_head);
     ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0);
+    /* it is handed over in a fifth of a second, not at once: each frame nearer the wheel, then the game's own to the bit */
+    float far0 = dist(l.pos, g_obj[LH].pos), most = 0.0f;
+    for (int i = 0; i < 30; i++)
+    {
+        *(uint32_t *)(uintptr_t)VR_CAM_TIME_MS += 22;
+        g_posed = true, animate(), g_posed = false, step(), ik_cam_publish(f, g_head);
+        ik_ped_dh_hook(nullptr, (void *)g_ped, 0, nullptr, 0, 0);
+        const float now = dist(l.pos, g_obj[LH].pos);
+        most = fmaxf(most, fabsf(now - far0)), far0 = now;
+    }
+    CHECK(most < 0.12f, "the hand jumps %.0f mm on its way to the wheel", most * 1000);
     CHECK(!memcmp(&l, &g_obj[LH], sizeof(l)) && memcmp(&r, &g_obj[RH], sizeof(r)), "in a car: left kept %d, right moved %d",
           !memcmp(&l, &g_obj[LH], sizeof(l)), memcmp(&r, &g_obj[RH], sizeof(r)) != 0);
     btn(0, 0), at(1, 0.5f, -0.2f, -0.3f), btn(1, SB_R1), step();

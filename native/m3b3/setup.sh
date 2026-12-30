@@ -141,6 +141,7 @@ cp "$M3/vr.inc" /tmp/vr.inc               # the PSVR2 output (included only with
 cp "$M3/uiclean.inc" /tmp/uiclean.inc
 cp "$M3/uiclean_spv.h" /tmp/uiclean_spv.h # its shader (gen_uiclean_spv_h.sh from uiclean.comp)
 cp "$M3/vrstereo_spv.h" /tmp/vrstereo_spv.h # its eye-pair pass (gen_vrstereo_spv_h.sh from vrstereo.comp)
+cp "$M3/bgplate_spv.h" /tmp/bgplate_spv.h # what is behind the near things (the same script, from bgplate.comp)
 cp "$M3/menu.inc" /tmp/menu.inc           # the in-game menu (included by the inline loop)
 cp "$M3/fmradio.inc" /tmp/fmradio.inc     # the FM radio mod's overlay and pad (included by menu.inc)
 cp "$M3/hotas.inc" /tmp/hotas.inc         # the flight-stick probe (included by the inline loop, before menu.inc)
@@ -179,6 +180,12 @@ vrstereo_want=$(tr -d '\r' < "$M3/vrstereo.comp" | (sha256sum 2>/dev/null || sha
 vrstereo_have=$(sed -n 's/^#define VRSTEREO_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/vrstereo_spv.h")
 if [ "$vrstereo_have" != "$vrstereo_want" ]; then
   echo "FAIL: vrstereo_spv.h is stale (built from vrstereo.comp ${vrstereo_have:-unknown}, the tree has $vrstereo_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
+  exit 1
+fi
+bgplate_want=$(tr -d '\r' < "$M3/bgplate.comp" | (sha256sum 2>/dev/null || shasum -a 256) | cut -c1-16)
+bgplate_have=$(sed -n 's/^#define BGPLATE_SRC_HASH "\([0-9a-f]*\)".*/\1/p' "$M3/bgplate_spv.h")
+if [ "$bgplate_have" != "$bgplate_want" ]; then
+  echo "FAIL: bgplate_spv.h is stale (built from bgplate.comp ${bgplate_have:-unknown}, the tree has $bgplate_want): run native/m3b3/gen_vrstereo_spv_h.sh" >&2
   exit 1
 fi
 # uiclean_spv.h (uiclean.inc, from uiclean.comp)

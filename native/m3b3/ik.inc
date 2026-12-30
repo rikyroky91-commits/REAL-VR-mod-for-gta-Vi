@@ -1092,6 +1092,9 @@ static void ik_apply_ped(uintptr_t ped)
     s_on_t = t_now;
     float want_w[2][3] = {}, want_f[2][3] = {}, want_u[2][3] = {};
     bool want[2] = {};
+    /* in a seat a hand goes over to the wheel and back in a fifth of a second (0: the game's own) */
+    static float s_free[2] = {1.0f, 1.0f};
+    const uint32_t on_wheel = seated ? g_sense_wheel_drawn : 0u;
 
     bool any = false;
     float dbg_tgt[2][3] = {}, dbg_w[2][3] = {};
@@ -1100,7 +1103,8 @@ static void ik_apply_ped(uintptr_t ped)
         s_last_ok[k] = false;
         if (k == 1 && g_sense_prop)
             continue; /* the phone: its screen is drawn where the game's own hand holds it */
-        if (!sa.ok[k] || (seated && ((g_sense_wheel_hands >> k) & 1u)))
+        s_free[k] = seated ? fmaxf(0.0f, fminf(1.0f, s_free[k] + ((on_wheel >> k & 1u) ? -on_dt : on_dt) / 0.2f)) : 1.0f;
+        if (!sa.ok[k] || s_free[k] <= 0.0f)
             continue; /* or it holds the wheel: the game's animation turns it with it */
         /* The controller seen from the head this camera was drawn for (x right, y up, -z ahead), then through the
          * camera's axes into the world and the ped's space. Not sa.c: that is from the last eye pair's head pose, and
@@ -1129,6 +1133,20 @@ static void ik_apply_ped(uintptr_t ped)
         }
         for (int i = 0; i < 3; i++)
             want_w[k][i] = H_obj[i] + dst_o[0][i], want_f[k][i] = dst_o[1][i], want_u[k][i] = dst_o[2][i];
+        const int16_t own_h = k ? shr : shl, own_p = ik_slot(b2s, m_bones, n_slots, g_ik_c.ph[k]);
+        float lf[3], ld[3];
+        if (s_free[k] < 1.0f && own_h >= 0 && ik_obj_posed(k, obj, b2s, m_bones, n_slots, lf, ld))
+        {
+            float q[4], gf[3], gd[3];
+            memcpy(q, obj[own_h].quat, 16), ik_qnorm(q);
+            ik_qrot(q, lf, gf), ik_qrot(q, ld, gd);
+            const float a = 1.0f - s_free[k] * s_free[k] * (3.0f - 2.0f * s_free[k]);
+            const float *const gp = obj[own_p >= 0 ? own_p : own_h].pos;
+            for (int i = 0; i < 3; i++)
+                want_w[k][i] += a * (gp[i] - want_w[k][i]), want_f[k][i] += a * (gf[i] - want_f[k][i]),
+                    want_u[k][i] += a * (-gd[i] - want_u[k][i]);
+            ik_norm3(want_f[k]), ik_norm3(want_u[k]);
+        }
         want[k] = true;
     }
     /* THE PLAYER'S SHOULDERS, not the stance's: aiming, the game stands side on, its left shoulder far forward, and the
@@ -1414,6 +1432,66 @@ static const ik_obj_dh IK_OBJ_DH[] = {
 #define IK_OBJ_DHS (sizeof(IK_OBJ_DH) / sizeof(IK_OBJ_DH[0]))
 static uint64_t g_ik_obj_orig[IK_OBJ_DHS] = {};
 
+/* THE GUN STAYS IN THE PALM it settled in: putting it away, swapping it or stumbling, the game's animation takes it out of
+ * the animated hand while the player's own goes on holding nothing beside a gun in the air (console 2026-12-30). How it
+ * lay in the hand while that did not change is kept, and used while it is off that by more than 2.5 cm or 17 degrees, up
+ * to IK_GLUE_FAR from the animated palm; from there on it is where the game has it. m: as the game has it, changed in place */
+#define IK_GLUE_FAR2 (0.30f * 0.30f)
+struct ik_glue
+{
+    uint64_t entity;
+    uint32_t ms, same; /* the last game frame looked at; frames it has lain still */
+    bool have;
+    float at[3], ax[3][3], was[3], was_x[3], was_z[3];
+};
+static ik_glue g_ik_glue[2] = {};
+static uint32_t g_ik_glue_busy = 0;
+static volatile uint32_t g_ik_glued = 0;
+static bool ik_glue_hold(int c, uint64_t entity, const ik_wpn_delta &wd, float m[16])
+{
+    float r[3], ax[3][3];
+    const float to[3] = {m[12] - wd.old_pos[0], m[13] - wd.old_pos[1], m[14] - wd.old_pos[2]};
+    ik_qrot_inv(wd.hand_q, to, r);
+    for (int a = 0; a < 3; a++)
+        ik_qrot_inv(wd.hand_q, &m[a * 4], ax[a]);
+    for (uint32_t spin = 0; __atomic_exchange_n(&g_ik_glue_busy, 1u, __ATOMIC_ACQUIRE) != 0u; spin++)
+    {
+        if (spin > 2000u)
+            return true;
+        __builtin_ia32_pause();
+    }
+    ik_glue &g = g_ik_glue[c];
+    if (g.entity != entity)
+        g = {}, g.entity = entity;
+    const auto off = [](const float *a, const float *b) {
+        const float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+        return ik_dot3(d, d);
+    };
+    const float r2 = ik_dot3(r, r);
+    const uint32_t ms = *(const volatile uint32_t *)(uintptr_t)VR_CAM_TIME_MS;
+    if (ms != g.ms)
+    {
+        g.same = off(r, g.was) < 0.004f * 0.004f && ik_dot3(ax[0], g.was_x) > 0.9986f && ik_dot3(ax[2], g.was_z) > 0.9986f ? g.same + 1u : 0u;
+        memcpy(g.was, r, 12), memcpy(g.was_x, ax[0], 12), memcpy(g.was_z, ax[2], 12);
+        g.ms = ms;
+        if (g.same >= 8u && r2 < 0.10f * 0.10f)
+            memcpy(g.at, r, 12), memcpy(g.ax, ax, sizeof(ax)), g.have = true;
+    }
+    bool with_hand = r2 < IK_GLUE_FAR2;
+    if (g.have && with_hand && (off(r, g.at) > 0.025f * 0.025f || ik_dot3(ax[0], g.ax[0]) < 0.956f || ik_dot3(ax[2], g.ax[2]) < 0.956f))
+    {
+        float w[3];
+        ik_qrot(wd.hand_q, g.at, w);
+        for (int i = 0; i < 3; i++)
+            m[12 + i] = wd.old_pos[i] + w[i];
+        for (int a = 0; a < 3; a++)
+            ik_qrot(wd.hand_q, g.ax[a], &m[a * 4]);
+        __atomic_fetch_add(&g_ik_glued, 1u, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&g_ik_glue_busy, 0u, __ATOMIC_RELEASE);
+    return with_hand;
+}
+
 static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint64_t frame_id, void *ctx, uint64_t a5,
                                uint64_t a6, uint32_t slot)
 {
@@ -1520,11 +1598,13 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                                 __atomic_store_n(&g_ik_grip_seq, gn, __ATOMIC_RELEASE);
                             }
                         }
+                        if (held && !g_sense_prop && !ik_glue_hold(c, (uint64_t)(uintptr_t)entity, wd, m))
+                            continue; /* the game has it somewhere else by now */
                         float nm[16];
                         memcpy(nm, m, sizeof(nm));
                         for (int r = 0; r < 3; r++)
                             ik_qrot(wd.dq, &m[r * 4], &nm[r * 4]);
-                        const float rel[3] = {dx, dy, dz};
+                        const float rel[3] = {m[12] - wd.old_pos[0], m[13] - wd.old_pos[1], m[14] - wd.old_pos[2]};
                         float rrel[3];
                         ik_qrot(wd.dq, rel, rrel);
                         nm[12] = wd.new_pos[0] + rrel[0];

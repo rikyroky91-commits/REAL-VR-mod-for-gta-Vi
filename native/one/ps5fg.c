@@ -1114,7 +1114,7 @@ int main(void) {
         why("the game was already running - close it, send this again, then launch it");
         out("the game is already running. Close it first, send this again, then launch it (the extra display buffers can "
             "only be added at launch). Nothing done.\nps5-fg: done\n");
-        notify("VIVR: close the game first, then send VIVR again and launch it.\nThe extra display buffers can only be "
+        notify("REAL VR: close the game first, then send REAL VR again and launch it.\nThe extra display buffers can only be "
                "added at launch.");
         return 1;
     }
@@ -1160,7 +1160,7 @@ int main(void) {
             "game and launch it again.\nps5-fg: done\n");
         char msg[400];
         const char *list = strstr(g_cl_why, "off: ");
-        snprintf(msg, sizeof(msg), "VIVR could not load: other patches fill the space its code needs. Switch some off:\n%s",
+        snprintf(msg, sizeof(msg), "REAL VR could not load: other patches fill the space its code needs. Switch some off:\n%s",
                  list ? list + 5 : g_cl_why);
         notify(msg);
         return 1;
@@ -1170,7 +1170,7 @@ int main(void) {
         out("The game check refused it (the \"game check\" and \"code area\" lines above say why; on 13.60 with the\n"
             "game's own eboot, also a site to change that is not as expected): nothing was written.\n"
             "Close the game and send this again after a fresh launch.\nps5-fg: done\n");
-        notify("VIVR: frame generation could not load - the game check refused this launch.\nClose the game and launch it "
+        notify("REAL VR: frame generation could not load - the game check refused this launch.\nClose the game and launch it "
                "again.");
         return 1;
     }
@@ -1178,7 +1178,7 @@ int main(void) {
         why("the launch hook did not complete");
         out("the launch hook did not complete (see the m2inj lines). Close the game and send this again.\n"
             "ps5-fg: done\n");
-        notify("VIVR: frame generation could not load - the launch hook did not complete.\nClose the game and launch it "
+        notify("REAL VR: frame generation could not load - the launch hook did not complete.\nClose the game and launch it "
                "again.");
         return 1;
     }
@@ -1196,7 +1196,7 @@ int main(void) {
         out("the extra display buffers are not registered (pid %d, expanded %lu): frame generation cannot show its "
             "frames. Close the game and send this again.\nps5-fg: done\n",
             (int)pid, (unsigned long)(base ? rs.expanded : 0));
-        notify("VIVR: frame generation could not load - the extra display buffers were not registered.\nClose the game "
+        notify("REAL VR: frame generation could not load - the extra display buffers were not registered.\nClose the game "
                "and launch it again.");
         return 1;
     }
@@ -1204,7 +1204,7 @@ int main(void) {
     watch_registrations(pid, base, "at launch"); /* item 62: the first one, as a baseline */
     if (!wait_for_world(pid, base)) {
         why("the game never reached its world - the loader gave up before loading frame generation");
-        notify("VIVR: frame generation did not load - the game never reached its world.\nClose the game and launch it "
+        notify("REAL VR: frame generation did not load - the game never reached its world.\nClose the game and launch it "
                "again.");
         out("ps5-fg: done\n");
         return 1;
@@ -1232,7 +1232,7 @@ int main(void) {
             out("a debugger payload is running (port %d taken, ps5debug): frame generation loads %d s after the world, so "
                 "a tool that writes into the game when the world appears has finished first (" NODBGWAIT_FLAG ": load at "
                 "once)\n", DBG_PORT, DBG_WAIT_S);
-            notify("VIVR: a debugger is running - frame generation loads in 25 seconds.\nKeep playing, do not close the "
+            notify("REAL VR: a debugger is running - frame generation loads in 25 seconds.\nKeep playing, do not close the "
                    "game.");
             for (int i = 0; i < DBG_WAIT_S * 40; i++) {
                 sleep_ms(25);
@@ -1257,7 +1257,7 @@ int main(void) {
         out("the game re-registered its display buffers without ours (registrations %lu): frame generation cannot "
             "show its frames. Close the game and send this again.\nps5-fg: done\n",
             (unsigned long)rs.seen_calls);
-        notify("VIVR: frame generation could not load - the game dropped the extra display buffers.\nClose the game and "
+        notify("REAL VR: frame generation could not load - the game dropped the extra display buffers.\nClose the game and "
                "launch it again.");
         return 1;
     }
@@ -1289,10 +1289,10 @@ int main(void) {
             module_reason(reason, sizeof(reason));
         why(reason[0] ? reason : "the module did not start (see the module: lines)");
         if (reason[0])
-            snprintf(msg, sizeof(msg), "VIVR: frame generation did not start -\n%s.\nClose the game and launch it again.",
+            snprintf(msg, sizeof(msg), "REAL VR: frame generation did not start -\n%s.\nClose the game and launch it again.",
                      reason);
         else
-            snprintf(msg, sizeof(msg), "VIVR: frame generation did not start.\nClose the game and launch it again; the "
+            snprintf(msg, sizeof(msg), "REAL VR: frame generation did not start.\nClose the game and launch it again; the "
                      "loader log says why.");
         notify(msg);
     }

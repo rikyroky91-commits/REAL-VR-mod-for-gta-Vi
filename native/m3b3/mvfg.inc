@@ -82,6 +82,8 @@ static fg_head g_fg_head = {};
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/vivr/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
+static bool g_fg_block_cut = false; /* this block starts a new scene, or has no new motion (a menu) */
+static volatile uint32_t *g_fg_tags_map = nullptr; /* [8], [9]: mvfg_classic.comp's count of near texels, and of those whose motion misses */
 static bool g_fg_no_hud = false; /* both of the block's real frames came without the game's UI (uiclean.inc). The recording thread's */
 /* The HUD boxes only while the minimap / compass is seen on screen (#27's check): the default again since the owner's
  * test of main with #92 (2026-11-30, Pro 13.00 SDR: DETECT judged best). /data/vivr/ps5-fg-hudalways (live) keeps them always
@@ -465,6 +467,8 @@ static void mvfg_init(VkDevice device, VmaAllocator allocator)
     if (tags_mapped)
     {
         memset(tags_mapped, 0xff, 64); /* no frame has a snapshot yet */
+        g_fg_tags_map = (volatile uint32_t *)tags_mapped;
+        g_fg_tags_map[8] = g_fg_tags_map[9] = 0u;
         ps5vk_flush_cpu_cache(tags_mapped, 64);
     }
     VkSamplerCreateInfo sci = {VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
@@ -1294,6 +1298,7 @@ static bool mvfg_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, uint32
     g_fg_cuts_seen = cuts;
     g_fg_cut_blocks += cut;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    g_fg_block_cut = stale || cut;
 #if G6_VR
     /* the live render size from the motion's descriptor (DRS-aware, as it ran). The VR generator (mvfg_classic.comp,
      * the same passes on the same sets with its own push constants) runs at it; upstream's (mvfg.comp) is built for
@@ -1434,6 +1439,7 @@ static void lsfg_guard_record(VkCommandBuffer cmd, uint64_t seq, uint32_t gens, 
     const bool cut = g_fg_cut_on && cuts != g_fg_cuts_seen && new_calls != 0;
     g_fg_cuts_seen = cuts;
     pc.stale = (stale ? 1u : 0u) | (cut ? 2u : 0u);
+    g_fg_block_cut = stale || cut;
     fg_dispatch(cmd, 0, g_fg_set_snap, pc, FG_RW, FG_RH);
     if (!generated || g_backend->Count() == 0)
         return;

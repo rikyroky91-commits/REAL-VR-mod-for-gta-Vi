@@ -72,8 +72,6 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_STEADY_DEFAULT 0.35f /* faster depth convergence: prevents multi-frame 3D depth trails on moving people/objects */
 #define VR_HOLD_FLAG VIVR_DIR "ps5-fg-vr-hold" /* frames a thin line's stereo depth is held when the raster misses it, live */
 #define VR_HOLD_DEFAULT 0u /* 0 = no multi-frame depth trailing behind moving objects */
-#define VR_FILL_MIRROR_FLAG VIVR_DIR "ps5-fg-vr-fill-mirror"
-#define VR_FILL_BLUR_FLAG VIVR_DIR "ps5-fg-vr-fill-blur" /* exists: blur holes instead of mirroring background (default: mirror) */
 #define VR_GRAB_FLAG VIVR_DIR "ps5-fg-vr-grab"
 #define VR_SETTLE_US UINT64_C(2000000) /* least time from EnableVrMode to the first flip: the link retrains ~1 s */
 #define VR_LOG VIVR_DIR "ps5-vr.txt"
@@ -534,7 +532,6 @@ static volatile float g_vr_edge_fade = VR_EDGE_FADE_DEFAULT;
 static volatile float g_vr_cap = VR_CAP_DEFAULT;
 static volatile float g_vr_steady = VR_STEADY_DEFAULT; /* VR_STEADY_FLAG (mvfg.comp PASS 1); 1 = off */
 static volatile uint32_t g_vr_hold = VR_HOLD_DEFAULT;  /* VR_HOLD_FLAG (mvfg.comp PASS 1); 0 = off */
-static volatile bool g_vr_fill_mirror = true;          /* !VR_FILL_BLUR_FLAG: vrstereo.comp flags bit 3 (default mirror) */
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick keeps first person */
@@ -550,6 +547,7 @@ static uint64_t g_vr_aer_mids = 0;
 static volatile bool g_vr_aer_on = false;               /* VR_AER_FLAG: live alternate-eye stereo */
 /* the hands on a wheel or a stick (sense.inc, bit 0 left, bit 1 right): the game's own animation holds them there and
  * turns them with it, so the arms leave them alone (ik.inc) */
+static volatile uint32_t g_sense_wheel_drawn = 0; /* the hands the game's animation has on the wheel (sense.inc) */
 static volatile uint32_t g_sense_wheel_hands = 0;
 /* ik.inc: the right hand holds a thing that is no weapon (the phone). GTA draws the phone's screen into its UI layer, over
  * the place its own animation holds the phone at: the hand moved to the controller left a black phone there, the screen's
@@ -597,6 +595,7 @@ static uint8_t g_vr_attr[80];
  * VR_EYES side-by-side textures (guard band, left eye, band, right eye, band) in one host-visible buffer (its mapping
  * is its GPU address): per output set (the block's target), gen 1, gen 2 and the real frame. */
 #include "vrstereo_spv.h"
+#include "bgplate_spv.h"
 struct vr_stereo_push
 {
     uint32_t seq, slot, rw, rh;
@@ -613,6 +612,14 @@ struct vr_stereo_push
     uint32_t eye_geom; // packed eye geometry: bits 0-9 eye_w/32, 10-19 eye_h/8, 20-29 guard/32 (tex_w = 2*eye_w + 3*guard)
 };
 static VkPipeline g_vr_st_pipe = VK_NULL_HANDLE;
+/* what is behind the near things (bgplate.comp): two plates of 1920x1080 texels, 8 bytes each */
+#define VR_PLATE_OFF_FLAG VIVR_DIR "ps5-fg-vr-plate-off"
+#define VR_PLATE_BYTES (2u * 1920u * 1080u * 8u)
+static VkPipeline g_vr_plate_pipe = VK_NULL_HANDLE;
+static VkBuffer g_vr_plate = VK_NULL_HANDLE;
+static volatile bool g_vr_plate_on = true;
+static uint32_t g_vr_plate_seq = 0;                      /* the block whose plate is written */
+static uint64_t g_vr_plate_n = 0, g_vr_plate_fresh = 0;  /* plates, those that started from nothing */
 static VkPipelineLayout g_vr_st_layout = VK_NULL_HANDLE;
 static VkDescriptorSetLayout g_vr_st_dsl = VK_NULL_HANDLE;
 static VkDescriptorSet g_vr_st_gen[2][2] = {}; /* [generation][output set] */
@@ -1205,9 +1212,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     }
     const VkDescriptorType CS = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, ST = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
                            SB = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-    const VkDescriptorType types[11] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB};
-    VkDescriptorSetLayoutBinding b[11] = {};
-    for (uint32_t i = 0; i < 11; i++)
+    const VkDescriptorType types[12] = {CS, ST, SB, SB, SB, ST, ST, SB, SB, CS, SB, SB};
+    VkDescriptorSetLayoutBinding b[12] = {};
+    for (uint32_t i = 0; i < 12; i++)
     {
         b[i].binding = i;
         b[i].descriptorType = types[i];
@@ -1215,7 +1222,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         b[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
     }
     VkDescriptorSetLayoutCreateInfo lci = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-    lci.bindingCount = 11;
+    lci.bindingCount = 12;
     lci.pBindings = b;
     VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(vr_stereo_push)};
     VkPipelineLayoutCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
@@ -1242,6 +1249,16 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         ci.stage.pName = "main";
         ci.layout = g_vr_st_layout;
         ok = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_st_pipe) == VK_SUCCESS;
+        VkShaderModule plate = VK_NULL_HANDLE;
+        smi.codeSize = g_bgplate_spv_words * 4u;
+        smi.pCode = g_bgplate_spv;
+        if (ok && vkCreateShaderModule(device, &smi, nullptr, &plate) == VK_SUCCESS)
+        { /* without it the strips are made up as before */
+            ci.stage.module = plate;
+            if (vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &ci, nullptr, &g_vr_plate_pipe) != VK_SUCCESS)
+                g_vr_plate_pipe = VK_NULL_HANDLE;
+            vkDestroyShaderModule(device, plate, nullptr);
+        }
     }
     lsfg_heap_scope(-1);
     /* the eye image resolution, read once at module init (a change applies at GTA's next start): bigger = sharper.
@@ -1351,6 +1368,9 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         ps5vk_flush_cpu_cache(hands, VR_HANDS_WORDS * 4u);
         g_vr_dmap = fg_image(device, allocator, FG_RW, FG_RH, VK_FORMAT_R32_SFLOAT);
         ok = g_vr_dmap != VK_NULL_HANDLE;
+        if (g_vr_plate_pipe && !(g_vr_plate = fg_buffer(allocator, VR_PLATE_BYTES, false, nullptr)))
+            g_vr_plate_pipe = VK_NULL_HANDLE;
+        flog(VR_LOG, "stereo: the scene behind near things: %s\n", g_vr_plate_pipe ? "kept" : "NOT kept (made up)");
     }
     /* Hmd2's lookup tables for lens-matched eye images (vr_warp_fill), filled when the output starts */
     if (ok)
@@ -1426,7 +1446,7 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
     VkDescriptorPool pool = VK_NULL_HANDLE;
     if (ok)
     {
-        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 42}};
+        VkDescriptorPoolSize ps[3] = {{CS, 14}, {ST, 21}, {SB, 49}};
         VkDescriptorPoolCreateInfo ci = {VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
         ci.maxSets = 7;
         ci.poolSizeCount = 3;
@@ -1454,6 +1474,10 @@ static void vr_stereo_init(VkDevice device, VmaAllocator allocator)
         w.buffer(eye, VR_PANEL_WORDS * 4u, panel_off);
         w.image(CS, g_vr_ui_view ? g_vr_ui_view : src, g_fg_sampler); /* without the UI view: never read (stab bit 1) */
         w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off);
+        if (g_vr_plate)
+            w.buffer(g_vr_plate, VR_PLATE_BYTES);
+        else
+            w.buffer(eye, VR_HANDS_WORDS * 4u, hands_off); /* never read: phase bit 2 stays off */
         w.commit(device);
         return s;
     };
@@ -2856,11 +2880,12 @@ static void vr_cf_measure(const float *f)
         }
         s_car_ms += step;
         /* the door shut, the belt, the wires under the dashboard: third person until the car moves (0.4 m from where it was
-         * sat in), 7 s at most (owner 2026-12-30: "every automatic animation, the minigames of
+         * sat in; the car itself: the player still slides across to the seat and turns, and first person came back facing the
+         * seat's back, console 2026-12-30), 7 s at most (owner 2026-12-30: "every automatic animation, the minigames of
          * stealing the car, getting in and out, in third person") */
         if (!s_car_pressed)
         {
-            const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+            const uint64_t ped = (uint64_t)(uintptr_t)vr_vehicle();
             float p[3] = {};
             const bool have = ped >= 0x100000000ull && ped < 0x80000000000ull;
             for (int i = 0; have && i < 3; i++)
@@ -2868,7 +2893,7 @@ static void vr_cf_measure(const float *f)
             if (!s_sat || !have)
                 memcpy(s_sat_at, p, 12), s_sat = have;
             const float dx = p[0] - s_sat_at[0], dy = p[1] - s_sat_at[1], dz = p[2] - s_sat_at[2];
-            s_go = s_car_ms >= 7000u || (s_car_ms >= 900u && dx * dx + dy * dy + dz * dz > 0.4f * 0.4f) || *mode == 2;
+            s_go = s_car_ms >= 7000u || (s_car_ms >= 1500u && dx * dx + dy * dy + dz * dz > 0.4f * 0.4f) || *mode == 2;
         }
         if (!s_car_pressed && s_go && s_car_ms >= 500u)
         {
@@ -3817,7 +3842,7 @@ static bool vr_record_begin(uint64_t seq)
         const float eff_cap = g_vr_cap + (ads_cap - g_vr_cap) * s_ads_mix;
         pc.cap = eff_cap * (float)g_vr_eye_w / 1920.0f;
     }
-    pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) | (g_vr_fill_mirror ? 8u : 0u) |
+    pc.flags = (g_fg_hdr ? 1u : 0u) | (g_fg_hud_mask ? 2u : 0u) | (g_vr_10bit ? 4u : 0u) |
                (g_vr_fine ? 16u : 0u) | (g_fg_block_classic ? 0u : 32u) | (g_vr_fovea_show ? 128u : 0u) |
                /* the banner, the menu panel or the gaze ring shows: only then does each pixel look them up */
                ((g_vr_say && __atomic_load_n(&g_vr_say[0], __ATOMIC_ACQUIRE)) ||
@@ -3988,6 +4013,54 @@ static void vr_hands_slot(uint32_t *hw, const vr_pose &pose, uint64_t at_us)
  * image and the dilated snapshot), at content time t (1 = the real frame). Its number; its render pose is the
  * block's at t (g_vr_frame_pose): B's when the generator kept B's head orientation (vr_block_head). */
 static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us); /* sense.inc: this pair's view */
+static void vr_near_log(void)
+{
+    if (g_fg_tags_map)
+    { /* does the game's motion of near things end on them in the last frame? (mvfg_classic.comp) */
+        static uint32_t s_n = 0, s_bad = 0;
+        ps5vk_flush_cpu_cache((void *)(uintptr_t)(g_fg_tags_map + 8), 8u);
+        const uint32_t nn = g_fg_tags_map[8], bad = g_fg_tags_map[9];
+        flog(VR_LOG, "near motion: %u moving texels within a metre looked at, %u of them (%u %%) end on nothing near in the last frame | plates "
+             "%llu, %llu from nothing\n", nn - s_n, bad - s_bad, nn != s_n ? (uint32_t)(100ull * (bad - s_bad) / (nn - s_n)) : 0u,
+             (unsigned long long)g_vr_plate_n, (unsigned long long)g_vr_plate_fresh);
+        s_n = nn, s_bad = bad;
+    }
+}
+/* once a block, before its first pair: the plate of what is behind the near things, from the real frame (bgplate.comp) */
+static bool vr_plate_record(VkCommandBuffer cmd, const vr_stereo_push &st)
+{
+    if (!g_vr_plate_pipe || !g_vr_plate_on || g_vr_paused || st.k <= 0.0f)
+        return false;
+    if (g_vr_plate_n && g_vr_plate_seq == st.seq)
+        return true;
+    struct
+    {
+        uint32_t seq, flags, rw, rh;
+        float near_z, k, tan_x, tan_y, q_ab[4];
+    } pc = {};
+    static_assert(sizeof(pc) == 48 && sizeof(pc) <= sizeof(vr_stereo_push), "bgplate.comp's push constants");
+    const bool hist = g_vr_plate_n && g_vr_plate_seq + 1u == st.seq && !g_fg_block_cut;
+    pc.seq = st.seq;
+    pc.flags = (st.flags & 1u) | (hist ? 2u : 0u);
+    pc.rw = st.rw, pc.rh = st.rh;
+    pc.near_z = st.near_z, pc.k = st.k;
+    pc.tan_y = g_fg_block_vfov > 0.0f ? tanf(0.5f * g_fg_block_vfov) : st.tw * 0.5625f;
+    pc.tan_x = pc.tan_y * (float)st.rw / (float)st.rh;
+    pc.q_ab[3] = 1.0f;
+    if (g_fg_head.applied)
+        memcpy(pc.q_ab, g_fg_head.q_ab, sizeof(pc.q_ab));
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_plate_pipe);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &g_vr_st_real[g_fg_block_count % 3], 0,
+                            nullptr);
+    vkCmdPushConstants(cmd, g_vr_st_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    vkCmdDispatch(cmd, 1920u / 8u, 1080u / 8u, 1);
+    g_blk_dispatches++;
+    blk_stage(BLK_EXTRA);
+    g_vr_plate_seq = st.seq;
+    g_vr_plate_n++;
+    g_vr_plate_fresh += !hist;
+    return true;
+}
 static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, float t)
 {
     const uint64_t frame = g_vr_next_frame++;
@@ -4018,6 +4091,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
         memcpy(tq.quat, g_vr_turn_q, sizeof(tq.quat));
         vr_quat_matrix(vr_pose_lerp(id, tq, 1.0f - t).quat, pc.rot);
     }
+    const uint32_t plate = vr_plate_record(cmd, g_vr_block_pc) ? 4u : 0u; /* vrstereo.comp plate_at */
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_pipe);
     vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, g_vr_st_layout, 0, 1, &set, 0, nullptr);
     /* the marks are this frame's by their tag: written (one thread per depth texel), read by the warp */
@@ -4028,11 +4102,11 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_ui_apart && !g_vr_paused ? 64u : 0u;
     vr_pair_phase(cmd, pc, 0u | ui_front | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
     const uint32_t show = g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u; /* vrstereo.comp: the UI tinted green */
-    vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
+    vr_pair_phase(cmd, pc, 1u | plate | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
     /* the periphery's 2x2 blocks, a thread each, when the say header's fovea word is on (vrstereo.comp main). Always
      * dispatched: the word and g_vr_foveate_deg change apart, and without it phase 1 would leave those blocks unwritten.
      * Off: a quarter grid of threads that end at once */
-    vr_pair_phase(cmd, pc, 3u | turned | guide | show | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
+    vr_pair_phase(cmd, pc, 3u | plate | turned | guide | show | (tag << 16), (g_vr_eye_w + 7u) / 8u, ((g_vr_eye_h + 1u) / 2u + 7u) / 8u, BLK_PAIR);
     if (tag > VR_LAND_TAGS - VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     return frame;
@@ -4257,7 +4331,7 @@ static bool vr_bind(void)
         {
             s_said = true;
             flog(VR_LOG, "VR: no firmware table matched the headset libraries - VR stays off\n");
-            vr_notify("VIVR: VR could not start.\nThis system software's PS VR2 libraries are not in VIVR's "
+            vr_notify("REAL VR: VR could not start.\nThis system software's PS VR2 libraries are not in REAL VR's "
                       "firmware table. The game stays on the TV.");
         }
         return false;
@@ -6242,11 +6316,11 @@ static bool vr_poll_flag(void)
         g_vr_hold = hv;
         flog(VR_LOG, "stereo: a thin line's depth held through %u missed frames%s\n", (unsigned)hv, hv ? "" : " (off)");
     }
-    const bool mirror = !sw_on(VR_FILL_BLUR_FLAG);
-    if (mirror != g_vr_fill_mirror)
+    const bool plate = !sw_on(VR_PLATE_OFF_FLAG);
+    if (plate != g_vr_plate_on)
     {
-        g_vr_fill_mirror = mirror;
-        flog(VR_LOG, "stereo: holes beside near objects %s\n", mirror ? "mirror the background" : "blur the background");
+        g_vr_plate_on = plate;
+        flog(VR_LOG, "stereo: the strips beside near things %s\n", plate ? "from what was seen there" : "made up from beside them");
     }
     if (!g_vr_grab_armed && sw_on(VR_GRAB_FLAG))
         vr_grab_arm();
@@ -6495,6 +6569,7 @@ static void vr_counters(const char *why)
          (unsigned long long)g_vr_ik_applied,
          (unsigned long long)g_vr_ik_skel_miss, (unsigned long long)g_vr_ik_slot_miss);
     sense_log_line();
+    vr_near_log();
     if (g_vr_ik_on)
         ik_log();
     g_vr_turn_max = 0.0f;
@@ -6538,7 +6613,7 @@ static void vr_hdr_hint(void)
         s_said_unsure = true;
         flog(VR_LOG, "VR: 10 s in VR and the HDR detector has no answer yet (%u / %u of 4096) - the headset is told\n",
              g_fg_hdr_ge_c0, g_fg_hdr_ff);
-        vr_say_show("Rainbow colours? VIVR can't tell if HDR is on. Turn HDR off:|"
+        vr_say_show("Rainbow colours? REAL VR can't tell if HDR is on. Turn HDR off:|"
                     "Settings > Screen and Video > Video Output > HDR",
                     10000000000ull);
     }

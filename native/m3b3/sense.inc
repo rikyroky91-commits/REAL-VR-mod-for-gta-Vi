@@ -137,14 +137,15 @@ static void sense_curl(int k, const uint8_t *st, uint32_t buttons, uint8_t trig,
 /* THE HOLSTERS' WEAPONS (owner 2026-12-30): the game's loadout, worked for the player. L1 is held until the wheel is up (the
  * game's own flag for it) or 0.45 s, the right stick pushed at a slot, L1 let go. The slots as this console's wheel has them
  * (its video, 2026-12-30): pistols at the top and the upper right, bare hands right, tools lower right, explosives upper
- * left; long guns at the bottom and the left (gta6pedia's guide: the owner's were empty). Square there heals */
+ * left; long guns at the bottom and the left (gta6pedia's guide: the owner's were empty). Square there heals: from the
+ * chest's loadout (owner 2026-12-31) */
 #define SENSE_VA_WHEEL (GAME_BASE + 0x0ad0e3dcull) /* bit 2: a wheel or menu is up (vr.inc's `wheel`) */
 struct sense_slot
 {
     int8_t x, y; /* of 127, y down */
 };
 static const sense_slot HOLSTER_PISTOL = {0, -127}, HOLSTER_PISTOL2 = {90, -90}, HOLSTER_LONG = {0, 127}, HOLSTER_LONG2 = {-127, 0},
-                        HOLSTER_BOMB = {-90, -90}, HOLSTER_NONE = {0, 0};
+                        HOLSTER_BOMB = {-90, -90};
 
 struct sense_snap
 {
@@ -1044,6 +1045,22 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
        * goes where that hand's gun points (the triggers are the pedals there) */
         const uint32_t held = wheel_steer ? by : fstick_steer ? 2u : 0u;
         g_sense_wheel_hands = held;
+        /* THE HANDS AS DRAWN: a hand with nothing to do in a car stays on the wheel in the game's own animation, also while
+         * the real one lies in the lap or on the knee (the owner steers with one hand: the other hung beside the wheel all the
+         * way, console 2026-12-30). It leaves for a grip shut off the wheel - the gun, the door, the loadout -, or held up or
+         * out of the driver's reach; back after half a second at rest */
+        static uint64_t s_busy[2] = {};
+        uint32_t rest = 0;
+        for (int k = 0; k < 2; k++)
+        {
+            const float *const c = aim.c[k];
+            const bool grip = k ? r1_held : l1_held;
+            if (!(held >> k & 1u) && aim.ok[k] && (grip || c[1] > -0.06f || (k ? c[0] : -c[0]) > 0.46f || c[2] < -0.62f))
+                s_busy[k] = now_tsc;
+            if (seated_now && veh_kind == 0 && !(s_busy[k] && TSC_NS(s_busy[k], now_tsc) < 500000000ull))
+                rest |= 1u << k;
+        }
+        g_sense_wheel_drawn = rest | held;
         car_aim = grips && seated_now && veh_kind == 0 && aim.ok[1] && r1_held && !(held & 2u) && !s_grip_t[1] && !s_holster;
         if (grips && seated_now && aim.ok[1] && r1_held && !(held & 2u) && !s_holster)
             __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
@@ -1054,16 +1071,15 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 sb |= SB_R1;
         }
     }
-    /* THE HOLSTERS, as the owner laid them out (2026-12-30): over the right shoulder the long gun, at the right hip the
-     * pistol, over the left shoulder the explosives, at the left hip the healing; a hand shut on the chest is the game's whole
-     * loadout for as long as it stays shut, the right stick picking. The same holster again puts the weapon away - within
-     * 2.5 s it gives the other one of its kind. In a seat the right two and the chest are the loadout */
+    /* THE HOLSTERS, as the owner laid them out (2026-12-31): over the right shoulder the long gun, at the right hip the
+     * pistol, at the left hip the second one, over the left shoulder the explosives; a hand shut on the chest is the game's
+     * whole loadout for as long as it stays shut, the right stick picking, Square healing. The same holster again puts the
+     * weapon away - the long gun's within 2.5 s gives the other one. In a seat the right two and the chest are the loadout */
     static int s_holster_hand = 1;
     static struct
     {
         uint64_t t0, up; /* begun; the wheel seen (or waited for long enough). 0: none */
         sense_slot at;
-        bool heal;
     } s_draw = {};
     static int s_from = -1; /* the holster what is in the hand came from, and when */
     static uint64_t s_from_t = 0;
@@ -1090,18 +1106,17 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 const bool ours = s_from == id && g_sense_armed != 0;
                 const uint64_t since = s_from_t ? TSC_NS(s_from_t, now_tsc) : ~0ull;
                 __atomic_add_fetch(&g_sense_drew[id], 1u, __ATOMIC_RELAXED);
-                if (ours && (id == 2 || since > 2500000000ull))
+                if (ours && since > (id == 1 ? 2500000000ull : 700000000ull))
                     s_pulse_grip[0] = now_tsc + NS_TO_TSC(110000000ull), s_from = -1; /* a tap of L1: put away */
                 else
                 {
-                    s_other = ours && !s_other;
-                    s_draw.t0 = now_tsc, s_draw.up = 0, s_draw.heal = id == 3;
-                    s_draw.at = id == 0   ? (s_other ? HOLSTER_PISTOL2 : HOLSTER_PISTOL)
+                    s_other = ours && id == 1 && !s_other;
+                    s_draw.t0 = now_tsc, s_draw.up = 0;
+                    s_draw.at = id == 0   ? HOLSTER_PISTOL
                                 : id == 1 ? (s_other ? HOLSTER_LONG2 : HOLSTER_LONG)
                                 : id == 2 ? HOLSTER_BOMB
-                                          : HOLSTER_NONE;
-                    if (id != 3)
-                        s_from = id, s_from_t = now_tsc;
+                                          : HOLSTER_PISTOL2;
+                    s_from = id, s_from_t = now_tsc;
                 }
             }
             else
@@ -1160,7 +1175,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 s_face_l1_t = 0;
             }
         }
-        /* RELOAD, as in Resident Evil 4: a grip at the middle of the belt (its left side heals) takes a magazine, held there until it is brought to
+        /* RELOAD, as in Resident Evil 4: a grip at the middle of the belt (its sides are the pistols) takes a magazine, held there until it is brought to
          * the gun; let go before, it is dropped */
         if (l1_edge && aim.ok[0] && aim.c[0][1] < -0.43f && fabsf(aim.c[0][0]) < 0.14f && aim.c[0][2] > -0.30f && g_sense_armed != 0 &&
             !s_holster && !s_draw.t0)
@@ -1353,13 +1368,11 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         if (!s_draw.up && ns > 60000000ull && ((*(const volatile uint8_t *)(uintptr_t)SENSE_VA_WHEEL & 4u) || ns > 450000000ull))
             s_draw.up = now_tsc;
         const uint64_t on = s_draw.up ? TSC_NS(s_draw.up, now_tsc) : 0u;
-        const uint64_t let_go = s_draw.heal ? 380000000ull : 240000000ull;
+        const uint64_t let_go = 240000000ull;
         sb &= ~(SB_R1 | SB_L1 | SB_L2 | SB_R2 | SB_CIRCLE | SB_CROSS | SB_SQUARE | SB_TRIANGLE);
         if (!s_draw.up || on < let_go)
             sb |= SB_L1;
-        if (s_draw.heal && s_draw.up && on > 120000000ull && on < 260000000ull)
-            sb |= SB_SQUARE;
-        draw_stick = s_draw.up && !s_draw.heal;
+        draw_stick = s_draw.up != 0;
         if (s_draw.up && on > let_go + 60000000ull)
             s_draw.t0 = 0;
     }
@@ -1660,7 +1673,7 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
         h[8] = COLOUR[k];
         w[0] |= 1u << k;
     }
-    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (g_vr_aim_mode == VR_AIM_SENSE && !(g_sense_wheel_hands & 2u) && !g_sense_prop && (g_sense_armed != 0 || vr_seated()))))
+    if (sa.ok[1] && !sw_on(SENSE_LASER_OFF_FLAG) && (menu_open || (g_vr_aim_mode == VR_AIM_SENSE && !(vr_seated() && (g_sense_wheel_drawn & 2u)) && !g_sense_prop && (g_sense_armed != 0 || vr_seated()))))
     {
         const float llen = sa.menu_hit ? sa.menu_dist : (menu_open ? 2.0f : 25.0f);
         /* a weapon's red laser; the menu's pointer apart from it (vrstereo.comp hands_at) */
@@ -1685,7 +1698,7 @@ static void sense_log_line(void)
          (double)g_sense_at[1][0], (double)g_sense_at[1][1], (double)g_sense_at[1][2], (double)g_vr_aim_dist,
          sense_out_fresh(g_sense_vib_t) ? "is" : "NOT", sense_out_fresh(g_sense_trig_t) ? "are" : "NOT");
     flog(VR_LOG, "sense: the game's haptics: %u buffers seen, the loudest since the last line L %.3f R %.3f, its rumble %u / %u | fingers "
-         "(thumb index grip) L %.2f %.2f %.2f R %.2f %.2f %.2f | from the holsters: pistol %u, long gun %u, explosives %u, healing %u, the loadout by hand %u\n",
+         "(thumb index grip) L %.2f %.2f %.2f R %.2f %.2f %.2f | from the holsters: pistol %u, long gun %u, explosives %u, second pistol %u, the loadout by hand %u\n",
          (unsigned)g_hap_seen, (double)g_hap_sense_top[0] * 0.001, (double)g_hap_sense_top[1] * 0.001, (unsigned)(g_game_vib & 0xffu),
          (unsigned)(g_game_vib >> 8 & 0xffu), (double)g_sense_curl[0][0], (double)g_sense_curl[0][1], (double)g_sense_curl[0][2],
          (double)g_sense_curl[1][0], (double)g_sense_curl[1][1], (double)g_sense_curl[1][2], (unsigned)g_sense_drew[0], (unsigned)g_sense_drew[1],

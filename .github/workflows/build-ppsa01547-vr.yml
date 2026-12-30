@@ -103,5 +103,6 @@ jobs:
             native/m3b3/mvfg_spv.h
             native/m3b3/mvfg_classic_spv.h
             native/m3b3/vrstereo_spv.h
+            native/m3b3/bgplate_spv.h
             native/m3b3/uiclean_spv.h
           retention-days: 14
