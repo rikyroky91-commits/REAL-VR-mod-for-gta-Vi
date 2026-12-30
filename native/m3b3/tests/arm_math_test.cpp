@@ -252,6 +252,7 @@ static void animate()
 static void set(int b, float x, float y, float z, const float *q = nullptr)
 { const float I[4] = {0, 0, 0, 1}; g_loc0[b] = {}; g_loc0[b].pos[0] = x, g_loc0[b].pos[1] = y, g_loc0[b].pos[2] = z;
   memcpy(g_loc0[b].quat, q ? q : I, 16); for (int i = 0; i < 3; i++) g_loc0[b].scale[i] = 1; }
+static bool g_flat = false; /* the knuckles as the console has them when the arms are solved: on one point along x */
 static void world(float w)
 {
     if (!g_mem)
@@ -282,9 +283,10 @@ static void world(float w)
     {
         const int o = s ? RUA : LUA;
         set(o, s ? 0.18f : -0.18f, 0, 0.5f, fwd), set(o + 1, 0.29f, 0, 0, bend), set(o + 2, 0.26f, 0, 0, s ? tw : lt);
-        set(o + 3, 0.09f, 0, s ? 0.02f : -0.02f);
+        set(o + 3, 0.09f, 0, -0.02f); /* toward the palm on both */
         set(o + 4, 0.09f, 0.03f, 0), set(o + 5, 0.095f, 0.005f, 0), set(o + 6, 0.08f, -0.04f, 0);
         if (!s) for (int k = 4; k < 7; k++) g_loc0[o + k].pos[1] *= -1; /* mirrored */
+        if (g_flat) set(o + 4, 0.061f, 0, 0), set(o + 5, 0.06f, 0, 0), set(o + 6, 0.059f, 0, 0);
     }
     set(RTW, 0.13f, 0, 0);
 }
@@ -309,7 +311,7 @@ static void arms(float body)
     memset(&g_ik_c, 0, sizeof(g_ik_c));
     g_ik_dh_orig = (uint64_t)(uintptr_t)&dh_orig;
     for (uint64_t &o : g_ik_obj_orig) o = (uint64_t)(uintptr_t)&gun_orig;
-    float worst_pos = 0, worst_gun = 1, worst_up = 1, worst_len = 0, worst_loc = 0, worst_knuck = 1;
+    float worst_pos = 0, worst_gun = 1, worst_up = 1, worst_len = 0, worst_loc = 0, worst_knuck = 1, worst_thumb = 1;
     for (int n = 0; n < 200; n++)
     {
         const float a = n * 0.13f;
@@ -368,6 +370,13 @@ static void arms(float body)
                 for (int i = 0; i < 3; i++) fw[i] = v[0] * f[i] - v[2] * f[4 + i] + v[1] * f[8 + i];
                 const float ob[3] = {ik_dot3(fw, m), ik_dot3(fw, m + 4), ik_dot3(fw, m + 8)};
                 worst_knuck = fminf(worst_knuck, ik_dot3(ob, kn));
+                /* and its thumb (-y of this left hand) toward the controller's top */
+                const float U[3] = {0, 0.96592583f, -0.25881905f}, Y[3] = {0, -1, 0};
+                float uw[3], th[3];
+                ik_qrot(hq, U, v), ik_qrot(g_obj[LH].quat, Y, th);
+                for (int i = 0; i < 3; i++) uw[i] = v[0] * f[i] - v[2] * f[4 + i] + v[1] * f[8 + i];
+                const float uo[3] = {ik_dot3(uw, m), ik_dot3(uw, m + 4), ik_dot3(uw, m + 8)};
+                worst_thumb = fminf(worst_thumb, ik_dot3(uo, th));
             }
         }
         for (int b = 1; b < NB; b++)
@@ -397,6 +406,7 @@ static void arms(float body)
     CHECK(worst_gun > 0.9998f, "barrel off the ray by %.2f degrees", acosf(worst_gun) * 57.2958f);
     CHECK(worst_up > 0.999f, "gun rolled off the controller by %.2f degrees", acosf(worst_up) * 57.2958f);
     CHECK(worst_knuck > 0.999f, "left fist off its controller by %.2f degrees", acosf(worst_knuck) * 57.2958f);
+    CHECK(worst_thumb > 0.99f, "left thumb off the controller's top by %.1f degrees", acosf(worst_thumb) * 57.2958f);
     CHECK(worst_len < 0.002f, "bones stretched %.1f mm", worst_len * 1000);
     CHECK(worst_loc < 0.001f, "locals and objects differ by %.1f mm", worst_loc * 1000);
     printf("arms, body turned %.0f: palm %.2f mm, barrel %.3f deg, roll %.2f deg, left fist %.2f deg, bones %.2f mm\n", body * 57.2958f, worst_pos * 1000,
@@ -446,6 +456,7 @@ int main()
     solver();
     gestures();
     arms(0), arms(2.1f);
+    g_flat = true, puts("knuckles as on the console:"), arms(0), arms(2.1f);
     seat();
     puts(g_fail ? "hands: FAILED" : "hands: ok");
     return g_fail != 0;

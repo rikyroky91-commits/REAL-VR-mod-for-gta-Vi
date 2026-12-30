@@ -167,6 +167,27 @@ static inline bool ik_hand_axes(const float hq[4], const float hp[3], const floa
     ik_qrot_inv(hq, d, down);
     return true;
 }
+/* the same axes without the knuckles' spread: the fingers' direction, and the palm's side from `grip`, where the hand
+ * holds things (PH_*_Hand), both in the hand's space. The palm normal n is what of the grip lies square to the fingers f;
+ * on a right hand the thumb is on the side of f x n, on a left one of n x f. False when the grip is on the fingers' line */
+static inline bool ik_palm_axes(int side, const float middle[3], const float grip[3], float fing[3], float down[3])
+{
+    float f[3] = {middle[0], middle[1], middle[2]}, n[3];
+    const float lf = ik_norm3(f);
+    if (!(lf > 0.03f && lf < 0.20f))
+        return false;
+    const float p = ik_dot3(grip, f);
+    for (int i = 0; i < 3; i++)
+        n[i] = grip[i] - p * f[i];
+    const float ln = ik_norm3(n);
+    if (!(ln > 0.008f && ln < 0.12f))
+        return false;
+    float thumb[3];
+    ik_cross3(f, n, thumb);
+    for (int i = 0; i < 3; i++)
+        fing[i] = f[i], down[i] = side ? -thumb[i] : thumb[i];
+    return true;
+}
 /* of a held object's three world axes (rows of m, unit), the one along `want` (hand space, unit), signed, in the hand's
  * space: a gun's barrel along the fingers' axis, its top along the thumb's side. False when none is within min_dot */
 static inline bool ik_object_axis(const float m[16], const float hand_w[4], const float want[3], float min_dot, float o[3])

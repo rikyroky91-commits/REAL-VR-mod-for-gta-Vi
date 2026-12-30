@@ -289,17 +289,29 @@ static bool ik_knuckle_axes(int side, const ik_xform *local, const int16_t *b2s,
         }
     }
     static const float ID[4] = {0.0f, 0.0f, 0.0f, 1.0f}, ZERO[3] = {0.0f, 0.0f, 0.0f};
-    const bool ok = have == 7 && ik_hand_axes(ID, ZERO, k[0], k[1], k[2], fing, down);
+    bool ok = have == 7 && ik_hand_axes(ID, ZERO, k[0], k[1], k[2], fing, down);
+    /* the console's hand has its knuckles on one point 6 cm along x when the arms are solved (2026-12-30: no spread to
+     * tell the thumb's side by): the palm's side then, from where the hand holds things. INFERENCE that PH_*_Hand lies
+     * toward the palm there, as in RAGE's older skeletons; the log line has its place and turn to check it by */
+    const int32_t bp = g_ik_c.ph[side];
+    const int16_t sp = ik_slot(b2s, m_bones, n_slots, bp);
+    const bool ph_ok = sp >= 0 && par[bp] == bh;
+    const bool palm = !ok && (have & 2) && ph_ok && ik_palm_axes(side, k[1], local[sp].pos, fing, down);
+    ok = ok || palm;
     const uint64_t n = ok ? ++g_ik_axes_ok[side] : ++g_ik_axes_miss[side];
     static bool s_said[2][2] = {};
     if (!s_said[side][ok] && (ok || n == 300u))
     {
         s_said[side][ok] = true;
         flog(VR_LOG, "ik: hand %c axes %s after %llu misses: bones %d %d %d under %d (found %#x), index (%.3f,%.3f,%.3f) "
-             "middle (%.3f,%.3f,%.3f) little (%.3f,%.3f,%.3f)\n", side ? 'R' : 'L', ok ? "ok" : "NOT found",
+             "middle (%.3f,%.3f,%.3f) little (%.3f,%.3f,%.3f)%s | grip (%.3f,%.3f,%.3f) turn (%.3f,%.3f,%.3f,%.3f)\n", side ? 'R' : 'L', ok ? "ok" : "NOT found",
              (unsigned long long)g_ik_axes_miss[side], (int)g_ik_c.kn[side][0], (int)g_ik_c.kn[side][1],
              (int)g_ik_c.kn[side][2], (int)bh, (unsigned)have, (double)k[0][0], (double)k[0][1], (double)k[0][2],
-             (double)k[1][0], (double)k[1][1], (double)k[1][2], (double)k[2][0], (double)k[2][1], (double)k[2][2]);
+             (double)k[1][0], (double)k[1][1], (double)k[1][2], (double)k[2][0], (double)k[2][1], (double)k[2][2],
+             palm ? " - from the palm" : "", ph_ok ? (double)local[sp].pos[0] : 0.0,
+             ph_ok ? (double)local[sp].pos[1] : 0.0, ph_ok ? (double)local[sp].pos[2] : 0.0,
+             ph_ok ? (double)local[sp].quat[0] : 0.0, ph_ok ? (double)local[sp].quat[1] : 0.0,
+             ph_ok ? (double)local[sp].quat[2] : 0.0, ph_ok ? (double)local[sp].quat[3] : 0.0);
     }
     return ok;
 }

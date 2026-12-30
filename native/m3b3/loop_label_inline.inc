@@ -1858,18 +1858,18 @@ static void worker_frame(const label_slot &f, uint64_t seq, bool first)
             stereo = true;
             if (vr_aer_pair_ready() && !g_vr_freeze)
             {
-                /* a pair for every refresh of the block (vr_plan_block), the real one last */
-                for (uint32_t i = 0; i < plan.n && g_vr_aer_mid && !g_hide_gens; i++)
-                    if (plan.t[i] < 0.97f)
-                    {
-                        const uint64_t fr = vr_record_pair_aer(cmd, plan.t[i]);
-                        if (vr_n++ == 0)
-                            vr_first = fr;
-                    }
-                const uint64_t real = vr_record_pair_aer(cmd, 1.0f);
-                if (vr_n++ == 0)
-                    vr_first = real;
-                vr_real_last = true;
+                /* the pairs vr_plan_block planned and no other: one a refresh. Off the lock the plan has no frame at
+                 * t = 1; a real pair on top of it overran the queue, and what it dropped was seen as judder (console
+                 * 2026-12-30: 1009 dropped of 5700) */
+                const bool mids = g_vr_aer_mid && !g_hide_gens;
+                for (uint32_t i = 0; i < (mids ? plan.n : 1u); i++)
+                {
+                    const float t = mids ? plan.t[i] : 1.0f;
+                    const uint64_t fr = vr_record_pair_aer(cmd, t);
+                    if (vr_n++ == 0)
+                        vr_first = fr;
+                    vr_real_last = t >= 1.0f;
+                }
                 aer_pair = true;
             }
             else if (aer_want && !g_vr_freeze)

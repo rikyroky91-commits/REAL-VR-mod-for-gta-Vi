@@ -36,7 +36,7 @@
 
 ## REAL VR Architecture (Phases 1–3)
 
-> **Status note:** played on a PS5 Pro on 2026-12-30: AER stereo, head tracking and the arms ran, with four faults seen there: everything near showed double when the head moved, the wrists did not turn with the controllers, the gun floated off the hand, and in a car the head aimed. The fixes below are checked on a PC only (`native/m3b3/tests/run_arm_math_test.sh`, CI builds) and **not yet confirmed in the headset**. Reports: `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines).
+> **Status note:** played twice on a PS5 Pro on 2026-12-30. AER stereo, head tracking and the arms run, but the result is **not good yet**: the second build queued more pictures than the headset shows (judder; fixed since), the wrists still did not turn (the knuckles carry no spread there; read from the palm since), and the held gun was still not found among the drawn objects (open). The two fixes are checked on a PC only. Reports: `/data/vivr/ps5-vr.txt` (its `ik:` and `aer:` lines).
 
 ### Phase 1 — Full PS VR2 Sense 6DoF Controls (`v25`)
 
