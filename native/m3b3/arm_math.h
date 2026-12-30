@@ -167,6 +167,34 @@ static inline bool ik_hand_axes(const float hq[4], const float hp[3], const floa
     ik_qrot_inv(hq, d, down);
     return true;
 }
+/* A finger's bones as a hand closes (2026-12-30): the way bone j of finger f (0 thumb .. 4 little) points, in the space of
+ * the hand's axes: `along` the fingers, `down` to the little finger's side, `palm` out of the palm. curl 0 open .. 1 shut.
+ * Angles from the back of the hand, a grown hand's: 6 / 16 / 21 degrees open, 80 / 182 / 236 shut */
+static inline void ik_finger_way(int f, int j, float curl, const float along[3], const float down[3], const float palm[3], float o[3])
+{
+    const float c = curl < 0.0f ? 0.0f : curl > 1.0f ? 1.0f : curl;
+    float a, d, p;
+    if (f == 0)
+    { /* the thumb: beside the hand when open, across the shut fingers when closed */
+        static const float OPEN[3][3] = {{0.72f, -0.62f, 0.30f}, {0.86f, -0.46f, 0.22f}, {0.92f, -0.34f, 0.18f}},
+                           SHUT[3][3] = {{0.70f, -0.30f, 0.65f}, {0.66f, 0.30f, 0.69f}, {0.40f, 0.78f, 0.48f}};
+        const int k = j > 2 ? 2 : j;
+        a = OPEN[k][0] + c * (SHUT[k][0] - OPEN[k][0]);
+        d = OPEN[k][1] + c * (SHUT[k][1] - OPEN[k][1]);
+        p = OPEN[k][2] + c * (SHUT[k][2] - OPEN[k][2]);
+    }
+    else
+    {
+        static const float AT0[3] = {6.0f, 16.0f, 21.0f}, AT1[3] = {80.0f, 182.0f, 236.0f};
+        static const float SPREAD[5] = {0.0f, -0.07f, 0.0f, 0.06f, 0.13f};
+        const int k = j > 2 ? 2 : j;
+        const float t = (AT0[k] + c * (AT1[k] - AT0[k])) * 0.0174532925f;
+        a = cosf(t), p = sinf(t), d = SPREAD[f] * (1.0f - c);
+    }
+    for (int i = 0; i < 3; i++)
+        o[i] = a * along[i] + d * down[i] + p * palm[i];
+    ik_norm3(o);
+}
 /* of a held object's three world axes (rows of m, unit), the one along `want` (hand space, unit), signed, in the hand's
  * space: a gun's barrel along the fingers' axis, its top along the thumb's side. False when none is within min_dot */
 static inline bool ik_object_axis(const float m[16], const float hand_w[4], const float want[3], float min_dot, float o[3])

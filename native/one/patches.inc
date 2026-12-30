@@ -316,13 +316,20 @@ static int gp_vr_launch(int pid) {
     char where[24] = "";
     const int hmd = on && gp_psvr2(where, sizeof(where));
     g_gp_vr_app = on ? gp_vr_app(pid) : -1; /* also for a headset plugged in mid-game (vr_hmd_note) */
-    kind = hmd && g_gp_vr_app != 0;
-    const char *why = kind  ? "the PS VR2 is connected and VR is on"
+    /* a headset switched on after the game still finds the VR patches in (owner 2026-12-30: a minute late, and it was the
+     * TV's narrow view at the TV's resolution). No Hmd2 call hangs on this: the module waits for vr_hmd_note's file. The
+     * old rule, flat without a headset at the start: ps5-fg-vr-need-hmd */
+    const int late = on && !hmd && g_gp_vr_app != 0 && stat(VIVR_DIR "ps5-fg-vr-need-hmd", &st) != 0;
+    kind = (hmd && g_gp_vr_app != 0) || late;
+    const char *why = late  ? "VR is on, the PS VR2 not connected yet: it can be switched on at any time"
+                      : kind ? "the PS VR2 is connected and VR is on"
                       : hmd ? "the game is not marked as a PS VR2 app (send vr-enable.elf once)"
                       : on  ? "VR is on, but no PS VR2 is connected"
                             : "VR is off (" VIVR_DIR "ps5-fg-vr-off)";
-    out("launch: %s - %s%s%s%s: %s\n", kind ? "VR" : "flat", why, kind ? " (" : "", kind ? where : "",
-        kind ? ")" : "", kind ? "the VR patches go in by themselves" : "no VR patches");
+    out("launch: %s - %s%s%s%s: %s\n", kind ? "VR" : "flat", why, kind && !late ? " (" : "", kind && !late ? where : "",
+        kind && !late ? ")" : "", kind ? "the VR patches go in by themselves" : "no VR patches");
+    if (late)
+        notify("REAL VR: switch the PS VR2 on - the game starts in VR as soon as it is there.");
     if (hmd && !kind)
         notify("VIVR: no VR this time - the game is not marked as a PS VR2 app.\n"
                "Close it, send vr-enable.elf once, then start it again.");

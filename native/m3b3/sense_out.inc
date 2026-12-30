@@ -10,6 +10,10 @@
 extern "C" int32_t scePadVrControllerSetVibration(int32_t handle, uint8_t intensity);
 extern "C" int32_t scePadVrControllerSetVibrationMode(int32_t handle, uint32_t mode);
 extern "C" int32_t scePadVrControllerSetTriggerEffect(int32_t handle, const void *effect);
+extern "C" int32_t scePadSetVibrationMode(int32_t handle, uint32_t mode); /* the DualSense's: 1 haptics audio, 2 strengths */
+static volatile int32_t g_game_pad = -1;             /* the handle the game sends its rumble to (vib.inc) */
+static volatile uint32_t g_hap_seen = 0;             /* haptics buffers the game played since the start */
+static volatile float g_hap_sense_top[2] = {};       /* for the log: the loudest of them, x1000 */
 #define TRIG_FX_BYTES 56u
 #define TRIG_PARAM_BYTES 0x78u
 struct trig_param

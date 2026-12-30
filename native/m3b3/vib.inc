@@ -87,6 +87,7 @@ static int32_t vib_hook(int32_t handle, const void *param)
                 vib_push(handle, 0, p, 2);
         }
         g_game_vib = v;
+        g_game_pad = handle;
         __atomic_store_n(&g_game_vib_t, tsc(), __ATOMIC_RELEASE);
         static const uint8_t STILL[8] = {0};
         if (sense_out_fresh(g_sense_vib_t))
@@ -242,6 +243,7 @@ static int32_t ao2_setattr_hook(uint32_t port, const void *attrs, uint32_t num)
                 }
             }
             __atomic_fetch_add(&g_hap_grains, 1u, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&g_hap_seen, 1u, __ATOMIC_RELAXED);
         }
         if (g_ao_probe)
         {

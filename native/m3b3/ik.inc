@@ -47,6 +47,15 @@ typedef uint64_t (*ik_ped_dh_fn)(void *self, void *entity, uint64_t frame_id, vo
 #define IK_BONE_L_INDEX    0x089a8c20u /* SKEL_L_Finger10 */
 #define IK_BONE_L_MIDDLE   0x9869aa6cu /* SKEL_L_Finger20 */
 #define IK_BONE_L_PINKY    0x3ab77135u /* SKEL_L_Finger40 */
+/* SKEL_?_Finger<finger><bone>, thumb to little finger: bone 0 of a finger lies inside the palm, 1 is the knuckle's; of the
+ * thumb 0 is its first */
+static const uint32_t IK_FINGERS[2][5][4] = {
+    {{0xdcdeb1d9u, 0xcb058e27u, 0x369b6551u, 0x2778c70cu}, {0x089a8c20u, 0x19e22eabu, 0x05280537u, 0x3684e7f0u},
+     {0x9869aa6cu, 0x8ea496e2u, 0x9643261bu, 0x8a010d97u}, {0x98072d43u, 0x866389fcu, 0x4a5811e6u, 0x68824e3au},
+     {0x3ab77135u, 0x297a4ebbu, 0xd69a28fcu, 0xc4540470u}},
+    {{0xd70d3104u, 0xf3d56a94u, 0xe1974618u, 0x106523b3u}, {0x74a5e8afu, 0x664f4c02u, 0x48509005u, 0x3f3e7de1u},
+     {0x20103c31u, 0xf60d682cu, 0xc8638cd9u, 0xd9922f36u}, {0xb5a06cffu, 0xbfa6810bu, 0xd21b25f4u, 0xfc3c7a36u},
+     {0xd2b32788u, 0xbd22fc68u, 0x8b5518cdu, 0x998a3537u}}};
 #define IK_MAX_SUB         192         /* Full topological arm subtree (rolls, twists, elbow, wrist, fingers, PH) */
 
 struct ik_cache
@@ -59,6 +68,8 @@ struct ik_cache
     int n_fb[2][3];
     int32_t sub[2][IK_MAX_SUB];        /* ALL descendants of UpperArm, sorted strictly by tree depth (parent first) */
     int n_sub[2];
+    int32_t fg[2][5][4];               /* the fingers' bones by name, -1: none */
+    int fg_ok[2];                      /* how many of a hand's fingers have at least two past the palm */
 };
 
 static ik_cache g_ik_c = {};
@@ -180,6 +191,13 @@ static bool ik_bind(uintptr_t ped, uintptr_t skel, uint32_t m_bones, uint32_t n_
     for (int k = 0; k < 2; k++)
         for (int i = 0; i < 3; i++)
             g_ik_c.kn[k][i] = ik_find_bone(skel, KN[k][i]);
+    for (int k = 0; k < 2; k++)
+        for (int f = 0; f < 5; f++)
+        {
+            for (int j = 0; j < 4; j++)
+                g_ik_c.fg[k][f][j] = ik_find_bone(skel, IK_FINGERS[k][f][j]);
+            g_ik_c.fg_ok[k] += g_ik_c.fg[k][f][1] >= 0 && g_ik_c.fg[k][f][2] >= 0;
+        }
 
     /* Collect ALL descendants of UpperArm (including upper-arm rolls, elbow helpers, forearm twists,
      * wrist helpers, hand, fingers, palm, and PH_*_Hand) sorted strictly by tree depth so FK is topological! */
@@ -231,6 +249,9 @@ static bool ik_bind(uintptr_t ped, uintptr_t skel, uint32_t m_bones, uint32_t n_
          g_ik_c.ua[1], pof(g_ik_c.ua[1]), g_ik_c.fa[1], pof(g_ik_c.fa[1]), g_ik_c.h[1], pof(g_ik_c.h[1]),
          g_ik_c.ph[1], pof(g_ik_c.ph[1]), g_ik_c.n_sub[1],
          hbit(g_ik_c.ua[1]), hbit(g_ik_c.fa[1]), hbit(g_ik_c.h[1]), hbit(g_ik_c.ph[1]));
+    flog(VR_LOG, "ik: fingers that close with the controllers: L %d R %d of 5 (last bones named L %d %d %d %d %d R %d %d %d %d %d)\n",
+         g_ik_c.fg_ok[0], g_ik_c.fg_ok[1], g_ik_c.fg[0][0][3], g_ik_c.fg[0][1][3], g_ik_c.fg[0][2][3], g_ik_c.fg[0][3][3],
+         g_ik_c.fg[0][4][3], g_ik_c.fg[1][0][3], g_ik_c.fg[1][1][3], g_ik_c.fg[1][2][3], g_ik_c.fg[1][3][3], g_ik_c.fg[1][4][3]);
     return true;
 }
 
@@ -609,6 +630,87 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
              (double)grip[0], (double)grip[1], (double)grip[2]);
     }
     return true;
+}
+
+/* THE FINGERS, closed as the player's are on the controller (sense.inc g_sense_curl): every bone turned to where it points
+ * in a hand that far shut, what hangs from it carried along. In the game's pose they stood open whatever the player did
+ * (console 2026-12-30). After ik_solve_arm, whose ik_keep has the game's pose of them; not a hand that holds something */
+static void ik_fingers(int side, const float curl[3], ik_xform *local, ik_xform *obj, const int16_t *b2s, const int16_t *par,
+                       uint32_t m_bones, uint32_t n_slots)
+{
+    float along[3], down[3], palm[3];
+    if (g_ik_c.fg_ok[side] < 3 || !ik_obj_posed(side, obj, b2s, m_bones, n_slots, along, down))
+        return;
+    { /* from the hand's space into the skeleton's, where the bones are turned */
+        const int16_t sh = ik_slot(b2s, m_bones, n_slots, g_ik_c.h[side]);
+        float hq[4], v[3];
+        memcpy(hq, obj[sh].quat, 16);
+        ik_qnorm(hq);
+        ik_qrot(hq, along, v), memcpy(along, v, 12);
+        ik_qrot(hq, down, v), memcpy(down, v, 12);
+    }
+    /* out of the palm: the right hand's fingers ahead and its thumb up, that is to the left; the left one's mirrored */
+    const float up[3] = {-down[0], -down[1], -down[2]};
+    ik_cross3(up, along, palm);
+    if (side == 0)
+        for (int i = 0; i < 3; i++)
+            palm[i] = -palm[i];
+    ik_norm3(palm);
+    for (int f = 0; f < 5; f++)
+    {
+        const int32_t *const b = g_ik_c.fg[side][f] + (f ? 1 : 0);
+        const int most = f ? 3 : 4;
+        float axis[3] = {}; /* the last bone's own way along itself, for the tip, which has no bone after it */
+        bool have_axis = false;
+        for (int j = 0; j < most && j < 3; j++)
+        {
+            const int16_t s = ik_slot(b2s, m_bones, n_slots, b[j]);
+            if (s < 0)
+                break;
+            const int16_t nx = j + 1 < most ? ik_slot(b2s, m_bones, n_slots, b[j + 1]) : (int16_t)-1;
+            float q[4], now[3], want[3], sw[4];
+            memcpy(q, obj[s].quat, 16);
+            ik_qnorm(q);
+            if (nx >= 0)
+            {
+                for (int i = 0; i < 3; i++)
+                    now[i] = obj[nx].pos[i] - obj[s].pos[i];
+                const float l = ik_norm3(now);
+                if (!(l > 0.008f && l < 0.08f))
+                    break; /* not a finger's bone */
+                ik_qrot_inv(q, now, axis);
+                have_axis = true;
+            }
+            else if (have_axis)
+                ik_qrot(q, axis, now);
+            else
+                break;
+            ik_finger_way(f, j, curl[f == 0 ? 0 : f == 1 ? 1 : 2], along, down, palm, want);
+            ik_qswing(now, want, sw);
+            const float at[3] = {obj[s].pos[0], obj[s].pos[1], obj[s].pos[2]};
+            for (int n = 0; n < g_ik_c.n_sub[side]; n++)
+            {
+                const int32_t cb = g_ik_c.sub[side][n];
+                if (cb != b[j] && ik_desc_depth(par, m_bones, cb, b[j]) <= 0)
+                    continue;
+                const int16_t cs = ik_slot(b2s, m_bones, n_slots, cb);
+                if (cs < 0)
+                    continue;
+                const float d[3] = {obj[cs].pos[0] - at[0], obj[cs].pos[1] - at[1], obj[cs].pos[2] - at[2]};
+                float r[3], nq[4];
+                ik_qrot(sw, d, r);
+                ik_qmul(sw, obj[cs].quat, nq);
+                ik_qnorm(nq);
+                memcpy(obj[cs].quat, nq, 16);
+                for (int i = 0; i < 3; i++)
+                    obj[cs].pos[i] = at[i] + r[i];
+            }
+        }
+    }
+    const int32_t bh = g_ik_c.h[side];
+    for (int n = 0; n < g_ik_c.n_sub[side]; n++)
+        if (ik_desc_depth(par, m_bones, g_ik_c.sub[side][n], bh) > 0)
+            ik_sync_local(local, obj, b2s, par, m_bones, n_slots, g_ik_c.sub[side][n]);
 }
 
 /* Rigid world-space PH_R_Hand delta published by CPedDrawHandler for held-weapon CObject attachment. */
@@ -1106,6 +1208,11 @@ static void ik_apply_ped(uintptr_t ped)
         dbg_tgt[k][0] = w_obj[0], dbg_tgt[k][1] = w_obj[1], dbg_tgt[k][2] = w_obj[2];
         if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, want_f[k], want_u[k], shift[k]))
         {
+            if (k == 0 ? s_on <= 0.0f && !g_sense_prop : g_sense_armed == 0 && !g_ik_held && !g_sense_prop)
+            {
+                const float curl[3] = {g_sense_curl[k][0], g_sense_curl[k][1], g_sense_curl[k][2]};
+                ik_fingers(k, curl, local, obj, b2s, par, m_bones, n_slots);
+            }
             const int16_t sh = b2s[g_ik_c.h[k]];
             s_last_w[k][0] = obj[sh].pos[0], s_last_w[k][1] = obj[sh].pos[1], s_last_w[k][2] = obj[sh].pos[2];
             dbg_w[k][0] = obj[sh].pos[0], dbg_w[k][1] = obj[sh].pos[1], dbg_w[k][2] = obj[sh].pos[2];

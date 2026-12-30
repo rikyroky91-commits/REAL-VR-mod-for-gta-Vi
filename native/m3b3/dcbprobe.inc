@@ -655,6 +655,29 @@ static bool uiauto_seen(uint64_t a)
     return true;
 }
 
+static bool uiauto_writable(uint64_t p, uint64_t n)
+{
+    if (!uiauto_readable(p, n))
+        return false;
+    for (uint32_t i = 0; i < g_uiauto_nmaps; i++)
+        if (g_uiauto_maps[i].start <= p && p + n <= g_uiauto_maps[i].end)
+            return (g_uiauto_maps[i].prot & 2u) != 0;
+    return false;
+}
+/* THE FRAME WITHOUT THE GAME'S UI (2026-12-30). One draw lays the UI layer over the finished picture; everything after it
+ * had to be guessed back from what was beside it (uiclean.comp: a blurred patch where the minimap was). Here that draw's
+ * descriptor of the layer, in the frame's own table, gets its four channel selects set to "0": it samples nothing, blends
+ * nothing (the layer is premultiplied), and the picture stays as the world was drawn. The layer itself is untouched and the
+ * eye pass draws all of it (vrstereo.comp ui_rest). The tables are written anew each frame, so are these. Whether the GPU
+ * was not there first is not known here: uiclean.inc looks at the pictures and stops this if it was.
+ * Only the words matched exactly as the search does, only memory the CPU may write. */
+static volatile bool g_uihide_on = false; /* uiclean.inc's */
+static bool g_uihide_pass = false;        /* this walk writes (under g_uiauto_lock) */
+static volatile uint32_t g_uihide_writes = 0;
+static uint32_t g_uihide_us = 0;
+static uint64_t g_uihide_at[64] = {}; /* where: put back once hiding ends, for a table that is not written anew after all */
+static uint32_t g_uihide_n = 0;
+
 /* a descriptor table (256 bytes): does it hold the UI layer's T#? The exact match of vr.inc's built-ins, so no other
  * 3840x2160 image is taken for it (dcbp_is_ui_tsharp upstream). A hit copies the 8 words into g_uiauto_words. */
 static bool uiauto_check_table(uint64_t p)
@@ -666,14 +689,25 @@ static bool uiauto_check_table(uint64_t p)
     for (uint32_t o = 0; o + 32u <= DCBP_UD_BYTES; o += 16u) /* 16-byte V# and 32-byte T# share these tables */
     {
         const uint32_t *const d = (const uint32_t *)(uintptr_t)(p + o);
-        if ((d[1] & 0xffffff00u) != 0xc3800000u || d[2] != 0x021bc3bfu || d[3] != 0x91b00facu || d[4] != 0u ||
+        if ((d[1] & 0xffffff00u) != 0xc3800000u || d[2] != 0x021bc3bfu || (d[3] | 0xfffu) != 0x91b00fffu || d[4] != 0u ||
             d[5] != 0x00700000u || d[6] != 0x006b0000u)
             continue;
         const uint64_t base = ((uint64_t)(d[1] & 0xffu) << 32 | d[0]) << 8;
         if (base >= 0x1000000000ull && base < 0x0000800000000000ull && d[7] == (uint32_t)((base + 0x1FE0000ull) >> 16))
         {
+            if (g_uihide_pass)
+            {
+                if ((d[3] & 0xfffu) && uiauto_writable(p + o, 32u))
+                {
+                    *(volatile uint32_t *)(uintptr_t)(p + o + 12u) = 0x91b00000u;
+                    g_uihide_at[g_uihide_n++ & 63u] = p + o;
+                    g_uihide_writes++;
+                }
+                continue;
+            }
             for (int k = 0; k < 8; k++)
                 g_uiauto_words[k] = d[k];
+            g_uiauto_words[3] = 0x91b00facu;
             return true;
         }
     }
@@ -826,12 +860,12 @@ static uint64_t dcbp_submit_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
 {
     g_dcbp_submit_calls++;
     /* the UI layer search (above): while idle and not dumping, keep the last 4 kicks for the flip hook to walk */
-    if (!g_uiauto_off && __atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 0 &&
+    if (((!g_uiauto_off && __atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 0) || g_uihide_on) &&
         __atomic_load_n(&g_dcbp_state, __ATOMIC_ACQUIRE) == 0)
     {
         if (__atomic_exchange_n(&g_uiauto_lock, 1, __ATOMIC_ACQUIRE) == 0)
         {
-            if (g_uiauto_state == 0 && uiauto_readable(a, sizeof(dcbp_submit_desc)))
+            if ((g_uiauto_state == 0 || g_uihide_on) && uiauto_readable(a, sizeof(dcbp_submit_desc)))
             {
                 const dcbp_submit_desc *const s = (const dcbp_submit_desc *)(uintptr_t)a;
                 const uint64_t wp = (uint64_t)(uintptr_t)s->words;
@@ -891,11 +925,54 @@ static uint64_t dcbp_submit_hook(uint64_t a, uint64_t b, uint64_t c, uint64_t d,
     return ((fn6)g_orig_submitdcb)(a, b, c, d, e, f);
 }
 
+/* the flip hook: the last kicks' composite, before the GPU gets to it. The newest may still be growing: what is linked of
+ * it is walked now, the rest at the next flip */
+static void uihide_restore(void)
+{
+    if (!g_uihide_n || __atomic_exchange_n(&g_uiauto_lock, 1, __ATOMIC_ACQUIRE))
+        return;
+    g_uiauto_nmaps = g_uiauto_queries = 0;
+    for (uint32_t i = 0; i < 64u; i++)
+    {
+        const uint64_t p = g_uihide_at[i];
+        g_uihide_at[i] = 0;
+        if (!p || !uiauto_writable(p, 32u))
+            continue;
+        volatile uint32_t *const t = (volatile uint32_t *)(uintptr_t)p;
+        if ((t[1] & 0xffffff00u) == 0xc3800000u && t[2] == 0x021bc3bfu && t[3] == 0x91b00000u && t[4] == 0u &&
+            t[5] == 0x00700000u && t[6] == 0x006b0000u)
+            t[3] = 0x91b00facu;
+    }
+    g_uihide_n = 0;
+    __atomic_store_n(&g_uiauto_lock, 0, __ATOMIC_RELEASE);
+}
+static void uihide_at_flip(void)
+{
+    if (!g_uihide_on)
+        uihide_restore();
+    if (!g_uihide_on || __atomic_load_n(&g_dcbp_state, __ATOMIC_ACQUIRE) != 0 ||
+        __atomic_exchange_n(&g_uiauto_lock, 1, __ATOMIC_ACQUIRE))
+        return;
+    const uint64_t t0 = tsc();
+    g_uiauto_nmaps = g_uiauto_queries = 0;
+    g_uihide_pass = true;
+    for (uint32_t age = 1u; age <= 3u && age <= g_uiauto_kseq; age++)
+    {
+        memset(g_uiauto_seen, 0, sizeof(g_uiauto_seen));
+        const uint32_t slot = (g_uiauto_kseq - age) & 3u;
+        uiauto_scan_kick(g_uiauto_kicks[slot][0], g_uiauto_kicks[slot][1], nullptr);
+    }
+    g_uihide_pass = false;
+    g_uihide_us = (uint32_t)(TSC_NS(t0, tsc()) / 1000ull);
+    __atomic_store_n(&g_uiauto_lock, 0, __ATOMIC_RELEASE);
+}
+
 /* the flip hook, first thing (before our label and chain): every flip while capturing is logged; the first one after
  * the next apply ends the capture (the flip thread may run a frame behind the render thread: the first flip after the
  * apply can be the previous frame's, and the frame's post-processing and UI are not submitted yet) */
 static void dcbp_at_flip(uint64_t cb, uint64_t handle, uint64_t index)
 {
+    uihide_at_flip();
     /* the UI layer search (above): once the kicks are flowing (flip 30+), walk a settled kick's chain every 15 flips
      * until one yields the UI T# (state 0 -> 1). An older kick (age 2+) so its chain is fully linked (probe 6). */
     if (!g_uiauto_off && __atomic_load_n(&g_uiauto_state, __ATOMIC_ACQUIRE) == 0 &&

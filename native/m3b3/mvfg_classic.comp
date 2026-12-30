@@ -391,6 +391,10 @@ float metres(float d) { return d > 0.0 ? pc.near_z / d : 1e5; }
  * matter: they are only mixed with themselves. A filtered sample of packed bytes would be garbage, so in this mode
  * the bilinear sample is four unpacked texels. */
 bool hdr() { return (pc.hud_mask & 2u) != 0u; }
+/* the headset, the game's UI out of the frames before they come here (uiclean.inc): none of the rules below that keep a
+ * HUD still. Without a HUD they held the world instead: across the picture's lower middle - the ground, the arms, the gun
+ * - whatever A and B had alike was shown unmoved beside what was moved, two of everything 60 times a second (2026-12-30) */
+bool no_hud() { return (pc.hud_mask & 8u) != 0u; }
 vec4 px(vec4 b)
 {
     if (!hdr())
@@ -702,7 +706,7 @@ void main()
         (p.x >= 40 && p.x < 540 && p.y >= 30 && p.y < 230) ||
         (p.x >= 3200 && p.x < 3835 && p.y >= 30 && p.y < 610) ||
         (p.x >= 600 && p.x < 3240 && p.y >= 1700 && p.y < 2100);
-    if (in_hud_zone && mlen > 2.0)
+    if (in_hud_zone && mlen > 2.0 && !no_hud())
     {
         const ivec2 ia = clamp(ivec2(round(qA)), ivec2(0), osz - ivec2(1));
         const ivec2 ib = clamp(ivec2(round(qB)), ivec2(0), osz - ivec2(1));
@@ -721,15 +725,15 @@ void main()
     /* Screen-space HUD and stationary shadow consistency.
      * In HDR10 ST.2084 PQ, 5..250 nits spans ~0.33 of [0,1], so scale PQ differences by 2.15x
      * to match SDR 8-bit perceptual contrast thresholds, and blend smoothly to avoid edge speckle. */
-    if (in_hud_zone && du < 14.0 && mlen > 1.2)
+    if (in_hud_zone && du < 14.0 && mlen > 1.2 && !no_hud())
         o = pc.t < 0.5 ? a0 : b0;
-    else if (du < 4.5 && mlen > 2.0)
+    else if (du < 4.5 && mlen > 2.0 && !no_hud())
         o = (a0 + b0) * 0.5;
     else if (both_vis)
     {
         const vec3 dwv = abs(cA.rgb - cB.rgb);
         const float dw = max(dwv.r, max(dwv.g, dwv.b)) * pq_scale;
-        if (mlen > 3.0)
+        if (mlen > 3.0 && !no_hud())
         {
             const float w_ratio = clamp((0.32 * dw - du) / max(0.12 * dw, 1.0), 0.0, 1.0);
             const float w_du    = clamp((26.0 - du) / 10.0, 0.0, 1.0);
@@ -740,7 +744,7 @@ void main()
         /* mvfg.comp build 15 (anti-ghosting): when cA and cB disagree in colour (shadows, reflections,
          * moving people/objects, arms/weapons), blending them produces a double image. Smoothly collapse
          * to the single nearer real sample for one solid, ghost-free copy. */
-        const float w_ghost = clamp((dw - 14.0) / 16.0, 0.0, 1.0);
+        const float w_ghost = no_hud() ? clamp((dw - 5.0) / 7.0, 0.0, 1.0) : clamp((dw - 14.0) / 16.0, 0.0, 1.0);
         if (w_ghost > 0.0)
             o = mix(o, pc.t < 0.5 ? cA : cB, w_ghost);
     }

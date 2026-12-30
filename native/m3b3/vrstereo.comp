@@ -267,23 +267,48 @@ vec4 hands_at(vec3 ray, int e, float world_dist)
         const bool ignore_depth = (on & 8u) != 0u;
         const vec3 ldir = normalize(tip_r - c_r);
         const vec3 lend = c_r + ldir * max(llen, 0.20);
+        if (!ignore_depth)
+        {
+            // A WEAPON'S LASER: a hair of light in the air that dies away, and the spot it throws on what it meets - on the
+            // surface itself, by the picture's own depth, not a ball hung at the ray's end
+            const float t_w = world_dist / max(-d.z, 0.1); // along this pixel's ray, to the world
+            const vec3 wo = o - tip_r;
+            const float dl = dot(d, ldir), do_ = dot(d, wo), lo = dot(ldir, wo), den = max(1.0 - dl * dl, 1e-6);
+            const float t = (dl * lo - do_) / den, u = (lo - dl * do_) / den; // nearest: along the pixel's ray, along the beam
+            if (t > 0.05 && t < t_w && u > 0.0 && u < llen)
+            {
+                const float r = max(0.0009, 0.0008 * t);
+                const float off = length(o + t * d - (tip_r + u * ldir)) / r;
+                const float a = lrgba.a * (0.05 + 0.40 * exp(-0.8 * u)) * exp(-off * off);
+                res = vec4(lrgba.rgb * a, a);
+            }
+            if (world_dist < 200.0)
+            {
+                const vec3 p = o + t_w * d - tip_r;
+                const float along = dot(p, ldir), r = 0.0025 + 0.0016 * t_w;
+                const float off = length(p - along * ldir) / r;
+                if (along > 0.05 && off < 5.0)
+                {
+                    // how far along the ray the world is, for the shots (vr.inc vr_hands_slot): past the gun's own barrel
+                    if (off < 1.5 && along > 0.65)
+                        atomicMax(hands.w[s + 28u], floatBitsToUint(along + distance(tip_r, c_r)));
+                    const float core = exp(-off * off), glow = 0.35 * exp(-0.6 * off);
+                    const vec3 c = mix(lrgba.rgb, vec3(1.0), 0.75 * core);
+                    const float a = clamp(core + glow, 0.0, 1.0);
+                    res = vec4(c * a + res.rgb * (1.0 - a), a + res.a * (1.0 - a));
+                }
+            }
+            return res;
+        }
         const float lt = capsule_hit(o, d, tip_r, lend, 0.0024);
-        const float lz = lt * max(-d.z, 0.1);
-        if (lt > 0.0 && lt < best && (ignore_depth || lz < world_dist + 0.05))
+        if (lt > 0.0 && lt < best)
         {
             const vec3 hp = o + lt * d;
-            const bool hit_dot = (!ignore_depth && world_dist < 1e5 && abs(lz - world_dist) < 0.08) ||
-                                 (ignore_depth && length(hp - lend) < 0.018);
-            // how far along the ray the world is, for the shots (vr.inc vr_hands_slot): past the gun's own barrel
-            const float along = dot(hp - c_r, ldir);
-            if (hit_dot && !ignore_depth && along > 0.8)
-                atomicMax(hands.w[s + 28u], floatBitsToUint(along));
-            if (hit_dot)
+            if (length(hp - lend) < 0.018)
                 res = vec4(mix(lrgba.rgb, vec3(1.0), 0.65), 1.0);
             else
             {
-                const float fade = clamp(1.0 - lt / 28.0, 0.30, 1.0);
-                const float a = lrgba.a * fade * 0.85;
+                const float a = lrgba.a * clamp(1.0 - lt / 28.0, 0.30, 1.0) * 0.85;
                 res = vec4(lrgba.rgb * a, a);
             }
         }
@@ -305,6 +330,7 @@ bool on_compass(vec2 q) { return q.x >= 1320.0 && q.x < 2520.0 && q.y >= 30.0 &&
 // premultiplied RGBA8, upstream PR #138), drawn over the picture as the game blends it. The originals stay where they
 // were, past the view or at its rim.
 layout(set = 0, binding = 9) uniform sampler2D ui;
+const float SUB_HALF_W = 0.40; // tangent: 22 degrees
 const float HUD_STRIP_L = 720.0, HUD_STRIP_R = 880.0, HUD_STRIP_B = 460.0; // 4K px: minimap/bars left, phone right, subtitles bottom
 // the pulled-in HUD at window position f (4K px, no disparity): premultiplied colour and opacity, 0 where none. How far
 // in (pc.stab bits 8-15, hundredths; vr.inc VR_HUD_PULL_FLAG): the strips' outer edges at that share of the nose-side
@@ -325,6 +351,36 @@ bool ui_widget()
         if (textureLod(ui, vec2(790.0 + 140.0 * float(i), 1690.0) / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.05)
             return true;
     return false;
+}
+// THE FRAME WITHOUT THE GAME'S UI (uihide.inc, the pair's header bit 5): all of the layer is drawn here. At window position
+// f, what hud_at does not place somewhere else: prompts, markers, a minigame, the phone; menus whole
+bool ui_apart() { return (hands.w[pc.slot * 32u] & 32u) != 0u; }
+vec4 ui_rest(vec2 f, bool menu, int e)
+{
+    const float ipd_m = uintBitsToFloat(hands.w[pc.slot * 32u + 1u]);
+    const float shift = menu || !(ipd_m > 0.001 && ipd_m < 0.12) ? 0.0 : ipd_m * 0.5 / 1.8 * (e == 0 ? 1.0 : -1.0);
+    f.x -= shift / pc.tw * 0.5 * float(SRC_W);
+    if (any(lessThan(f, vec2(0.0))) || f.x >= float(SRC_W) || f.y >= float(SRC_H))
+        return vec4(0.0);
+    if (!menu)
+    {
+        if ((pc.stab & 2u) != 0u && hud_pull() != 0.0 &&
+            (f.x < HUD_STRIP_L || f.x >= float(SRC_W) - HUD_STRIP_R || (f.y >= float(SRC_H) - HUD_STRIP_B && !ui_widget())))
+            return vec4(0.0);
+        // the crosshair at the middle, where the hand's ray aims (uiclean.comp's own rule for a minigame there)
+        if ((hands.w[pc.slot * 32u] & 64u) != 0u && all(lessThan(abs(f - 0.5 * vec2(float(SRC_W), float(SRC_H))), vec2(140.0))))
+        {
+            bool more = false;
+            for (int i = 0; i < 24 && !more; ++i)
+            {
+                const float a = float(i) * 0.2617994;
+                more = textureLod(ui, (vec2(1920.0, 1080.0) + 150.0 * vec2(cos(a), sin(a))) / vec2(float(SRC_W), float(SRC_H)), 0.0).a > 0.05;
+            }
+            if (!more)
+                return vec4(0.0);
+        }
+    }
+    return textureLod(ui, f / vec2(float(SRC_W), float(SRC_H)), 0.0);
 }
 vec4 hud_at(vec2 f, float th, int e)
 {
@@ -348,9 +404,10 @@ vec4 hud_at(vec2 f, float th, int e)
         if (hs.a > 0.004)
             return hs;
     }
-    // Bottom subtitle strip pulled up into the sweet spot (~22-29 deg below horizon) at readable 78% size
-    const float vb = min(th * 0.92, 0.54 * min(pc.top, pc.bottom));
-    const float sc_b = 0.78;
+    // The subtitles, whole within the sharp middle: the strip 2 x SUB_HALF_W wide whatever the window's own width (at a
+    // fixed 78 % they ran 34 degrees to each side, past what the lenses show at once - owner 2026-12-30), 26 degrees down
+    const float vb = min(th * 0.92, 0.46 * min(pc.top, pc.bottom));
+    const float sc_b = min(1.0, SUB_HALF_W / (pc.tw * (float(SRC_W) - HUD_STRIP_L - HUD_STRIP_R) / float(SRC_W)));
     const float tx_b = t.x / sc_b;
     const float ty_b = th - (vb - t.y) / sc_b;
     const float strip_b = HUD_STRIP_B / (0.5 * float(SRC_H)) * th;
@@ -1043,11 +1100,17 @@ void main()
     // spaces"): a gamma above 1 raises the darks and keeps black and white
     const uint lift = (pc.flags >> 8u) & 0xffu;
     if (lift != 0u)
-        c.rgb = pow(max(c.rgb, vec3(0.0)), vec3(1.0 / (1.0 + float(lift) * 0.01)));
+    { // on the brightness alone: on each channel by itself it took the colour out too
+        const float y = max(dot(max(c.rgb, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+        const float up = pow(y, 1.0 / (1.0 + float(lift) * 0.01)) / y;
+        const vec3 l = max(c.rgb, vec3(0.0)) * min(up, 4.0);
+        c.rgb = l / max(1.0, max(l.r, max(l.g, l.b)));
+    }
     if ((pc.flags & 128u) != 0u)
         c.rgb *= mix(vec3(1.0, 0.45, 0.45), vec3(1.0), fovea(ray)); // the periphery red, the blend between
     c.rgb *= edge;
-    if (hud_on)
+    const bool apart = ui_apart();
+    if (hud_on || apart)
     {
         // Use unturned window coordinates f0 so the pulled-in HUD and subtitles stay rock-solid during
         // stick turns instead of jittering/splitting on generated frames (no duplicate center overlay).
@@ -1056,11 +1119,12 @@ void main()
         for (uint j = 0u; j < (blk ? 4u : 1u); j++)
         {
             const vec2 fj = f0 + vec2(float(j & 1u), float(j >> 1u)) * spp;
-            vec4 h = hud_at(fj, th, e);
-            if (h.a > 0.0)
+            vec4 h = hud_on ? hud_at(fj, th, e) : vec4(0.0);
+            if (h.a > 0.0 || apart)
             {
                 if (!menu_checked) { is_menu = ui_menu(); menu_checked = true; }
                 if (is_menu) h = vec4(0.0);
+                if (apart && h.a <= 0.0) h = ui_rest(fj, is_menu, e);
             }
             const vec3 cj = c.rgb * (1.0 - h.a) + h.rgb;
             put(o + uvec2(j & 1u, j >> 1u), false, eye_px(vec4(cj * (1.0 - ov.a) + ov.rgb, c.a)));

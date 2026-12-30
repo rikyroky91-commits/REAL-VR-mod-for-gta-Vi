@@ -82,6 +82,7 @@ static fg_head g_fg_head = {};
 /* the fixed HUD rectangles (minimap, compass) shown from the nearer real frame while the shader sees that overlay up;
  * /data/vivr/ps5-fg-nohudmask turns it off */
 static volatile bool g_fg_hud_mask = true;
+static bool g_fg_no_hud = false; /* both of the block's real frames came without the game's UI (uiclean.inc). The recording thread's */
 /* The HUD boxes only while the minimap / compass is seen on screen (#27's check): the default again since the owner's
  * test of main with #92 (2026-11-30, Pro 13.00 SDR: DETECT judged best). /data/vivr/ps5-fg-hudalways (live) keeps them always
  * on with the minimap's full rectangle (the earlier default: one test saw #27's check miss the minimap in a moving
@@ -972,6 +973,8 @@ static void fg_run(VkCommandBuffer cmd, bool classic, int pass, VkDescriptorSet 
         c.t = pc.t;
         c.half_ = pc.half_;
         c.hud_mask = (pc.hud_mask & 3u) | ((pc.hud_mask & 32u) != 0u ? 4u : 0u); /* HUD rectangles, 10-bit, HEAD */
+        if (g_fg_no_hud)
+            c.hud_mask = (c.hud_mask & ~1u) | 8u; /* mvfg_classic.comp no_hud() */
         c.stale = pc.stale;
         c.rw = lvl_w ? lvl_w : base_w;
         c.rh = lvl_h ? lvl_h : base_h;

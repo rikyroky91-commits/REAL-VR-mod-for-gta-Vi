@@ -205,13 +205,16 @@ whenever you like, and switch the DualSense off once you're playing if you want.
 |---|---|
 | **Right Sense 6DoF aim (`VR aim → SENSE`)** | Full decoupled 6DoF aiming with a depth-tested 3D stereo laser sight and world-depth impact dot, which is the sight: the game's own crosshair is taken out while the hand aims (auto-falls back to `GUN` if untracked or `AIM` in vehicles) |
 | **The grips are your hands** | A held grip closes that hand on what is there: a holster, the wheel, a magazine, the gun's fore-end, or nothing (a fist). It is not `L1` / `R1` to the game; a quick tap away from all of those still is |
-| **Holsters: right hip, or over the right shoulder** | Squeeze the right grip there to draw or put away the last weapon; hold it to open the loadout and pick with the right stick |
-| **Reload** | Close the left hand at the left of your belt (a magazine), keep it closed and bring it to the gun |
+| **Holsters** | Close a hand there: over the right shoulder the long gun, right hip the pistol, over the left shoulder the explosives, left hip healing. The same one again within 2.5 s: the other weapon of its kind; later: put away |
+| **The game's whole loadout** | Close a hand on your chest and keep it closed; the right stick picks |
+| **At the wheel** | Recentre while driving: both hands go to the wheel by themselves, until one moves away |
+| **Fingers** | They close as yours do on the controller: thumb, index and grip |
+| **Reload** | Close the left hand at the middle of your belt (a magazine), keep it closed and bring it to the gun |
 | **Second hand** | Close the left hand on the gun, ahead of the right one: aim steadies until you open it |
 | **Punch / guard** | Strike away from the chest, hand closed or open (`□`, fast = heavy); a hand holding a gun hits only with its grip closed. After a punch, both hands before the face block (`✕`) |
 | **Overhead `L1 + R1` (both hands raised)** | Open / close the VR mod menu instantly from anywhere |
 | **Physical crouch / duck** | Crouch on foot (`○`) or duck in cars (`○` held); `ps5-fg-vr-crouch-off` disables |
-| **More on foot** | Enter vehicle (both hands forward, both grips at once → `△`), Phone / Map (left hand near the face, grip tap / `0.45 s` hold), left shoulder: explosive, hop or both hands thrown up: jump (`✕`), arm-swing run (`L3`) |
+| **More on foot** | Enter vehicle (both hands forward, both grips at once → `△`), Phone / Map (left hand near the face, grip tap / `0.45 s` hold), hop or both hands thrown up: jump (`✕`), arm-swing run (`L3`) |
 | **Driving** | Hold both hands up as on a wheel and turn them: no grip needed. Or close one or both hands on the wheel, and a hand can let go while the other keeps it. Hands in the lap leave it alone, the left stick wins over it, and looking around does not steer. **Shoot:** right hand off the wheel with its grip held aims, its trigger fires and the left stick is the pedals meanwhile. Left-door exit (left grip at the door → `△`), dashboard: the vehicle menu (right grip, low to the right), horn (tap the hub) |
 | **Grab** | Reach out, or down, with either hand and close it: interact (`△`) for as long as it is shut; low down `L1` follows, the prompt for a weapon on the ground (not confirmed in the game yet) |
 | **Vibration and triggers** | The game's haptics, rumble and trigger effects play on the Sense controllers (L2's on the left, R2's on the right) and the DualSense is still meanwhile. The Sense have one motor each: strengths, not the DualSense's fine detail |

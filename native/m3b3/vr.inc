@@ -51,7 +51,7 @@ extern "C" int32_t sceKernelMapDirectMemory(void **, size_t, int, int, int64_t, 
 #define VR_SHARP_DEFAULT 0.35f
 #define VR_WHITE_FLAG VIVR_DIR "ps5-fg-vr-white" /* HDR output: the nits shown as the headset's white, live */
 #define VR_WHITE_DEFAULT 200.0f
-#define VR_GAMMA_FLAG VIVR_DIR "ps5-fg-vr-gamma" /* the eye images' gamma: > 1 lifts dark areas (dusk), 1 .. 2.5, live */
+#define VR_GAMMA_FLAG VIVR_DIR "ps5-fg-vr-brightness" /* (ps5-fg-vr-gamma until 2026-12-30: a saved 1.7 washed the colours out) the eye images' gamma: > 1 lifts dark areas (dusk), 1 .. 2.5, live */
 #define VR_GAMMA_DEFAULT 1.0f
 /* lens-matched eye images (Hmd2's lookup tables, vr_warp_fill): 0 (rectilinear) .. 1.5. Whether Hmd2 gets the tables
  * is read when the output starts (the VR flag off/on: 0 then leaves them out); the strength is live. Console
@@ -518,6 +518,7 @@ static volatile float g_vr_tan_scale = 1.0f; /* `auto <scale>`: the window's siz
 #define VR_MENU_SCALE_DEFAULT 0.48f
 #define VR_MENU_ENTER 6u /* ~0.2 s: a hitch or a camera cut does not resize the window */
 #define VR_MENU_LEAVE 3u
+#define VR_MENU_HALF_TAN 0.84f /* a paused menu's half-width at the usual scale: 80 degrees across, whatever the game's view */
 static volatile float g_vr_menu_scale = VR_MENU_SCALE_DEFAULT;
 static bool g_vr_paused = false;
 static bool g_vr_win_place = false; /* paused just now: the window goes where the head faces (vr_record_begin) */
@@ -537,6 +538,7 @@ static volatile bool g_vr_fill_mirror = true;          /* !VR_FILL_BLUR_FLAG: vr
 static volatile bool g_vr_fovea_show = false;          /* VR_FOVEATE_SHOW_FLAG: vrstereo.comp flags bit 7 */
 static volatile bool g_vr_tilt = true;                 /* not VR_TILT_OFF_FLAG: the baseline follows the head's roll */
 static volatile bool g_vr_fp_start = true;              /* not VR_FP_START_OFF_FLAG: vr_fp_tick keeps first person */
+static volatile uint64_t g_vr_cf_hold = 0;              /* tsc: vr_cf_measure has the view in third person (a car, a forced camera) */
 static volatile bool g_vr_user_3p = false;              /* user manually pressed R3 + D-pad right to stay in 3rd person */
 static volatile bool g_vr_hud = true;                   /* not VR_HUD_OFF_FLAG: the HUD's sides drawn again in view */
 static volatile bool g_vr_edge_guide = false;           /* VR_EDGE_GUIDE_FLAG (auto-ON in ADS; off globally for 45 fps GPU budget) */
@@ -553,6 +555,7 @@ static volatile uint32_t g_sense_wheel_hands = 0;
  * the place its own animation holds the phone at: the hand moved to the controller left a black phone there, the screen's
  * keys in the picture's corner, and what the HUD's cleaning left of them (console 2026-12-30, breaking into a car). So
  * that arm stays the game's, and the HUD where the game draws it, for as long as it is held */
+static volatile bool g_sense_drawing = false; /* sense.inc: a holster is working the loadout for a moment */
 static volatile bool g_sense_prop = false;
 static volatile bool g_vr_ik_seat = true;               /* not VR_IK_SEAT_OFF_FLAG: the arms follow the controllers in a seat too */
 static volatile bool g_vr_ik_on = true;                 /* !VR_IK_OFF_FLAG: Phase 3 Skeleton IK toggle */
@@ -639,6 +642,8 @@ static VkImageView g_vr_ui_view = VK_NULL_HANDLE;
 static volatile bool g_vr_ui_mapped = false; /* the layer's whole range mapped (vr_ui_poll) */
 static volatile bool g_vr_uc_hud = false, g_vr_uc_reticle = false; /* uiclean.inc: the HUD is drawn again in view, the
                                                                     * hand's ray stands for the crosshair (the last block) */
+static volatile bool g_vr_ui_apart = false; /* uiclean.inc uihide_step: the pictures come without the game's UI, the eye pass
+                                              * draws the whole layer (vrstereo.comp ui_rest) */
 static volatile bool g_vr_ui_known = false;  /* the words are this setup's: the file's, or a built-in one's */
 static volatile int g_vr_pssr_launch = 0;   /* this launch's PSSR scale in % (pssr-NN in VR_GAME_PATCHES_FILE), 0: none */
 static volatile int g_vr_pssr_now = 0; /* the PSSR scale running in %: the launch's, then each live switch's once it
@@ -2722,6 +2727,12 @@ static void vr_cf_measure(const float *f)
     static int s_car = CAR_NONE;
     static uint32_t s_car_ms = 0;
     static bool s_car_pressed = false, s_exit_to3 = false;
+    const auto hold3 = [&]() { /* vr_fp_tick leaves the view alone while one of these has it in third person */
+        g_vr_cf_hold = s_car == CAR_ENTER || s_car == CAR_OUT || (s_car == CAR_LEAVING && s_exit_to3) || s_auto ? tsc() : 0ull;
+    };
+    static bool s_sat = false, s_go = false;
+    static float s_sat_at[3] = {};
+    hold3();
     if (thr <= 0.0f)
         return;
     { /* the fly's ragdoll (vr_ped_ragdoll): third person once it has lasted VR_FLY_RAG3_MS while flying ("put me in
@@ -2776,7 +2787,7 @@ static void vr_cf_measure(const float *f)
     const bool button = tri && tsc() - tri < NS_TO_TSC(300000000ull);
     if (tri && !button)
         g_vr_cf_tri_tsc = 0;
-    if (!g_vr_fp_patch || g_vr_paused)
+    if (g_vr_paused)
         return;
     const uint64_t ctrl = vr_fp_ctrl();
     if (!ctrl)
@@ -2785,7 +2796,10 @@ static void vr_cf_measure(const float *f)
     const bool seated = vr_seated();
     const uint32_t step = dt_ms < 100u ? dt_ms : 0u; /* a pause or a load: no time counted across it */
     const auto press = [&]() { /* the patch's toggle, as the start in first person */
-        g_vr_fp_press_until = tsc() + NS_TO_TSC(150000000ull);
+        if (g_vr_fp_patch)
+            g_vr_fp_press_until = tsc() + NS_TO_TSC(150000000ull);
+        else /* without it the view's own word: a press would do nothing (vr_fp_tick writes the same, console 2026-12-30) */
+            *(volatile uint64_t *)(uintptr_t)(ctrl + 0x98u) = *mode == 2 ? 0x200000000ull : 2ull;
     };
     if (button)
         g_vr_cf_tri_tsc = 0;
@@ -2793,6 +2807,7 @@ static void vr_cf_measure(const float *f)
     { /* in the seat (from an entry, or any other way in): first person after a moment */
         s_car = CAR_SEATED, s_car_ms = 0, s_car_pressed = false;
         s_auto = false;
+        s_sat = false;
     }
     g_vr_cf_car = s_car;
     g_vr_cf_mode = *mode;
@@ -2840,7 +2855,22 @@ static void vr_cf_measure(const float *f)
             return;
         }
         s_car_ms += step;
-        if (!s_car_pressed && s_car_ms >= 500u)
+        /* the door shut, the belt, the wires under the dashboard: third person until the car moves (0.4 m from where it was
+         * sat in), 7 s at most (owner 2026-12-30: "every automatic animation, the minigames of
+         * stealing the car, getting in and out, in third person") */
+        if (!s_car_pressed)
+        {
+            const uint64_t ped = *(volatile uint64_t *)(uintptr_t)(GAME_BASE + VR_VA_PLAYER_PED);
+            float p[3] = {};
+            const bool have = ped >= 0x100000000ull && ped < 0x80000000000ull;
+            for (int i = 0; have && i < 3; i++)
+                p[i] = *(volatile float *)(uintptr_t)(ped + 0x70u + 4u * (uint32_t)i);
+            if (!s_sat || !have)
+                memcpy(s_sat_at, p, 12), s_sat = have;
+            const float dx = p[0] - s_sat_at[0], dy = p[1] - s_sat_at[1], dz = p[2] - s_sat_at[2];
+            s_go = s_car_ms >= 7000u || (s_car_ms >= 900u && dx * dx + dy * dy + dz * dz > 0.4f * 0.4f) || *mode == 2;
+        }
+        if (!s_car_pressed && s_go && s_car_ms >= 500u)
         {
             s_car_pressed = true;
             if (*mode != 2)
@@ -3708,7 +3738,7 @@ static bool vr_record_begin(uint64_t seq)
         if (gt != s_gt || !s_gt_tsc)
             s_gt = gt, s_gt_tsc = nt;
         const bool clock_stopped = TSC_NS(s_gt_tsc, nt) > 250000000ull;
-        const bool wheel = (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + 0x0ad0e3dcull) & 4u) != 0u; /* EU PPSA01547 verified */
+        const bool wheel = !g_sense_drawing && (*(volatile uint8_t *)(uintptr_t)(GAME_BASE + 0x0ad0e3dcull) & 4u) != 0u; /* EU PPSA01547 verified */
         const bool paused = wheel || (g_vr_paused ? s_moving < VR_MENU_LEAVE || clock_stopped
                                                   : s_still >= VR_MENU_ENTER || clock_stopped);
         if (paused != g_vr_paused)
@@ -3723,7 +3753,8 @@ static bool vr_record_begin(uint64_t seq)
                         : "new frames again: depth, head tracking and its usual size");
         }
         if (paused && g_vr_menu_scale < 0.999f)
-            tw *= g_vr_menu_scale; /* this block's only: g_vr_tan keeps the usual size */
+            tw = VR_MENU_HALF_TAN * g_vr_menu_scale / VR_MENU_SCALE_DEFAULT; /* this block's only: g_vr_tan keeps the usual size. A
+                                     * width of its own: a share of the game's window made it a slit with a narrow one (2026-12-30) */
     }
     /* the head pose the pairs are drawn from (and submitted with). Step 3: the pose GTA drew this block's real frame
      * from (its near plane's tag, vr_cam_hook), and the window is that view. Else, and while paused (the menu stays
@@ -3946,6 +3977,8 @@ static void vr_hands_slot(uint32_t *hw, const vr_pose &pose, uint64_t at_us)
     memcpy(&hw[1], &ipd_m, 4);
     const bool scope = g_fg_block_vfov > 0.01f && g_fg_block_vfov < VR_SCOPE_FOV_DEG * 0.017453293f;
     g_vr_uc_reticle = (hw[0] & 2u) && g_vr_aim_mode == VR_AIM_SENSE && !scope && !g_vr_reticle_keep && !g_sense_prop;
+    if (g_vr_ui_apart && g_vr_ui_mapped && !g_vr_paused)
+        hw[0] |= 32u | (g_vr_uc_reticle ? 64u : 0u);
     ps5vk_flush_cpu_cache(hw, VR_HANDS_SLOT_WORDS * 4u);
 }
 
@@ -3992,7 +4025,7 @@ static uint64_t vr_record_pair(VkCommandBuffer cmd, uint32_t target, int gen, fl
     if (frame < VR_LAND_CLEAR_RUN)
         vr_pair_phase(cmd, pc, 2u | (tag << 16), eye_gx, eye_gy, BLK_CLEAR);
     /* the mark pass: UI over the world in front while the UI layer is mapped (vrstereo.comp ui_disparity) */
-    const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_paused ? 64u : 0u;
+    const uint32_t ui_front = g_vr_ui_depth && g_vr_ui_mapped && !g_vr_ui_apart && !g_vr_paused ? 64u : 0u;
     vr_pair_phase(cmd, pc, 0u | ui_front | (tag << 16), (pc.rw + 7u) / 8u, (pc.rh + 7u) / 8u, BLK_MARK);
     const uint32_t show = g_vr_ui_show && g_vr_ui_mapped ? 128u : 0u; /* vrstereo.comp: the UI tinted green */
     vr_pair_phase(cmd, pc, 1u | turned | guide | show | (tag << 16), eye_gx, eye_gy, BLK_PAIR); /* the eye images; the bands are black already */
@@ -5024,7 +5057,7 @@ static void vr_timing_log(void)
              "turn %.0f degrees/s | switched to third %u times, back %u | car: %s, view mode %d%s\n",
              (double)(g_vr_comfort_thr * 57.29578f), n, hot, (double)(peak * 57.29578f), (unsigned)g_vr_cf_to3,
              (unsigned)g_vr_cf_back, cs >= 0 && cs <= 4 ? car[cs] : "?", (int)g_vr_cf_mode,
-             g_vr_fp_patch ? "" : " (the \"First person\" patch is not in: measured only)");
+             g_vr_fp_patch ? "" : " (the \"First person\" patch is not in: the view's own word is written)");
     }
     flog(VR_LOG, "tilt stereo: the eyes' baseline at the last block rolled %.1f degrees\n", (double)(g_vr_roll_last * 57.29578f));
     if (g_vr_6dof > 0.0f) /* VR_6DOF_FLAG: the head's offset in the last camera call (read across threads: a sample) */
@@ -5874,7 +5907,9 @@ static void vr_fp_tick(uint64_t now)
     static uint64_t seen = 0, since = 0, giveup_at = 0;
     static int tries = 0;
     static bool said_fp = false;
-    if (!g_vr_fp_start || g_vr_user_3p || !vr_active() || g_vr_paused || g_vr_aim_ok)
+    const uint64_t held3 = g_vr_cf_hold;
+    if (!g_vr_fp_start || g_vr_user_3p || !vr_active() || g_vr_paused || g_vr_aim_ok ||
+        (held3 && now >= held3 && now - held3 < NS_TO_TSC(1000000000ull)))
     {
         since = 0;
         return;

@@ -77,10 +77,13 @@ static uint64_t g_vr_aim_until = 0, g_vr_snap_req_tsc = 0, g_vr_ik_applied = 0, 
 static int g_vr_snap_req = 0;
 static volatile float g_vr_aim_dist = 15.0f;
 #include "../sense_out.inc"
-static int g_vib_rc = 0, g_vib_got[2] = {-1, -1}, g_fx_got[2] = {-1, -1}, g_vib_calls = 0;
+static uint32_t g_vr_recenter_w = 0, g_hotas_recenter_w = 0;
+static volatile bool g_sense_drawing = false;
+static int g_ds_mode = 0, g_vib_rc = 0, g_vib_got[2] = {-1, -1}, g_fx_got[2] = {-1, -1}, g_vib_calls = 0;
 extern "C" {
 int32_t scePadVrControllerSetVibration(int32_t h, uint8_t v) { g_vib_calls++, g_vib_got[h == 4] = v; return g_vib_rc; }
 int32_t scePadVrControllerSetVibrationMode(int32_t, uint32_t) { return 0; }
+int32_t scePadSetVibrationMode(int32_t, uint32_t m) { return g_ds_mode = (int)m, 0; }
 int32_t scePadVrControllerSetTriggerEffect(int32_t h, const void *e) { memcpy(&g_fx_got[h == 4], e, 4); return g_vib_rc; }
 int32_t sceUserServiceGetForegroundUser(int32_t *u) { *u = 1; return 0; }
 int32_t scePadOpen(int32_t, int32_t t, int32_t, const void *) { return t; }
@@ -122,6 +125,7 @@ static void place()
 { for (int k = 0; k < 2; k++) { float w[3]; sense_qrot(g_head.quat, g_c[k], w); for (int i = 0; i < 3; i++) g_hand[k].pos[i] = g_head.pos[i] + w[i]; } }
 struct press { uint32_t seen, last; int l2r1; };
 /* one refresh: the VR thread's tick and eye pair, the game's pad read */
+static uint8_t g_out[0x80]; /* the pad as the game got it */
 static uint32_t step(press *p = nullptr)
 {
     g_now += 11111111ull;
@@ -131,6 +135,7 @@ static uint32_t step(press *p = nullptr)
     uint8_t d[0x80] = {};
     d[4] = d[5] = d[6] = d[7] = 128;
     sense_apply(0, d, false);
+    memcpy(g_out, d, sizeof(g_out));
     uint32_t b;
     memcpy(&b, d, 4);
     if (p)
@@ -226,18 +231,55 @@ static void gestures()
     btn(0, 0), btn(1, 0), rest(), p = {};
     btn(1, SB_R1), still(8, &p), btn(1, 0), still(30, &p);
     CHECK(p.seen == SB_R1 && !p.last, "a tap of the right grip pressed %#x", p.seen);
-    /* the hip: the loadout for as long as it is held, and the stick does not turn the view meanwhile */
-    rest(), at(1, 0.22f, -0.55f, -0.05f), p = {};
-    g_vr_snap_req = 0;
-    btn(1, SB_R1), still(40, &p);
-    CHECK(p.last == SB_L1, "the hip holster pressed %#x", p.last);
-    g_pad[1][4] = 255, still(20, &p), g_pad[1][4] = 128;
-    CHECK(!g_vr_snap_req, "the view turned with the loadout open");
-    btn(1, 0), still(20, &p);
-    CHECK(!p.last, "the loadout stays: %#x", p.last);
-    rest(), at(1, 0.2f, -0.05f, 0.05f), p = {};
-    btn(1, SB_R1), still(12, &p), btn(1, 0), still(20, &p);
-    CHECK(p.seen == SB_L1 && !p.last, "over the shoulder pressed %#x", p.seen);
+    /* a hand shut on the chest: the loadout for as long as it is held, and the stick does not turn the view meanwhile */
+    for (int k = 0; k < 2; k++)
+    {
+        rest(), at(k, k ? 0.03f : -0.03f, -0.30f, -0.12f), p = {};
+        g_vr_snap_req = 0;
+        btn(k, k ? SB_R1 : SB_L1), still(40, &p);
+        CHECK(p.last == SB_L1 && p.seen == SB_L1, "the chest, hand %d, pressed %#x", k, p.last);
+        g_pad[1][4] = 255, still(20, &p), g_pad[1][4] = 128;
+        CHECK(!g_vr_snap_req, "the view turned with the loadout open");
+        btn(k, 0), still(20, &p);
+        CHECK(!p.last, "the loadout stays: %#x", p.last);
+    }
+    /* the holsters: each its slot of the wheel, by itself; a hand that lets go at once changes nothing */
+    {
+        static const struct { int hand; float at[3]; int x, y; uint32_t also; const char *what; } H[4] = {
+            {1, {0.22f, -0.55f, -0.05f}, 128, 1, 0, "right hip"}, {1, {0.2f, -0.05f, 0.05f}, 128, 255, 0, "right shoulder"},
+            {0, {-0.2f, -0.05f, 0.05f}, 38, 38, 0, "left shoulder"}, {0, {-0.22f, -0.55f, -0.05f}, 128, 128, SB_SQUARE, "left hip"}};
+        for (const auto &h : H)
+            for (int up = 0; up < 2; up++) /* the game's wheel flag never seen, seen after 0.2 s */
+            {
+                rest(), g_sense_armed = 0, at(h.hand, h.at[0], h.at[1], h.at[2]), still(300, nullptr), p = {};
+                volatile uint8_t *const fl = (volatile uint8_t *)(uintptr_t)SENSE_VA_WHEEL;
+                btn(h.hand, h.hand ? SB_R1 : SB_L1);
+                int l1 = 0, stick = 0, loose = 0;
+                for (int i = 0; i < 120; i++)
+                {
+                    if (i == 12) btn(h.hand, 0);
+                    *fl = up && l1 > 18 ? 4 : 0;
+                    const uint32_t b = step(&p);
+                    const bool to = abs((int)g_out[6] - h.x) < 3 && abs((int)g_out[7] - h.y) < 3 && (h.x != 128 || h.y != 128);
+                    l1 += (b & SB_L1) != 0, stick += to && (b & SB_L1), loose += to && !(b & SB_L1);
+                }
+                *fl = 0;
+                CHECK(p.seen == (SB_L1 | h.also) && !p.last && l1 > (up ? 35 : 55) && l1 < 90 && (h.also || (stick > 15 && loose < 8)),
+                      "%s (flag %d): %#x then %#x, L1 %d, at the slot %d, after it %d", h.what, up, p.seen, p.last, l1, stick, loose);
+            }
+        /* the pistol again within 2.5 s: the other one; later: a tap of L1 */
+        rest(), g_sense_armed = 0, at(1, 0.22f, -0.55f, -0.05f), still(300, nullptr);
+        btn(1, SB_R1), still(80, nullptr), btn(1, 0), g_sense_armed = 1, still(20, nullptr);
+        btn(1, SB_R1);
+        int second = 0;
+        for (int i = 0; i < 80; i++) step(), second += g_out[6] > 200 && g_out[7] < 50;
+        CHECK(second > 15, "the second pistol: %d", second);
+        btn(1, 0), still(300, nullptr), p = {}, btn(1, SB_R1);
+        int l1 = 0;
+        for (int i = 0; i < 60; i++) l1 += (step(&p) & SB_L1) != 0;
+        CHECK(p.seen == SB_L1 && l1 < 14, "put away: %#x, L1 %d", p.seen, l1);
+        btn(1, 0), g_sense_armed = -1, still(20, nullptr);
+    }
     /* the same hip, looked down at (50 degrees): the hand has not moved */
     rest(), at(1, 0.22f, -0.55f, -0.05f), p = {};
     g_head.quat[0] = -sinf(0.436f), g_head.quat[3] = cosf(0.436f), still(20, nullptr);
@@ -281,7 +323,8 @@ static void gestures()
     for (int drop = 0; drop < 2; drop++)
     {
         rest(), p = {};
-        at(0, -0.2f, -0.5f, -0.05f);
+        at(0, -0.04f, -0.5f, -0.05f);
+        g_sense_armed = 1;
         btn(0, SB_L1), still(30, &p);
         CHECK(!p.seen, "a magazine taken pressed %#x", p.seen);
         if (drop) btn(0, 0), still(20, &p); /* it fell */
@@ -858,6 +901,97 @@ static void solver()
         if (g_fail > 5) return;
     }
 }
+/* recentred at the wheel: both hands on it from where they are, it turns with them, over when one goes away */
+static void recentre()
+{
+    rest(), g_seated = true, g_kind = 0;
+    const float c[2][3] = {{-0.2f, -0.45f, -0.25f}, {0.2f, -0.45f, -0.25f}}; /* in the lap */
+    memcpy(g_c, c, sizeof(c)), place(), still(90, nullptr);
+    CHECK(!g_sense_wheel_hands, "hands in the lap hold the wheel: %u", (unsigned)g_sense_wheel_hands);
+    g_vr_recenter_w++, still(30, nullptr);
+    CHECK(g_sense_wheel_hands == 3 && abs((int)g_out[4] - 128) < 3, "recentred: hands %u, wheel %d", (unsigned)g_sense_wheel_hands, g_out[4]);
+    for (int i = 0; i < 20; i++) g_c[0][1] += 0.006f, g_c[1][1] -= 0.006f, place(), step();
+    CHECK(g_sense_wheel_hands == 3 && g_out[4] > 170, "turned right: %d", g_out[4]);
+    at(1, 0.6f, -0.1f, -0.2f), still(60, nullptr);
+    CHECK(!g_sense_wheel_hands, "a hand gone still drives: %u", (unsigned)g_sense_wheel_hands);
+    g_seated = false, g_kind = -1, rest();
+}
+/* the fingers shut into the palm and open ahead, either hand, whatever pose the game had them in; no bone gets longer */
+static void fingers()
+{
+    enum { N = 23 }; /* 0 forearm, 1 upper arm (the parent of all), 2 hand, 3.. fingers of 4 */
+    static ik_xform loc[N], obj[N], was[N];
+    static int16_t b2s[N], par[N];
+    const ik_cache keep = g_ik_c;
+    for (int s = 0; s < 2; s++)
+        for (int bent = 0; bent < 2; bent++)
+        {
+            memset(&g_ik_c, 0, sizeof(g_ik_c));
+            const float side = s ? 1.0f : -1.0f; /* fingers +x; the thumb +y on the right hand, its palm -z... */
+            float hq[4] = {0.2f, -0.3f, 0.5f, 0.7f};
+            ik_qnorm(hq);
+            const float *const I = hq;
+            float P[N][3] = {{-0.26f, 0, 0}, {-0.55f, 0, 0}, {0, 0, 0}};
+            par[0] = 1, par[1] = -1, par[2] = 0;
+            for (int f = 0; f < 5; f++)
+            {
+                static const float Y[5] = {0.035f, 0.025f, 0.004f, -0.016f, -0.034f};
+                static const float X[2][4] = {{0.025f, 0.065f, 0.098f, 0.125f}, {0.02f, 0.085f, 0.128f, 0.153f}};
+                for (int j = 0; j < 4; j++)
+                {
+                    const int b = 3 + f * 4 + j;
+                    P[b][0] = X[f > 0][j], P[b][1] = side * (f ? Y[f] * (j ? 1.0f : 0.5f) : 0.02f + 0.012f * j);
+                    P[b][2] = bent && f && j > 1 ? -0.012f * (j - 1) : 0.0f; /* the palm is toward -z on both */
+                    par[b] = j ? b - 1 : 2;
+                    g_ik_c.fg[s][f][j] = b;
+                }
+                g_ik_c.fg_ok[s]++;
+            }
+            for (int b = 0; b < N; b++)
+            {
+                b2s[b] = b, obj[b] = {};
+                ik_qrot(I, P[b], obj[b].pos), memcpy(obj[b].quat, I, 16);
+            }
+            g_ik_c.h[s] = 2;
+            for (int b = 2; b < N; b++) g_ik_c.sub[s][g_ik_c.n_sub[s]++] = b;
+            const int kf[3] = {1, 2, 4};
+            for (int i = 0; i < 3; i++)
+            {
+                g_ik_c.kn[s][i] = 3 + kf[i] * 4;
+                for (int j = 0; j < 4; j++) g_ik_c.fb[s][i][g_ik_c.n_fb[s][i]++] = 3 + kf[i] * 4 + j;
+            }
+            memcpy(was, obj, sizeof(obj));
+            const float shut[3] = {1, 1, 1}, open[3] = {0, 0, 0};
+            const auto check = [&](const char *what, bool closed) {
+                for (int f = 1; f < 5; f++)
+                {
+                    const int k = 3 + f * 4 + 1;
+                    float d[3], v[3];
+                    for (int i = 0; i < 3; i++) d[i] = obj[k + 2].pos[i] - obj[k].pos[i];
+                    ik_qrot_inv(I, d, v);
+                    if (closed) CHECK(v[2] < -0.02f && v[0] < 0.02f, "%s hand %d finger %d: the last joint at %.3f %.3f %.3f of the knuckle", what, s, f, v[0], v[1], v[2]);
+                    else CHECK(v[0] > 0.055f && v[2] < 0.001f, "%s hand %d finger %d: %.3f %.3f %.3f", what, s, f, v[0], v[1], v[2]);
+                }
+                for (int b = 3; b < N; b++)
+                    CHECK(fabsf(dist(obj[b].pos, obj[par[b]].pos) - dist(was[b].pos, was[par[b]].pos)) < 1e-4f, "%s: bone %d got longer", what, b);
+            };
+            ik_fingers(s, shut, loc, obj, b2s, par, N, N), check("shut", true);
+            ik_fingers(s, shut, loc, obj, b2s, par, N, N), check("shut twice", true);
+            ik_fingers(s, open, loc, obj, b2s, par, N, N), check("open", false);
+        }
+    g_ik_c = keep;
+}
+/* what the controller feels is what the hand does */
+static void curls()
+{
+    rest(), still(40, nullptr);
+    CHECK(g_sense_curl[0][2] < 0.02f && g_sense_curl[1][1] < 0.02f, "at rest %.2f %.2f", (double)g_sense_curl[0][2], (double)g_sense_curl[1][1]);
+    g_pad[0][0x12] = 255, g_pad[1][0x11] = 255, still(40, nullptr);
+    CHECK(fabsf(g_sense_curl[0][2] - 0.6f) < 0.02f && fabsf(g_sense_curl[1][1] - 0.45f) < 0.02f, "laid on: grip %.2f, index %.2f", (double)g_sense_curl[0][2], (double)g_sense_curl[1][1]);
+    btn(0, SB_L1), g_pad[0][8] = 255, still(40, nullptr);
+    CHECK(g_sense_curl[0][0] > 0.98f && g_sense_curl[0][1] > 0.98f && g_sense_curl[0][2] > 0.98f, "a fist %.2f %.2f %.2f", (double)g_sense_curl[0][0], (double)g_sense_curl[0][1], (double)g_sense_curl[0][2]);
+    btn(0, 0), g_pad[0][8] = g_pad[0][0x12] = g_pad[1][0x11] = 0, still(40, nullptr);
+}
 static void seat()
 { /* a car: a hand on the wheel is the game's, the other one the player's; the pedals do not aim, a grip off the wheel does */
     rest(), world(0), memset(&g_ik_c, 0, sizeof(g_ik_c));
@@ -884,7 +1018,11 @@ int main()
 {
     solver();
     glide();
+    world(0);
     gestures();
+    recentre();
+    curls();
+    fingers();
     haptics();
     driving();
     g_posed = true, arms(0), arms(2.1f), g_posed = false;

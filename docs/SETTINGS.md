@@ -92,6 +92,7 @@ when frame generation loads.
 
 | File | Value | Default | Live |
 |---|---|---|---|
+| `ps5-fg-vr-need-hmd` | present = a launch without the PS VR2 connected is flat, without the VR patches. Without it the VR patches go in whenever VR is on, and the headset can be switched on later | absent | next launch |
 | `ps5-fg-vr-off` | present = VR off: the game always starts on the TV (menu: VR headset, the TV main page's first row) | VR on | next launch |
 | `ps5-fg-vr` | the VR screen size: `auto` (the window matches the game's field of view, also with no file), `auto0.9` / `auto1.1` (smaller / larger), or a number (a fixed half-width tangent) | `auto` | yes |
 | `ps5-fg-vr-ipd` | eye baseline in mm (`0` = flat image) | 63 | yes |
@@ -140,7 +141,8 @@ when frame generation loads.
 | `ps5-fg-patch-<id>-off` | present = that VR patch is not applied at a VR launch (ids: [VR patches](#vr-patches-applied-at-a-vr-launch)); the menu's Graphics and VR settings pages write them. Without VR, `ps5-fg-patch-<id>` switches one on | on at a VR launch | no (next launch) |
 | `ps5-fg-vr-eye-scale` | eye image size, 1.0 .. 1.5, read at the game's start (a menu change shows from the next start). Higher is sharper and costs GPU time and memory; a scale that does not fit steps down by 0.05 to the largest that does (1.40, 2688x3024 per eye, fit with and without Pro mode on 2026-12-10) | 1.40 | no |
 | `ps5-fg-vr-sharp` | sharpening, 0 .. 1 | 1.0 | yes |
-| `ps5-fg-vr-gamma` | headset brightness lift, 1 .. 2.5 | 1 | yes |
+| `ps5-fg-vr-brightness` | headset brightness lift, 1 .. 2.5, on the brightness alone (it was `ps5-fg-vr-gamma`, which is no longer read: it took the colour out) | 1 | yes |
+| `ps5-fg-vr-uihide-off` | present = the game's UI stays in its pictures and is filled in there. Without it the UI layer's descriptor is blanked in the frame's own tables, so the picture comes clean and the eye pass draws the whole UI; it checks itself and goes back to the fill if the UI is still there (VR log `ui apart:`) | absent | yes |
 | `ps5-fg-vr-warp` | lens matching | 1.3 | yes |
 | `ps5-fg-vr-edge-fade` | fade the window's edge to black over this many degrees | 3 | yes |
 | `ps5-fg-vr-hz` | `120` = the headset's 120 Hz mode (the game at 40 fps: over the GPU budget in busy places). On no menu page | 90 Hz | no (next VR start) |

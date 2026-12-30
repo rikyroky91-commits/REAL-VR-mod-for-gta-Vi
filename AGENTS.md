@@ -92,7 +92,9 @@ start the game with the headset on. VR and head tracking are on by default (sinc
 `ps5-fg-vr-head-off`).
 Payloads go to the console's ELF loader, typically `nc -w 3 <PS5_IP> 9021 < file.elf`, or through a payload manager.
 
-- **VR launch vs flat launch:** VR needs no `/data/vivr/ps5-fg-vr-off`, a PS VR2 on USB when the game starts, and the
+- **A headset switched on late** (2026-12-30): the VR patches go in at launch even without it, unless `ps5-fg-vr-need-hmd`
+  exists; Hmd2 is still called only once `ps5-fg-vr-hmd` says `1`.
+- **VR launch vs flat launch:** VR needs no `/data/vivr/ps5-fg-vr-off`, a PS VR2 on USB (see above), and the
   game marked as a PS VR2 app (`vr-enable.elf`; unmarked = flat with a notification, patches.inc gp_vr_launch). Without
   the headset the game launches flat: TV frame generation and the normal menu, no VR patches. Plugging the headset in
   mid-game starts VR, but the VR patches only go in at launch.
