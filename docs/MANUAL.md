@@ -266,7 +266,7 @@ All in `/data/truevr/`. Include them when you report a problem in this repo's [i
 
 - **VR off:** VR headset OFF on the menu's main page (on the TV), or create `/data/truevr/ps5-fg-vr-off`. Frame generation on the TV keeps
   working.
-- **Clear the PS VR2 bit:** create `/data/truevr/ps5-vi-vr/vr-disable`, then send `vr-enable.elf` again. The database
+- **Clear the PS VR2 bit:** create `/data/truevr/ps5-vi-vr/vr-disable`, then send `vr-enable-eu.elf` again. The database
   backup it made is in `/data/truevr/ps5-vi-vr/`.
 - **Remove everything:** delete `/data/truevr/`.
 

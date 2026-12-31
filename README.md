@@ -5,6 +5,7 @@
   <img src="https://img.shields.io/badge/Game-PPSA01547_%C2%B7_01.003.001-7b5cff?style=for-the-badge" alt="Game: PPSA01547, version 01.003.001">
   <img src="https://img.shields.io/badge/Firmware-14.42-7b5cff?style=for-the-badge" alt="PS5 firmware 14.42">
   <img src="https://img.shields.io/badge/Tested_on-PS5_Pro_only-ffb35c?style=for-the-badge" alt="Tested on PS5 Pro only">
+  <a href="https://buymeacoffee.com/rikyroky"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-Support-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000000" alt="Buy Me a Coffee"></a>
 </p>
 
 <h3 align="center">Step into Vice City. Reach for your gun, hold the wheel, throw the punch.</h3>
@@ -15,6 +16,8 @@
   <a href="#controls">Controls</a> ·
   <a href="#everything-in-the-mod">All features</a> ·
   <a href="docs/MANUAL.md">Manual</a> ·
+  <a href="#support">Support</a> ·
+  <a href="#disclaimer-liability-and-rights">Disclaimer</a> ·
   <a href="../../issues">Report a bug</a>
 </p>
 
@@ -73,6 +76,15 @@ two frames of a recording, because the console cannot record what the lenses sho
 | **Game** | GTA VI EU, `PPSA01547`, version `01.003.001`, your own copy. No game files are included here |
 | **Headset** | PS VR2 with its Sense controllers, room setup done |
 | **To start** | A DualSense: the game needs one to launch |
+
+> [!CAUTION]
+> **Read before installing — use entirely at your own risk.**
+> This is unofficial, experimental software for a **jailbroken PS5** running `kstuff`.
+> `vr-enable-eu.elf` modifies the console's system application database (`/system_data/priv/mms/appinfo.db`), and
+> `ps5-vi-vr-eu.elf` patches a running game in memory. It may cause crashes, corrupted saves, database issues, system
+> instability, voided warranty, or PSN account restrictions. **No warranty and no liability are accepted.** Only use it
+> with your own legally obtained copy of the game. See [Disclaimer, liability and rights](#disclaimer-liability-and-rights)
+> and the VR health & safety notice below before continuing.
 
 ## Install
 
@@ -220,17 +232,80 @@ unconfirmed, busy places can judder, and the game can crash now and then. More i
 GitHub Actions builds both files: run **Build PPSA01547 EU VR payloads**. For a local build see [BUILD.md](BUILD.md);
 the design is in [VR-DESIGN.md](VR-DESIGN.md).
 
-## Rights and credits
+## Support
 
-The code is under [GPL-3.0](LICENSE). The projects it uses are listed in [docs/CREDITS.md](docs/CREDITS.md).
+If you enjoy this project and want to support the time spent experimenting and tinkering on future ideas, you can buy
+me a coffee:
 
-The **TRUE VR** name, logo, icons, artwork and this page's text are not covered by that licence and may not be reused
-without written permission. Anyone redistributing the code, changed or not, must publish the source under the same
-licence, keep the notices and not present it as their own. The terms are in [NOTICE.md](NOTICE.md).
+<p align="center">
+  <a href="https://buymeacoffee.com/rikyroky"><img src="https://img.shields.io/badge/Buy_Me_a_Coffee-rikyroky-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000000" alt="Buy Me a Coffee — rikyroky"></a>
+</p>
 
-**Unofficial.** Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive or Sony Interactive
-Entertainment. Trademarks and game footage belong to their owners. The mod changes a running game on a modified console:
-it can crash, damage saves or put an account at risk. You use it at your own risk, without warranty.
+> **Voluntary support only.** All contributions are completely optional, non-refundable, and go solely toward supporting
+> independent development and research in free time. A donation does **not** purchase a product, license, service, early
+> access, or technical support, and does **not** guarantee future updates, bug fixes, compatibility, or any specific
+> feature. The source code and releases remain free under GPL-3.0 regardless of donations.
+
+## Disclaimer, liability and rights
+
+### No warranty and limitation of liability
+
+This software is provided **"AS IS"**, without warranty of any kind, express or implied, including but not limited to
+the warranties of merchantability, fitness for a particular purpose, stability, compatibility, or non-infringement, as
+set out in sections 15–17 of the [GNU General Public License v3.0](LICENSE).
+
+To the fullest extent permitted by applicable law, the author and contributors shall **not** be liable for any direct,
+indirect, incidental, special, exemplary, or consequential damages arising from the use of, inability to use, or
+modification of this software or its documentation — including, without limitation, console or hardware damage, bricking,
+system database (`appinfo.db`) corruption or loss of apps, game crashes, loss or corruption of save data, voided
+warranties, account bans or suspensions (including PSN), data loss, or personal injury. **You assume all risk and
+responsibility** for deciding whether to download, build, install, or run any file from this repository or its releases.
+
+### System modification & legal ownership
+
+- **No technical support obligation:** this is a hobby project shared as-is. Issues may be opened for bug reports, but
+  there is no guarantee of response, fixes, or updates.
+- **Jailbroken console & database edits:** `vr-enable-eu.elf` modifies `/system_data/priv/mms/appinfo.db` (it attempts a
+  backup to `/data/truevr/ps5-vi-vr/` first, which you should keep and verify yourself), and `ps5-vi-vr-eu.elf` patches
+  process memory at runtime. Do not use it if you are not comfortable recovering a modified console.
+- **Legitimate copy only:** this project does **not** include, distribute, or link to copyrighted game files (`eboot.bin`,
+  assets, updates), PlayStation firmware files, decryption keys, jailbreak tools, or third-party commercial binaries
+  (such as Lossless Scaling's `Lossless.dll`). You must own a legitimate copy of the game and any required software.
+- **Local compliance:** you are solely responsible for complying with the laws of your jurisdiction and any applicable
+  platform or software terms of service.
+
+### VR health and safety
+
+Playing a flat-screen game converted to VR with motion-vector frame generation, alternate-eye rendering, automatic
+camera switches, and motion controls can cause **motion sickness, nausea, dizziness, eye strain, headaches, or
+disorientation**. Stop immediately if you feel uncomfortable and take frequent breaks. Use a clear physical play area
+free of obstacles and breakable objects, especially when throwing punches or swinging your arms with Sense controllers.
+If you have a history of photosensitive seizures, epilepsy, or balance/heart conditions, consult a physician before using
+a VR headset. Do not let children or anyone unfamiliar with these risks use the mod without appropriate supervision.
+
+### Unofficial project, trademarks and takedowns
+
+**Unofficial, non-commercial, fan-made research project.** This repository is **not** affiliated with, sponsored by,
+endorsed by, or connected in any way to **Rockstar Games**, **Take-Two Interactive**, **Sony Interactive Entertainment**,
+or any other rightsholder. *Grand Theft Auto*, *GTA*, *GTA VI*, *Vice City*, *PlayStation*, *PS5*, *PS VR2*, *Sense*,
+and *DualSense* are trademarks or registered trademarks of their respective owners. Short gameplay clips and screenshots
+are shown solely to demonstrate the technical behavior of the mod; all rights in underlying game imagery belong to their
+respective owners.
+
+If you are a copyright or trademark owner (or authorized representative) and believe any content in this repository
+infringes your rights, please open an issue in this repository or contact the maintainer through GitHub so it can be
+promptly reviewed and removed.
+
+### License and credits
+
+The source code in this repository is licensed under [GPL-3.0](LICENSE). The projects and libraries it builds upon are
+listed in [docs/CREDITS.md](docs/CREDITS.md). Anyone redistributing the code or compiled binaries, changed or not, must
+comply with the GPL-3.0 (including providing the corresponding complete source code, preserving copyright/license
+notices, and marking modifications).
+
+The **TRUE VR** name, logo, icons, original artwork in `docs/img/` (excluding game imagery), and the text of this page
+are not covered by the code license and may not be reused without written permission. Full terms are in
+[NOTICE.md](NOTICE.md).
 
 ## Thanks
 

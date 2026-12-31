@@ -1,5 +1,8 @@
 # ps5-fg — frame generation for a PS5 game on a jailbroken PS5 (tester build)
 
+> [!NOTE]
+> **Legacy upstream documentation.** This file comes from the upstream `ps5-mvfg` project (`PPSA38500`, firmware `11.60` / `13.00`) and does **not** apply to the EU `PPSA01547` / firmware `14.42` TRUE VR builds. See the [root README](../README.md) and [docs/MANUAL.md](../docs/MANUAL.md) for current instructions and disclaimers.
+
 Experimental. It adds generated frames between the game's own frames, so the picture moves more smoothly.
 Two files, pick one per session:
 
