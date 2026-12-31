@@ -289,6 +289,7 @@ static inline int16_t ik_slot(const int16_t *b2s, uint32_t m_bones, uint32_t n_s
 
 static float g_ik_seen[2][4][3] = {}; /* for the log: per side, the index finger's first bones in the hand's space */
 static uint64_t g_ik_posed[2] = {}, g_ik_unposed[2] = {}, g_ik_again[2] = {};
+static float g_ik_sh_jump = 0.0f; /* for the log: the furthest a shoulder would have jumped in a frame, m */
 static float g_ik_bend[2] = {}, g_ik_roll[2] = {}; /* for the log: the most a wrist was asked for, degrees */
 
 /* An arm as the game posed it, kept before it is moved. When the game draws again without posing it anew, obj[] still
@@ -501,7 +502,7 @@ static bool ik_find_bore(uintptr_t skel, const float m[16], const float palm[3],
  * side toward `up` */
 static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t *b2s, const int16_t *par,
                          uint32_t m_bones, uint32_t n_slots, const float grip[3], const float fwd[3], const float up[3],
-                         const float shift[3])
+                         const float shift[3], const float *mp)
 {
     const int32_t bua = g_ik_c.ua[side], bfa = g_ik_c.fa[side], bh = g_ik_c.h[side];
     const int16_t sua = ik_slot(b2s, m_bones, n_slots, bua), sfa = ik_slot(b2s, m_bones, n_slots, bfa),
@@ -562,7 +563,14 @@ static bool ik_solve_arm(int side, ik_xform *local, ik_xform *obj, const int16_t
     s_side_t[side] = now;
     if (dt > 0.5f)
         s_side[side][0] = s_side[side][1] = s_side[side][2] = 0.0f; /* the arms were away: straight to the best place */
-    if (!ik_arm_solve(in, side, w_tgt, qh, &out, s_side[side], dt, shift))
+    /* kept in the world's axes: a ped that turns on the spot under a still hand does not take the elbow round */
+    float hold[3];
+    for (int r = 0; r < 3; r++)
+        hold[r] = ik_dot3(s_side[side], &mp[r * 4]);
+    const bool solved = ik_arm_solve(in, side, w_tgt, qh, &out, hold, dt, shift);
+    for (int c = 0; c < 3; c++)
+        s_side[side][c] = hold[0] * mp[c] + hold[1] * mp[4 + c] + hold[2] * mp[8 + c];
+    if (!solved)
         return false;
     g_ik_bend[side] = fmaxf(g_ik_bend[side], out.bend * 57.2958f);
     g_ik_roll[side] = fmaxf(g_ik_roll[side], fabsf(out.roll) * 57.2958f);
@@ -1215,6 +1223,43 @@ static void ik_apply_ped(uintptr_t ped)
             }
         }
     }
+    { /* and they glide there (ik_shoulder_follow), seen from the eyes in the world's axes */
+        static float s_sh[2][3] = {}, s_look[2] = {};
+        static bool s_have[2] = {};
+        const float cl = sqrtf(cam_frame[4] * cam_frame[4] + cam_frame[5] * cam_frame[5]);
+        const bool cut = on_dt <= 0.0f || on_dt >= 0.1f ||
+                         (cl > 0.3f && (s_look[0] * cam_frame[4] + s_look[1] * cam_frame[5]) / cl < 0.94f); /* a snap turn */
+        if (cl > 0.3f)
+            s_look[0] = cam_frame[4] / cl, s_look[1] = cam_frame[5] / cl;
+        for (int k = 0; k < 2; k++)
+        {
+            const int16_t su = ik_slot(b2s, m_bones, n_slots, g_ik_c.ua[k]);
+            if (seated || !want[k] || su < 0)
+            {
+                s_have[k] = false;
+                continue;
+            }
+            float o[3], w[3];
+            for (int i = 0; i < 3; i++)
+                o[i] = obj[su].pos[i] + shift[k][i] - H_obj[i];
+            for (int c = 0; c < 3; c++)
+                w[c] = o[0] * mp[c] + o[1] * mp[4 + c] + o[2] * mp[8 + c];
+            if (!s_have[k] || cut)
+                memcpy(s_sh[k], w, 12);
+            else
+            {
+                float d[3] = {w[0] - s_sh[k][0], w[1] - s_sh[k][1], w[2] - s_sh[k][2]};
+                g_ik_sh_jump = fmaxf(g_ik_sh_jump, sqrtf(ik_dot3(d, d)));
+                ik_shoulder_follow(s_sh[k], w, on_dt);
+            }
+            s_have[k] = true;
+            for (int i = 0; i < 3; i++)
+                shift[k][i] = H_obj[i] + ik_dot3(s_sh[k], &mp[i * 4]) - obj[su].pos[i];
+            const float n = sqrtf(ik_dot3(shift[k], shift[k]));
+            for (int i = 0; n > 0.35f && i < 3; i++)
+                shift[k][i] *= 0.35f / n;
+        }
+    }
     for (int k = 1; k >= 0; k--) /* the right one first: the left may hold on to what it holds */
     {
         if (!want[k])
@@ -1255,7 +1300,7 @@ static void ik_apply_ped(uintptr_t ped)
         }
         const float *const w_obj = want_w[k];
         dbg_tgt[k][0] = w_obj[0], dbg_tgt[k][1] = w_obj[1], dbg_tgt[k][2] = w_obj[2];
-        if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, want_f[k], want_u[k], shift[k]))
+        if (ik_solve_arm(k, local, obj, b2s, par, m_bones, n_slots, w_obj, want_f[k], want_u[k], shift[k], mp))
         {
             if (k == 0 ? s_on <= 0.0f && !g_sense_prop : g_sense_armed == 0 && !g_ik_held && !g_sense_prop)
             {
@@ -1410,6 +1455,8 @@ static void ik_log(void)
          (double)g_ik_seen[1][2][0], (double)g_ik_seen[1][2][1], (double)g_ik_seen[1][2][2],
          (double)g_ik_seen[1][3][0], (double)g_ik_seen[1][3][1], (double)g_ik_seen[1][3][2],
          (double)g_ik_bend[0], (double)g_ik_roll[0], (double)g_ik_bend[1], (double)g_ik_roll[1], n.calls, n.near2m);
+    flog(VR_LOG, "ik: shoulders: the game's stance put one up to %.1f cm from where it was drawn\n", (double)g_ik_sh_jump * 100.0);
+    g_ik_sh_jump = 0.0f;
     g_ik_bend[0] = g_ik_bend[1] = g_ik_roll[0] = g_ik_roll[1] = 0.0f;
     flog(VR_LOG, " | held %#llx (armed %d, taken %u times) drawn %llu, its axes along the fingers %.2f %.2f %.2f",
          (unsigned long long)g_ik_held, (int)g_sense_armed, g_ik_held_new, (unsigned long long)g_ik_held_draws,

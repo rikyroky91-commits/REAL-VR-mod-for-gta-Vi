@@ -220,7 +220,7 @@ static inline bool ik_object_axis(const float m[16], const float hand_w[4], cons
 }
 
 #define IK_ELBOW_PICK 6.0f  /* how sharply the more natural elbow wins */
-#define IK_ELBOW_RATE 5.0f  /* radians a second round the shoulder - wrist line */
+#define IK_ELBOW_RATE 3.5f  /* radians a second round the shoulder - wrist line */
 #define IK_CLAV_REACH 0.12f /* m: how far the shoulder follows a hand past the arm's length */
 
 struct ik_arm_pose
@@ -277,6 +277,18 @@ static inline bool ik_elbow_at(const ik_arm_pose &in, const float d1[3], const f
             v = -v;
     r->bend = 2.0f * atan2f(sqrtf(ik_dot3(r->sw, r->sw)), r->sw[3]);
     return true;
+}
+/* a shoulder's place led to `at`, never there at once: the game's stance changes from one frame to the next, and with the
+ * hand still the whole forearm jumped 8 cm in the picture, near the eyes (console video 2026-12-31) - the pictures made
+ * between two such frames show two arms. Both in axes that do not turn with the ped; dt in seconds */
+#define IK_SHOULDER_TAU 0.12f  /* s */
+#define IK_SHOULDER_RATE 0.60f /* m/s at most */
+static inline void ik_shoulder_follow(float held[3], const float at[3], float dt)
+{
+    float v[3] = {at[0] - held[0], at[1] - held[1], at[2] - held[2]};
+    const float n = ik_norm3(v), go = fminf(n * (1.0f - expf(-dt / IK_SHOULDER_TAU)), IK_SHOULDER_RATE * dt);
+    for (int i = 0; i < 3; i++)
+        held[i] += v[i] * go;
 }
 static inline bool ik_arm_solve(const ik_arm_pose &in, int side, const float tgt[3], const float q_hand[4], ik_arm_pose *out,
                                 float *held = nullptr, float dt = 0.0f, const float *shift = nullptr)

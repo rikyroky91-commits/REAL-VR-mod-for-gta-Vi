@@ -284,7 +284,7 @@ static volatile float g_vr_comfort_thr = 0.0f; /* radians/s; 0 = off */
  * 2026-12-06: "add a slight delay when getting out of cars, so i stay in first person a bit longer"). Seconds, 0 .. 4;
  * on foot before then: the whole exit in first person. Live */
 #define VR_CAR_EXIT_DELAY_FLAG TRUEVR_DIR "ps5-fg-vr-car-exit-delay"
-#define VR_CAR_EXIT_DELAY_DEFAULT 1.0f
+#define VR_CAR_EXIT_DELAY_DEFAULT 0.0f /* the owner of this one, 2026-12-31: third person for every scripted moment, at once */
 static volatile float g_vr_car_exit_delay = VR_CAR_EXIT_DELAY_DEFAULT;
 static float g_vr_cf_yaw = 0.0f, g_vr_cf_pitch = 0.0f; /* game thread */
 static uint32_t g_vr_cf_time = 0;

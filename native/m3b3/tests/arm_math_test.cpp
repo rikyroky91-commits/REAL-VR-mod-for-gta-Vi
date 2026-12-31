@@ -955,6 +955,28 @@ static void glide()
     CHECK(most < 0.02f, "the elbow jumped %.1f mm on a hand's step of two", most * 1000);
     printf("elbow: %.1f mm at most a step\n", most * 1000);
 }
+static void shoulder()
+{ /* the hand still, the game's stance changing at once: the forearm goes over in small steps, and gets there */
+    const ik_arm_pose in = {{0.18f, 0, 0.5f}, {0.2f, 0.1f, 0.23f}, {0.2f, 0.33f, 0.15f}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}, 0};
+    const float t[3] = {0.1f, 0.38f, 0.35f}, q[4] = {0, 0, 0, 1};
+    for (int eased = 0; eased < 2; eased++)
+    {
+        ik_arm_pose o, was = in;
+        float most = 0, slip = 0, held[3] = {}, sh[3] = {};
+        for (int i = 0; i < 90; i++)
+        { /* 30 frames a second; 16 cm at the 30th */
+            const float to[3] = {i < 30 ? 0.0f : -0.10f, i < 30 ? 0.0f : -0.12f, 0.0f};
+            if (eased) ik_shoulder_follow(sh, to, 1.0f / 30.0f);
+            else memcpy(sh, to, 12);
+            if (!ik_arm_solve(in, 1, t, q, &o, held, 1.0f / 30.0f, sh)) { CHECK(false, "no arm"); return; }
+            if (i > 20) most = fmaxf(most, dist(o.e, was.e)), slip = fmaxf(slip, dist(o.w, was.w));
+            was = o;
+        }
+        const float end[3] = {-0.10f, -0.12f, 0.0f};
+        printf("stance: the elbow %.1f mm at most a frame, the wrist %.2f (%s)\n", most * 1000, slip * 1000, eased ? "eased" : "at once");
+        if (eased) CHECK(most < 0.03f && slip < 0.001f && dist(sh, end) < 0.005f, "elbow %.1f mm, wrist %.1f, %.1f mm short", most * 1000, slip * 1000, dist(sh, end) * 1000);
+    }
+}
 static void solver()
 { /* any target at all: finite, bones whole, the shoulder within its reach, no jump between neighbours */
     ik_arm_pose in = {{0.18f, 0, 0.5f}, {0.2f, 0.1f, 0.23f}, {0.2f, 0.33f, 0.15f}, {0, 0, 0, 1}, {0, 0, 0, 1}, {0, 0, 0, 1}};
@@ -1111,6 +1133,7 @@ int main()
 {
     solver();
     glide();
+    shoulder();
     world(0);
     gestures();
     recentre();

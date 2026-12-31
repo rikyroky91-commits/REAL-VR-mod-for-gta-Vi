@@ -218,7 +218,14 @@ void main()
         const vec2 c = vec2(o) + 0.5, stay = head_on() ? head_map(pc.q_ab, c, vec2(pc.rw, pc.rh)) : c;
         const ivec2 g = ivec2(floor(c + m_out)), h = ivec2(floor(stay));
         const bool g_in = all(greaterThanEqual(g, ivec2(0))) && all(lessThanEqual(g, lim));
-        const float zg = g_in ? uintBitsToFloat(snap.px[pb + uint(g.y) * MAX_RW + uint(g.x)].y) : 0.0;
+        /* the texels round it too: at an outline the frame's jitter alone puts the end a texel off, and a rim taken for
+         * still was left behind as a thin line of the hand (2026-12-31) */
+        float zg = 0.0;
+        for (int k = 0; k < 9 && g_in; ++k)
+        {
+            const ivec2 n = clamp(g + ivec2(k % 3 - 1, k / 3 - 1), ivec2(0), lim);
+            zg = max(zg, uintBitsToFloat(snap.px[pb + uint(n.y) * MAX_RW + uint(n.x)].y));
+        }
         if (zg < 0.6 * z_own_out && all(greaterThanEqual(h, ivec2(0))) && all(lessThanEqual(h, lim)))
         {
             const float zh = uintBitsToFloat(snap.px[pb + uint(h.y) * MAX_RW + uint(h.x)].y);
@@ -519,6 +526,21 @@ bool a_shows_c(ivec2 o, vec2 m_r, float depth, uint prev_slot, vec2 S2, vec2 lim
     const float pad = zP < 1.2 ? 0.12 : 1.0;
     return zA > zP * 0.97 - 0.05 && zA < zP * 1.3 + pad;
 }
+/* does the frame in `slot` show at q (4K px) something no nearer than zP, its neighbours too? The colour's soft edge
+ * reaches a texel past the depth's */
+bool behind_at(uint slot, vec2 q, float zP, vec2 S2, vec2 lim, ivec2 rlim)
+{
+    if (any(lessThan(q, vec2(0.0))) || any(greaterThanEqual(q, lim)))
+        return false;
+    const ivec2 r = ivec2(q / S2);
+    float d = 0.0;
+    for (int k = 0; k < 5; ++k)
+    {
+        const ivec2 n = clamp(r + ivec2(k == 1 ? 1 : (k == 2 ? -1 : 0), k == 3 ? 1 : (k == 4 ? -1 : 0)), ivec2(0), rlim);
+        d = max(d, uintBitsToFloat(snap.px[slot * RN + uint(n.y) * MAX_RW + uint(n.x)].y));
+    }
+    return metres(d) > zP * 0.80 - 0.03;
+}
 #if PASS == 7
 void main()
 {
@@ -749,6 +771,30 @@ void main()
         wA = panelA ? 0.0 : 1.0;
     both_vis = both_vis && !panelA && !panelB;
     vec4 o = cA * wA + cB * (1.0 - wA);
+    /* A place behind near things that neither frame shows, the gap between a gun's magazine and the arm as the head
+     * turns: the sample was the magazine itself, a second one floating in the gap (owner 2026-12-31: "ghosting, above all
+     * near"; the same on the PC with these shaders). What is behind, from the closest place either frame shows it */
+    if (no_hud() && !both_vis && prev_ok)
+    {
+        const float zP = metres(v.z);
+        const uint cur_slot = slot_of(pc.seq);
+        const bool okA = behind_at(prev_slot, qA, zP, S2, lim, rlim), okB = behind_at(cur_slot, qB, zP, S2, lim, rlim);
+        if (okA != okB)
+            o = okA ? cA : cB;
+        else if (!okA)
+        {
+            bool got = false;
+            for (int k = 0; k < 48 && !got; ++k)
+            {
+                const float a = float(k & 7) * 0.78539816, rad = float(6 << (k >> 3));
+                const vec2 off = vec2(cos(a), sin(a)) * rad;
+                if (behind_at(prev_slot, qA + off, zP, S2, lim, rlim))
+                    o = bilinear(frameA, qA + off, fsz), got = true;
+                else if (behind_at(cur_slot, qB + off, zP, S2, lim, rlim))
+                    o = bilinear(frameB, qB + off, fsz), got = true;
+            }
+        }
+    }
 
     /* Screen-space HUD and stationary shadow consistency.
      * In HDR10 ST.2084 PQ, 5..250 nits spans ~0.33 of [0,1], so scale PQ differences by 2.15x
