@@ -77,7 +77,7 @@ static uint64_t g_vr_aim_until = 0, g_vr_snap_req_tsc = 0, g_vr_ik_applied = 0, 
 static int g_vr_snap_req = 0;
 static volatile float g_vr_aim_dist = 15.0f;
 #include "../sense_out.inc"
-static uint32_t g_vr_recenter_w = 0, g_hotas_recenter_w = 0;
+static uint32_t g_vr_recenter_w = 0, g_hotas_recenter_w = 0, g_vr_seat_fp_w = 0;
 static volatile bool g_sense_drawing = false;
 static int g_ds_mode = 0, g_vib_rc = 0, g_vib_got[2] = {-1, -1}, g_fx_got[2] = {-1, -1}, g_vib_calls = 0;
 extern "C" {
@@ -487,7 +487,12 @@ static void driving()
     { const float lap[2][3] = {{-0.13f, -0.55f, -0.24f}, {0.13f, -0.58f, -0.25f}}; memcpy(g_c, lap, sizeof(lap)), place(); }
     go(120);
     CHECK(go(1) == 0 && !g_sense_wheel_hands, "the lap steers: %d", go(1));
-    CHECK(g_sense_wheel_drawn == 3, "hands in the lap are drawn on the wheel: %u", (unsigned)g_sense_wheel_drawn);
+    CHECK(!g_sense_wheel_drawn, "hands taken off the wheel stay on it: %u", (unsigned)g_sense_wheel_drawn);
+    { /* and hands at ease in front, as they were all through the drive of 2026-12-31, do not take it again */
+        const float ease[2][3] = {{-0.13f, -0.38f, -0.24f}, {0.13f, -0.38f, -0.25f}};
+        memcpy(g_c, ease, sizeof(ease)), place(), go(200);
+        CHECK(!g_sense_wheel_hands && !g_sense_wheel_drawn, "hands at ease took the wheel: %u, drawn %u", (unsigned)g_sense_wheel_hands, (unsigned)g_sense_wheel_drawn);
+    }
     rim(0, 3), go(5), btn(0, SB_L1), btn(1, SB_R1);
     CHECK(abs(go(10)) < 2 && d.b == 0, "straight: %d, %#x", go(1), d.b);
     rim(0.6f, 3);
@@ -868,6 +873,23 @@ static void weapon()
         slips = 0.0f;
         for (int i = 0; i < 20; i++) frame(++n);
     }
+    { /* standing with it lowered it lies 10.7 cm from the palm (console 2026-12-31): still the gun in the hand, and there again
+       * after it was out of it; not once it was put away by its holster */
+        slips = 0.105f, wait();
+        CHECK(g_ik_held == g_gun && g_sense_armed == 1, "lowered: held %#llx, armed %d", (unsigned long long)g_ik_held, (int)g_sense_armed);
+        ik_obj_to_world((float *)(g_ped + 0x40), g_obj[RPH].pos, palm);
+        CHECK(dist(g_drawn + 12, palm) < 0.012f, "lowered: drawn %.1f mm off its hold", dist(g_drawn + 12, palm) * 1000);
+        slips = 0.6f, wait();
+        CHECK(!g_ik_held, "60 cm away it is still held");
+        slips = 0.105f;
+        for (int i = 0; i < 12; i++) frame(++n);
+        CHECK(g_ik_held == g_gun && g_sense_armed == 1, "lowered again: held %#llx", (unsigned long long)g_ik_held);
+        slips = 0.6f, wait(), g_sense_stow_t = tsc(), slips = 0.105f;
+        for (int i = 0; i < 12; i++) frame(++n);
+        CHECK(!g_ik_held, "put away, and taken for held");
+        g_sense_stow_t = 0, slips = 0.0f;
+        for (int i = 0; i < 20; i++) frame(++n);
+    }
     { /* the laser leaves the muzzle: 21 cm down the barrel, 4 over it, on the gun as drawn (its slide's bone is nearer) */
         frame(++n);
         sense_aim_snap sa;
@@ -962,7 +984,18 @@ static void recentre()
     for (int i = 0; i < 20; i++) g_c[0][1] += 0.006f, g_c[1][1] -= 0.006f, place(), step();
     CHECK(g_sense_wheel_hands == 3 && g_out[4] > 170, "turned right: %d", g_out[4]);
     at(1, 0.6f, -0.1f, -0.2f), still(60, nullptr);
-    CHECK(!g_sense_wheel_hands, "a hand gone still drives: %u", (unsigned)g_sense_wheel_hands);
+    CHECK(g_sense_wheel_hands == 1 && g_sense_wheel_drawn == 1, "one hand taken away: %u, drawn %u", (unsigned)g_sense_wheel_hands, (unsigned)g_sense_wheel_drawn);
+    CHECK(g_out[4] > 150, "the other one does not steer on: %d", g_out[4]);
+    at(1, 0.23f, -0.45f, -0.25f), still(60, nullptr); /* back on the rim, open */
+    CHECK(g_sense_wheel_hands == 3, "laid back on the wheel: %u", (unsigned)g_sense_wheel_hands);
+    for (int k = 0; k < 2; k++) at(k, k ? 0.45f : -0.45f, -0.15f, -0.45f);
+    still(60, nullptr);
+    CHECK(!g_sense_wheel_hands && !g_sense_wheel_drawn && g_out[4] == 128, "both off: %u, drawn %u, wheel %d", (unsigned)g_sense_wheel_hands, (unsigned)g_sense_wheel_drawn, g_out[4]);
+    /* sitting down: they are drawn on it from the start, and hold it once first person is there */
+    g_seated = false, g_kind = -1, rest(), g_seated = true, g_kind = 0, still(20, nullptr);
+    CHECK(g_sense_wheel_drawn == 3 && !g_sense_wheel_hands, "sat down: drawn %u, hands %u", (unsigned)g_sense_wheel_drawn, (unsigned)g_sense_wheel_hands);
+    g_vr_seat_fp_w++, still(5, nullptr);
+    CHECK(g_sense_wheel_hands == 3, "first person in the seat: %u", (unsigned)g_sense_wheel_hands);
     g_seated = false, g_kind = -1, rest();
 }
 /* the fingers shut into the palm and open ahead, either hand, whatever pose the game had them in; no bone gets longer */

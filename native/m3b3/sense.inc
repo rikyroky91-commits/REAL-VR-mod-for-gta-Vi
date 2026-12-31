@@ -86,6 +86,7 @@ extern "C" int32_t scePadVrControllerReadState(int32_t handle, void *data);
 
 /* Updated by menu.inc so sense_hands_fill and sense_tick know if the floating VR menu is open. */
 static volatile bool g_sense_menu_open = false;
+static volatile uint64_t g_sense_stow_t = 0; /* tsc: the weapon last put away by its holster (ik.inc forgets it) */
 static volatile int g_sense_armed = -1;        /* ik.inc: 1 the right hand holds a weapon, 0 it does not, -1 not known */
 static volatile uint32_t g_sense_did[6] = {}; /* for the log: punches left, right; grabs; the wheel by grips, by open hands; reloads */
 static volatile uint32_t g_sense_drew[5] = {}; /* for the log: from the holsters */
@@ -860,82 +861,112 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
      * comes or goes takes the wheel over as it stands; both off, it runs back to the middle. */
     const bool wheel_on = !menu_open && seated_now && veh_kind == 0 && have_head && !sw_on(SENSE_WHEEL_OFF_FLAG);
     uint32_t by = 0;
-    static bool s_open = false; /* two open hands on the wheel */
-    static uint64_t s_open_t = 0, s_stick_t = 0;
+    /* THE RIM: a circle in the room, taken from where both hands are, open or shut - on recentring in the seat, as first
+     * person comes to it (vr.inc g_vr_seat_fp_w), or with both held up in front as on a wheel (s_level: level is then
+     * straight ahead). EACH HAND LEAVES IT BY ITSELF, pulled off the circle, and is the player's own again; laid back on it, or
+     * its grip shut at it, it holds. Until 2026-12-31 both stayed on until one was 45 cm away, and hands at ease in front took
+     * the wheel again and again: "I could not get them off the wheel" (owner) */
+    static uint32_t s_rim = 0;                /* the hands on it */
+    static bool s_rim_at = false, s_level = false, s_left = false; /* there is one; as above; a hand has left it */
+    static float s_rim_hub[3] = {}, s_rim_n[3] = {}, s_rim_r[2] = {};
+    static uint64_t s_rim_t[2] = {}, s_up_t = 0, s_stick_t = 0, s_take_t = 0;
+    static bool s_take = false, s_had = false; /* asked for; held since sitting down, by whichever way */
     if (s.ok[0] && (abs((int)s.stick[0][0] - 128) > 40 || abs((int)s.stick[0][1] - 128) > 40))
         s_stick_t = now_tsc;
-    if (wheel_on && aim.ok[0] && aim.ok[1] && !l1_held && !r1_held && !(s_stick_t && TSC_NS(s_stick_t, now_tsc) < 1000000000ull))
-    { /* both up in front, a wheel's width apart; in the lap (0.50 m under the eyes and lower) they rest. In for a quarter
-       * second, out for a fifth: a turned wheel brings them over each other */
-        const float dx = aim.c[1][0] - aim.c[0][0], dy = aim.c[1][1] - aim.c[0][1], dz = aim.c[1][2] - aim.c[0][2];
-        const float apart = sqrtf(dx * dx + dy * dy), y = 0.5f * (aim.c[0][1] + aim.c[1][1]), near_z = s_open ? -0.12f : -0.18f;
-        const bool at = aim.c[0][2] < near_z && aim.c[1][2] < near_z && y < 0.05f && y > (s_open ? -0.50f : -0.44f) &&
-                        fabsf(dz) < (s_open ? 0.30f : 0.18f) && apart > (s_open ? 0.10f : 0.14f) &&
-                        apart < (s_open ? 0.72f : 0.62f) && (s_open || dx > 0.12f);
-        if (at == s_open)
-            s_open_t = now_tsc;
-        else if (TSC_NS(s_open_t, now_tsc) > (s_open ? 200000000ull : 250000000ull))
-            s_open = at, s_open_t = now_tsc;
-    }
-    else
-        s_open = false, s_open_t = now_tsc;
-    /* RECENTRED IN THE DRIVER'S SEAT: both hands go to the wheel by themselves (owner 2026-12-30) and it turns from where
-     * they are, open or shut, wherever that is; until one goes further from between them than a wheel's rim, or both rest */
-    static int s_auto = 0; /* 1 asked for, 2 on it */
     static uint32_t s_rec = 0;
     static bool s_rec_known = false;
-    static uint64_t s_auto_t = 0;
-    static float s_auto_hub[3] = {};
-    const uint32_t rec = __atomic_load_n(&g_vr_recenter_w, __ATOMIC_ACQUIRE) + __atomic_load_n(&g_hotas_recenter_w, __ATOMIC_ACQUIRE);
+    const uint32_t rec = __atomic_load_n(&g_vr_recenter_w, __ATOMIC_ACQUIRE) + __atomic_load_n(&g_hotas_recenter_w, __ATOMIC_ACQUIRE) +
+                         __atomic_load_n(&g_vr_seat_fp_w, __ATOMIC_ACQUIRE);
     if (s_rec_known && rec != s_rec && wheel_on)
-        s_auto = 1, s_auto_t = now_tsc;
+        s_take = true, s_take_t = now_tsc;
     s_rec = rec, s_rec_known = true;
-    if (!wheel_on || (s_auto == 1 && TSC_NS(s_auto_t, now_tsc) > 5000000000ull))
-        s_auto = 0;
-    if (s_auto == 1 && aim.ok[0] && aim.ok[1])
-    {
-        for (int i = 0; i < 3; i++)
-            s_auto_hub[i] = 0.5f * (aim.pt[0][i] + aim.pt[1][i]);
-        s_auto = 2, s_auto_t = now_tsc, s_wheel_by = 0;
+    if (!wheel_on)
+        s_rim = 0, s_rim_at = s_level = s_left = s_take = s_had = false;
+    if (s_take && TSC_NS(s_take_t, now_tsc) > 5000000000ull)
+        s_take = false;
+    bool up = false;
+    if (wheel_on && !s_rim && !s_take && aim.ok[0] && aim.ok[1] && !l1_held && !r1_held &&
+        !(s_stick_t && TSC_NS(s_stick_t, now_tsc) < 1000000000ull))
+    { /* both up in front, a wheel's width apart; in the lap (0.50 m under the eyes and lower) they rest. For a quarter of a
+       * second; once they have left the wheel, held up higher and further out, and for twice as long */
+        const float dx = aim.c[1][0] - aim.c[0][0], dy = aim.c[1][1] - aim.c[0][1], dz = aim.c[1][2] - aim.c[0][2];
+        const float apart = sqrtf(dx * dx + dy * dy), y = 0.5f * (aim.c[0][1] + aim.c[1][1]), z = s_left ? -0.28f : -0.18f;
+        up = aim.c[0][2] < z && aim.c[1][2] < z && y < 0.05f && y > (s_left ? -0.34f : -0.44f) && fabsf(dz) < 0.18f &&
+             apart > 0.14f && apart < 0.62f && dx > 0.12f;
     }
-    if (s_auto == 2)
+    if (!up)
+        s_up_t = now_tsc;
+    const bool lifted = up && TSC_NS(s_up_t, now_tsc) > (s_left ? 500000000ull : 250000000ull);
+    if ((s_take || lifted) && aim.ok[0] && aim.ok[1])
     {
-        bool near = true;
+        float right[3];
+        level_axes(right, s_rim_n);
+        float a[3] = {aim.pt[1][0] - aim.pt[0][0], 0.0f, aim.pt[1][2] - aim.pt[0][2]};
+        const float l = sqrtf(a[0] * a[0] + a[2] * a[2]);
+        if (l > 0.08f)
+            s_rim_n[0] = a[2] / l, s_rim_n[1] = 0.0f, s_rim_n[2] = -a[0] / l;
+        for (int i = 0; i < 3; i++)
+            s_rim_hub[i] = 0.5f * (aim.pt[0][i] + aim.pt[1][i]);
+        s_level = !s_take, s_take = false;
+        s_rim = 3u, s_rim_at = true, s_wheel_by = 0;
+        s_rim_t[0] = s_rim_t[1] = now_tsc;
         for (int k = 0; k < 2; k++)
         {
-            const float d[3] = {aim.pt[k][0] - s_auto_hub[0], aim.pt[k][1] - s_auto_hub[1], aim.pt[k][2] - s_auto_hub[2]};
-            near = near && aim.ok[k] && d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.45f * 0.45f;
+            const float d[3] = {aim.pt[k][0] - s_rim_hub[0], aim.pt[k][1] - s_rim_hub[1], aim.pt[k][2] - s_rim_hub[2]};
+            s_rim_r[k] = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         }
-        if (near)
-            s_auto_t = now_tsc;
-        else if (TSC_NS(s_auto_t, now_tsc) > 350000000ull)
-            s_auto = 0;
     }
-    if (s_auto == 2)
-        s_open = false, by = aim.ok[0] && aim.ok[1] ? 3u : s_wheel_by;
-    else if (s_open)
-        by = 3u;
-    else if (wheel_on)
+    uint32_t loose = 0; /* on their way off it: they do not turn it any more */
+    for (int k = 0; k < 2; k++)
+    {
+        const bool on = s_rim >> k & 1u;
+        if (!s_rim_at || !aim.ok[k])
+        {
+            s_rim_t[k] = now_tsc;
+            continue;
+        }
+        /* off the circle: along the column, and in or out; let go of at 16 cm for 0.15 s, held again within 8 for 0.25 */
+        const float d[3] = {aim.pt[k][0] - s_rim_hub[0], aim.pt[k][1] - s_rim_hub[1], aim.pt[k][2] - s_rim_hub[2]};
+        const float n = d[0] * s_rim_n[0] + d[1] * s_rim_n[1] + d[2] * s_rim_n[2];
+        const float r = sqrtf(fmaxf(0.0f, d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - n * n)) - s_rim_r[k];
+        const float off = sqrtf(n * n + r * r);
+        const bool grip = k ? r1_held : l1_held;
+        if (on ? off < 0.16f : off > 0.08f || grip)
+            s_rim_t[k] = now_tsc;
+        else if (TSC_NS(s_rim_t[k], now_tsc) > (on ? 150000000ull : 250000000ull))
+        {
+            s_rim ^= 1u << k, s_rim_t[k] = now_tsc;
+            s_left = true;
+            sense_haptic_pulse(k, on ? 15 : 35, 110, 30);
+        }
+        if ((s_rim >> k & 1u) && off > 0.10f)
+            loose |= 1u << k;
+    }
+    const uint32_t steer = s_rim & ~loose ? s_rim & ~loose : s_rim;
+    if (wheel_on)
     {
         const bool edge[2] = {l1_edge, r1_edge}, held[2] = {l1_held, r1_held};
         for (int k = 0; k < 2; k++)
         {
             const float side = k ? aim.c[k][0] : -aim.c[k][0]; /* to its own side */
-            if (aim.ok[k] && held[k] &&
-                ((s_wheel_by >> k & 1u) ||
+            if (aim.ok[k] && ((steer >> k & 1u) ||
+                (held[k] && !(s_rim >> k & 1u) &&
+                 ((s_wheel_by >> k & 1u) ||
                  (edge[k] && aim.c[k][2] < -0.16f && aim.c[k][2] > -0.70f && aim.c[k][1] < 0.02f && aim.c[k][1] > -0.55f &&
-                  side < 0.30f && side > -0.12f)))
+                  side < 0.30f && side > -0.12f)))))
                 by |= 1u << k;
         }
     }
+    s_had = s_had || by;
+    const bool level = s_level && s_rim == 3u && by == 3u;
     if (by)
     {
         if (by != s_wheel_by)
         {
             for (int k = 0; k < 2; k++)
                 if (by & ~s_wheel_by & (1u << k))
-                    took(k), sense_haptic_pulse(k, 35, 110, 40);
-            __atomic_add_fetch(&g_sense_did[s_open ? 4 : 3], 1u, __ATOMIC_RELAXED);
+                    took(k), sense_haptic_pulse(k, s_rim >> k & 1u ? 0 : 35, 110, 40);
+            __atomic_add_fetch(&g_sense_did[s_rim ? 4 : 3], 1u, __ATOMIC_RELAXED);
             s_wheel_base = s_wheel_by ? s_wheel_now : 0.0f;
             float ahead[3];
             level_axes(s_wheel_ax, ahead);
@@ -966,7 +997,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         const float theta = atan2f(-d[1], d[0] * s_wheel_ax[0] + d[2] * s_wheel_ax[2]);
         if (by != s_wheel_by)
             s_wheel_ref = theta;
-        if (s_open) /* open hands have no grip to slip: level is straight ahead, always */
+        if (level) /* open hands have no grip to slip: level is straight ahead, always */
             s_wheel_ref = s_wheel_base = 0.0f;
         float turn = theta - s_wheel_ref;
         if (turn > 3.14159265f)
@@ -974,7 +1005,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
         else if (turn < -3.14159265f)
             turn += 6.2831853f;
         s_wheel_now = fmaxf(-1.6f, fminf(1.6f, s_wheel_base + turn));
-        const float dz = s_open ? 0.10f : 0.05f; /* 3 degrees; 6 with open hands, which are never quite level */
+        const float dz = level ? 0.10f : 0.05f; /* 3 degrees; 6 with open hands, which are never quite level */
         const float a = fabsf(s_wheel_now) < dz ? 0.0f : s_wheel_now > 0.0f ? s_wheel_now - dz : s_wheel_now + dz;
         wheel_x = (uint8_t)(128 + (int)lroundf(fmaxf(-1.0f, fminf(1.0f, a / SENSE_WHEEL_FULL)) * 127.0f));
         wheel_steer = true;
@@ -983,7 +1014,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
     if (!menu_open && seated_now && veh_kind == 0 && gestures_on && have_aim)
     {
         /* Left-door exit vehicle (△) */
-        if (!by && !r1_held && l1_edge && aim.ok[0] && aim.c[0][0] < -0.32f && aim.c[0][2] < -0.08f && now_tsc >= s_cd_door)
+        if (!(by & 1u) && !r1_held && l1_edge && aim.ok[0] && aim.c[0][0] < -0.32f && aim.c[0][2] < -0.08f && now_tsc >= s_cd_door)
         {
             s_pulse_triangle = now_tsc + NS_TO_TSC(120000000ull);
             s_cd_door = now_tsc + NS_TO_TSC(1000000000ull);
@@ -1045,22 +1076,10 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
        * goes where that hand's gun points (the triggers are the pedals there) */
         const uint32_t held = wheel_steer ? by : fstick_steer ? 2u : 0u;
         g_sense_wheel_hands = held;
-        /* THE HANDS AS DRAWN: a hand with nothing to do in a car stays on the wheel in the game's own animation, also while
-         * the real one lies in the lap or on the knee (the owner steers with one hand: the other hung beside the wheel all the
-         * way, console 2026-12-30). It leaves for a grip shut off the wheel - the gun, the door, the loadout -, or held up or
-         * out of the driver's reach; back after half a second at rest */
-        static uint64_t s_busy[2] = {};
-        uint32_t rest = 0;
-        for (int k = 0; k < 2; k++)
-        {
-            const float *const c = aim.c[k];
-            const bool grip = k ? r1_held : l1_held;
-            if (!(held >> k & 1u) && aim.ok[k] && (grip || c[1] > -0.06f || (k ? c[0] : -c[0]) > 0.46f || c[2] < -0.62f))
-                s_busy[k] = now_tsc;
-            if (seated_now && veh_kind == 0 && !(s_busy[k] && TSC_NS(s_busy[k], now_tsc) < 500000000ull))
-                rest |= 1u << k;
-        }
-        g_sense_wheel_drawn = rest | held;
+        /* THE HANDS AS DRAWN: on the wheel in the game's own animation those that hold it, and both until they first take it
+         * (sitting down); one that has left it is where the player has it */
+        const uint32_t before = seated_now && veh_kind == 0 && !s_had ? (l1_held ? 0u : 1u) | (r1_held ? 0u : 2u) : 0u;
+        g_sense_wheel_drawn = before | held | s_rim;
         car_aim = grips && seated_now && veh_kind == 0 && aim.ok[1] && r1_held && !(held & 2u) && !s_grip_t[1] && !s_holster;
         if (grips && seated_now && aim.ok[1] && r1_held && !(held & 2u) && !s_holster)
             __atomic_store_n(&g_vr_aim_until, now_tsc + NS_TO_TSC(500000000ull), __ATOMIC_RELAXED);
@@ -1127,7 +1146,7 @@ static void sense_apply(int32_t rc, uint8_t *d, bool menu_open)
                 const uint64_t since = s_from_t ? TSC_NS(s_from_t, now_tsc) : ~0ull;
                 __atomic_add_fetch(&g_sense_drew[id], 1u, __ATOMIC_RELAXED);
                 if (ours && since > (id == 1 ? 2500000000ull : 700000000ull))
-                    s_pulse_grip[0] = now_tsc + NS_TO_TSC(110000000ull), s_from = -1; /* a tap of L1: put away */
+                    s_pulse_grip[0] = now_tsc + NS_TO_TSC(110000000ull), s_from = -1, g_sense_stow_t = now_tsc; /* a tap of L1: put away */
                 else
                 {
                     s_other = ours && id == 1 && !s_other;
@@ -1596,7 +1615,14 @@ static void sense_hands_fill(uint32_t *w, const vr_pose &render, uint64_t at_us)
     {
         const bool cheek_weld = !g_sense_menu_open && !vr_seated() && hc[1][2] > -0.24f && hc[1][1] > -0.18f &&
                                 fabsf(hc[1][0]) < 0.22f;
-        const float alpha = !s_smooth_init ? 1.0f : (sa.two_handed || sa.support ? 0.24f : (cheek_weld ? 0.22f : 0.38f));
+        /* steady while it is held on something, at once with the hand while that turns: 1.5 degrees behind and more is all but
+         * the hand itself */
+        const float steady = sa.two_handed || sa.support ? 0.18f : (cheek_weld ? 0.18f : 0.24f);
+        const float cd[3] = {raw_aim_t[1] * s_smooth_dir[2] - raw_aim_t[2] * s_smooth_dir[1],
+                             raw_aim_t[2] * s_smooth_dir[0] - raw_aim_t[0] * s_smooth_dir[2],
+                             raw_aim_t[0] * s_smooth_dir[1] - raw_aim_t[1] * s_smooth_dir[0]};
+        const float behind = sqrtf(cd[0] * cd[0] + cd[1] * cd[1] + cd[2] * cd[2]);
+        const float alpha = !s_smooth_init ? 1.0f : steady + (0.85f - steady) * fminf(1.0f, behind / 0.026f);
         float sd[3] = {s_smooth_dir[0] + alpha * (raw_aim_t[0] - s_smooth_dir[0]),
                        s_smooth_dir[1] + alpha * (raw_aim_t[1] - s_smooth_dir[1]),
                        s_smooth_dir[2] + alpha * (raw_aim_t[2] - s_smooth_dir[2])};

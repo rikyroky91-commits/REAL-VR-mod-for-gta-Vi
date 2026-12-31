@@ -382,6 +382,13 @@ struct ik_palm
 #define IK_PALM_R2 (0.09f * 0.09f)      /* a gun in a hip holster lies further from the hanging hand */
 #define IK_PALM_KEEP2 (0.12f * 0.12f)
 #define IK_PALM_FRAMES 5u
+/* A GUN ONCE HELD IS KNOWN: where it lay in the hand. Another animation has it up to 11 cm from the palm (standing with it
+ * lowered), over the 9 above: ten seconds on end it counted as an empty hand - the fingers opened round nothing, no laser, the
+ * trigger a fist's (console 2026-12-31). That one gun is held as far as this, its barrel along the fingers, near where it lay */
+#define IK_PALM_KNOWN2 (0.16f * 0.16f)
+#define IK_PALM_SHIFT2 (0.11f * 0.11f)
+static volatile uint64_t g_ik_known = 0;
+static float g_ik_known_rel[3] = {};
 static ik_palm g_ik_palm_now = {}, g_ik_palm_was = {}; /* this frame's nearest so far, the last whole frame's */
 static uint32_t g_ik_palm_seq = 0, g_ik_palm_busy = 0;
 static volatile uint64_t g_ik_held = 0; /* the object in the right hand now, 0 none */
@@ -782,6 +789,28 @@ static void ik_palm_note(uint64_t entity, const float at[3], float d2, const ik_
     }
     __atomic_store_n(&g_ik_palm_busy, 0u, __ATOMIC_RELEASE);
 }
+/* the gun last held (g_ik_known), further from the palm than a gun is taken at: still in the hand? */
+static bool ik_known_lies(uint64_t entity, const ik_wpn_delta &wd)
+{
+    float at[3];
+    if (!entity || entity != g_ik_known || (g_sense_stow_t && TSC_NS(g_sense_stow_t, tsc()) < 3000000000ull) || !wd.have_axes || !ik_is_object(entity, at))
+        return false;
+    const float d[3] = {at[0] - wd.old_pos[0], at[1] - wd.old_pos[1], at[2] - wd.old_pos[2]};
+    float r[3], most = 0.0f;
+    ik_qrot_inv(wd.hand_q, d, r);
+    const float s[3] = {r[0] - g_ik_known_rel[0], r[1] - g_ik_known_rel[1], r[2] - g_ik_known_rel[2]};
+    if (!(ik_dot3(d, d) < IK_PALM_KNOWN2 && ik_dot3(s, s) < IK_PALM_SHIFT2))
+        return false;
+    for (int a = 0; a < 3; a++)
+    {
+        float m[3], ax[3];
+        for (int i = 0; i < 3; i++)
+            m[i] = ((const volatile float *)(uintptr_t)(entity + 0x40u))[a * 4 + i];
+        ik_qrot_inv(wd.hand_q, m, ax);
+        most = fmaxf(most, fabsf(ik_dot3(ax, wd.fing)));
+    }
+    return most >= IK_PROP_AXIS;
+}
 /* once a refresh, the VR thread */
 static void ik_held_tick(void)
 {
@@ -809,7 +838,9 @@ static void ik_held_tick(void)
         const float x = p.rel[0] - s_c.rel[0], y = p.rel[1] - s_c.rel[1], z = p.rel[2] - s_c.rel[2];
         s_n = p.entity == s_c.entity && x * x + y * y + z * z < 0.015f * 0.015f ? s_n + 1u : 1u;
         s_c = p;
-        if (s_n >= IK_PALM_FRAMES && p.entity != g_ik_held)
+        if (s_n >= IK_PALM_FRAMES && p.d2 < IK_PALM_R2 && !(g_sense_prop && p.entity == g_ik_prop_ent))
+            memcpy(g_ik_known_rel, p.rel, 12), g_ik_known = p.entity;
+        if (s_n >= IK_PALM_FRAMES && p.entity != g_ik_held && (p.d2 < IK_PALM_R2 || ik_known_lies(p.entity, wd)))
         {
             g_ik_held = p.entity;
             s_seen = now;
@@ -822,7 +853,7 @@ static void ik_held_tick(void)
     if (g_ik_held && ik_is_object(g_ik_held, at))
     {
         const float x = at[0] - wd.old_pos[0], y = at[1] - wd.old_pos[1], z = at[2] - wd.old_pos[2];
-        if (x * x + y * y + z * z < IK_PALM_KEEP2)
+        if (x * x + y * y + z * z < IK_PALM_KEEP2 || ik_known_lies(g_ik_held, wd))
             s_seen = now;
     }
     else
@@ -1434,20 +1465,22 @@ static uint64_t g_ik_obj_orig[IK_OBJ_DHS] = {};
 
 /* THE GUN STAYS IN THE PALM it settled in: putting it away, swapping it or stumbling, the game's animation takes it out of
  * the animated hand while the player's own goes on holding nothing beside a gun in the air (console 2026-12-30). How it
- * lay in the hand while that did not change is kept, and used while it is off that by more than 2.5 cm or 17 degrees, up
- * to IK_GLUE_FAR from the animated palm; from there on it is where the game has it. m: as the game has it, changed in place */
+ * lay in the hand while that did not change is kept - ONE hold for as long as it is this gun: standing, aiming and running
+ * the game has it 3 cm and some degrees elsewhere each, and the gun, its barrel and the laser with it shifted in a hand that
+ * did not move (console 2026-12-31). Taken once, and once more at the first aim, which lays it best; up to IK_GLUE_FAR from
+ * the animated palm, from there on it is where the game has it. m: as the game has it, changed in place */
 #define IK_GLUE_FAR2 (0.30f * 0.30f)
 struct ik_glue
 {
     uint64_t entity;
     uint32_t ms, same; /* the last game frame looked at; frames it has lain still */
-    bool have;
+    bool have, aimed; /* how it lies is known; and from an aim */
     float at[3], ax[3][3], was[3], was_x[3], was_z[3];
 };
 static ik_glue g_ik_glue[2] = {};
 static uint32_t g_ik_glue_busy = 0;
 static volatile uint32_t g_ik_glued = 0;
-static bool ik_glue_hold(int c, uint64_t entity, const ik_wpn_delta &wd, float m[16])
+static bool ik_glue_hold(int c, uint64_t entity, const ik_wpn_delta &wd, float most, float m[16])
 {
     float r[3], ax[3][3];
     const float to[3] = {m[12] - wd.old_pos[0], m[13] - wd.old_pos[1], m[14] - wd.old_pos[2]};
@@ -1474,11 +1507,12 @@ static bool ik_glue_hold(int c, uint64_t entity, const ik_wpn_delta &wd, float m
         g.same = off(r, g.was) < 0.004f * 0.004f && ik_dot3(ax[0], g.was_x) > 0.9986f && ik_dot3(ax[2], g.was_z) > 0.9986f ? g.same + 1u : 0u;
         memcpy(g.was, r, 12), memcpy(g.was_x, ax[0], 12), memcpy(g.was_z, ax[2], 12);
         g.ms = ms;
-        if (g.same >= 8u && r2 < 0.10f * 0.10f)
-            memcpy(g.at, r, 12), memcpy(g.ax, ax, sizeof(ax)), g.have = true;
+        const bool aims = tsc() < __atomic_load_n(&g_vr_aim_until, __ATOMIC_RELAXED);
+        if (g.same >= 8u && r2 < 0.10f * 0.10f && most >= IK_PROP_AXIS && (!g.have || (aims && !g.aimed)))
+            memcpy(g.at, r, 12), memcpy(g.ax, ax, sizeof(ax)), g.have = true, g.aimed = aims;
     }
     bool with_hand = r2 < IK_GLUE_FAR2;
-    if (g.have && with_hand && (off(r, g.at) > 0.025f * 0.025f || ik_dot3(ax[0], g.ax[0]) < 0.956f || ik_dot3(ax[2], g.ax[2]) < 0.956f))
+    if (g.have && with_hand)
     {
         float w[3];
         ik_qrot(wd.hand_q, g.at, w);
@@ -1525,7 +1559,7 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                 const float *const own = (const float *)((uintptr_t)entity + 0x40u);
                 const float to[3] = {own[12] - wd.old_pos[0], own[13] - wd.old_pos[1], own[14] - wd.old_pos[2]};
                 const float to2 = ik_dot3(to, to);
-                if (to2 < IK_PALM_R2)
+                if (to2 < ((uint64_t)(uintptr_t)entity == g_ik_known ? IK_PALM_KNOWN2 : IK_PALM_R2))
                     ik_palm_note((uint64_t)(uintptr_t)entity, own + 12, to2, wd);
                 /* what is fitted to the held gun (a silencer, a sight) lies along its barrel; anything else near the hand
                  * - a second gun in its holster - stays where it is */
@@ -1560,20 +1594,23 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                     if (isfinite(d2) && d2 < reach)
                     {
                         memcpy(saved_mtx[c], m, sizeof(m));
+                        float most = 0.0f;
+                        for (int a = 0; held && wd.have_axes && a < 3; a++)
+                        {
+                            float ax[3];
+                            ik_qrot_inv(wd.hand_q, &m[a * 4], ax);
+                            g_ik_held_ax[a] = ik_dot3(ax, wd.fing);
+                            most = fmaxf(most, fabsf(g_ik_held_ax[a]));
+                        }
+                        if (held && wd.have_axes && (c == 1 || !patched_mtx[0]))
+                            ik_prop_note((uint64_t)(uintptr_t)entity, most);
+                        /* first how it lies in the hand, then the barrel and the muzzle of the gun as it is drawn */
+                        if (held && !g_sense_prop && !ik_glue_hold(c, (uint64_t)(uintptr_t)entity, wd, most, m))
+                            continue; /* the game has it somewhere else by now */
                         if (wd.have_axes && (held || (!g_ik_held && d2 < 0.0625f)))
                         { /* how the gun lies in the hand, for the next solve (within 37 degrees of the fingers) */
                             ik_grip g = {};
                             const float top[3] = {-wd.down[0], -wd.down[1], -wd.down[2]};
-                            float most = 0.0f;
-                            for (int a = 0; held && a < 3; a++)
-                            {
-                                float ax[3];
-                                ik_qrot_inv(wd.hand_q, &m[a * 4], ax);
-                                g_ik_held_ax[a] = ik_dot3(ax, wd.fing);
-                                most = fmaxf(most, fabsf(g_ik_held_ax[a]));
-                            }
-                            if (held && (c == 1 || !patched_mtx[0]))
-                                ik_prop_note((uint64_t)(uintptr_t)entity, most);
                             if (ik_object_axis(m, wd.hand_q, wd.fing, 0.80f, g.barrel))
                             {
                                 g.have_top = ik_object_axis(m, wd.hand_q, top, 0.70f, g.top) &&
@@ -1598,8 +1635,6 @@ static uint64_t ik_obj_dh_wrap(ik_ped_dh_fn orig, void *self, void *entity, uint
                                 __atomic_store_n(&g_ik_grip_seq, gn, __ATOMIC_RELEASE);
                             }
                         }
-                        if (held && !g_sense_prop && !ik_glue_hold(c, (uint64_t)(uintptr_t)entity, wd, m))
-                            continue; /* the game has it somewhere else by now */
                         float nm[16];
                         memcpy(nm, m, sizeof(nm));
                         for (int r = 0; r < 3; r++)

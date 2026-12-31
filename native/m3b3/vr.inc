@@ -330,8 +330,13 @@ static volatile uint64_t g_vr_snap_req_tsc = 0;
 static volatile bool g_vr_snap_pend = false;   /* a step went in: the camera hook marks this game frame a cut */
 static uint64_t g_vr_snaps = 0, g_vr_snap_cuts = 0, g_vr_snap_dropped = 0;
 /* the asked-for step (radians, + = left) once in this game frame; 0 at a second call in the same frame */
+static float g_vr_face_yaw = 0.0f; /* radians, + = left, for the next look input: a car's first person toward its heading */
 static float vr_snap_step(uint32_t now)
 {
+    float none = 0.0f, face = 0.0f;
+    __atomic_exchange(&g_vr_face_yaw, &none, &face, __ATOMIC_ACQ_REL);
+    if (face != 0.0f)
+        return face; /* seated: no snap comes then */
     static uint32_t s_t = 0;
     const int32_t r = __atomic_exchange_n(&g_vr_snap_req, 0, __ATOMIC_ACQ_REL);
     if (!r)
@@ -852,6 +857,7 @@ static void vr_answer_push(bool yes)
 /* L1 + R1 + Triangle (menu.inc menu_input): the head's facing now becomes straight ahead. Counted on the game's input
  * thread, acted on by the VR thread (vr_say_poll) */
 static volatile uint32_t g_vr_recenter_w = 0;
+static volatile uint32_t g_vr_seat_fp_w = 0; /* first person come to a car's seat (vr_cf_measure): sense.inc lays the hands on the wheel */
 static uint32_t g_vr_recenter_r = 0;
 /* runtime eye geometry, computed once at stereo init from VR_EYE_SCALE_FLAG (vr_compute_eye_geom); the source frame
  * (TV buffers, VideoOut attribute, flat layer) stays VR_FRAME_W x VR_FRAME_H whatever the scale */
@@ -2755,6 +2761,14 @@ static void vr_cf_measure(const float *f)
         g_vr_cf_hold = s_car == CAR_ENTER || s_car == CAR_OUT || (s_car == CAR_LEAVING && s_exit_to3) || s_auto ? tsc() : 0ull;
     };
     static bool s_sat = false, s_go = false;
+    /* FACING THE WHEEL (owner 2026-12-31: "when I get in, the camera is not turned to where the steering wheel is"): the way in
+     * is third person, and first person came back with the turn that camera and the head had by then - the one recentring runs
+     * 2 s after sitting down, still in third person. So as first person shows in the seat, the facing becomes straight ahead,
+     * and the game's camera is turned to the car's own heading (vr_look_hook sends the rest of it, g_vr_face_yaw). Given up
+     * after 1.5 s, or where it does not come nearer. 1 waiting for the view, 2 turning */
+    static int s_face = 0;
+    static uint32_t s_face_ms = 0, s_face_ok = 0;
+    static float s_face_from = 0.0f;
     static float s_sat_at[3] = {};
     hold3();
     if (thr <= 0.0f)
@@ -2835,6 +2849,50 @@ static void vr_cf_measure(const float *f)
     }
     g_vr_cf_car = s_car;
     g_vr_cf_mode = *mode;
+    if (!seated || s_car != CAR_SEATED)
+        s_face = 0;
+    if (s_face)
+    {
+        s_face_ms += step;
+        const uint64_t v = (uint64_t)(uintptr_t)vr_vehicle();
+        float err = 0.0f;
+        bool known = false;
+        if (v >= 0x100000000ull && v < 0x80000000000ull)
+        { /* the car's forward row, as the camera's: yaw + = left */
+            const volatile float *const m = (const volatile float *)(uintptr_t)(v + 0x40u);
+            const float fx = m[4], fy = m[5];
+            known = isfinite(fx) && isfinite(fy) && fx * fx + fy * fy > 0.25f;
+            err = known ? atan2f(-fx, fy) - yaw : 0.0f;
+            err = err > 3.14159265f ? err - 6.2831853f : (err < -3.14159265f ? err + 6.2831853f : err);
+        }
+        if (s_face == 1 && *mode == 2 && s_face_ms >= 100u)
+        {
+            g_vr_head_recenter = true;
+            __atomic_add_fetch(&g_vr_seat_fp_w, 1u, __ATOMIC_RELEASE);
+            /* the frame here is the game's own only where the head's turn comes after it (vr_cam_hook): else it stays at that */
+            const bool own = !g_vr_aim_on || g_vr_aim_mode == VR_AIM_LATE || g_vr_aim_mode == VR_AIM_SENSE;
+            s_face = own ? 2 : 0, s_face_ms = 0, s_face_ok = 0, s_face_from = err;
+        }
+        else if (s_face == 1 && s_face_ms > 3000u)
+            s_face = 0;
+        else if (s_face == 2)
+        {
+            s_face_ok = fabsf(err) < 0.035f ? s_face_ok + 1u : 0u;
+            const bool worse = fabsf(err) > fabsf(s_face_from) + 0.20f;
+            if (!known || worse || s_face_ok >= 6u || s_face_ms > 1500u)
+            {
+                dlog(VR_LOG, "seat: first person faced %.0f degrees from the car's heading, now %.0f after %u ms%s\n",
+                     (double)(s_face_from * 57.29578f), (double)(err * 57.29578f), s_face_ms,
+                     !known ? " (its heading not known)" : worse ? " (the look input turns it away: left)" : "");
+                s_face = 0;
+            }
+            else /* a third of what is left each frame, 8 degrees at most: the camera answers a frame or two later */
+            {
+                float turn = fmaxf(-0.14f, fminf(0.14f, 0.3f * err));
+                __atomic_store(&g_vr_face_yaw, &turn, __ATOMIC_RELEASE);
+            }
+        }
+    }
     { /* on an aircraft change: the seat's view into the VR log - why first person did or did not follow (owner
        * 2026-12-05; car step 0 none, 1 getting in, 2 seated, 3 getting out, 4 out; view mode 2 = first person) */
         static int s_ac = -1;
@@ -2898,6 +2956,7 @@ static void vr_cf_measure(const float *f)
         if (!s_car_pressed && s_go && s_car_ms >= 500u)
         {
             s_car_pressed = true;
+            s_face = 1, s_face_ms = 0;
             if (*mode != 2)
             {
                 press();
