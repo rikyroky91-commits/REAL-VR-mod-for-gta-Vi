@@ -27,7 +27,7 @@ real arms and hands on your Sense controllers, and gestures in place of buttons.
 
 ## See it in action
 
-Recorded on a PS5 Pro with a PS VR2 and Sense controllers, 30 December 2026. The console records one flat picture, so
+Recorded on a PS5 Pro with a PS VR2 and Sense controllers, 30 and 31 December 2026. The console records one flat picture, so
 the clips show neither the 3D nor the laser sight.
 
 | Your hands, finger by finger | Punches that you throw |
@@ -39,6 +39,10 @@ the clips show neither the 3D nor the laser sight.
 | <img src="docs/media/drive.webp" width="420" alt="Driving with both hands on the wheel"> | <img src="docs/media/crosstown.webp" width="420" alt="Driving a police car at night"> |
 | **Scripted moments in third person, for comfort** | **The full loadout, from your chest** |
 | <img src="docs/media/carjack.webp" width="420" alt="Taking a car, shown in third person"> | <img src="docs/media/loadout.webp" width="420" alt="The weapon wheel"> |
+| **Both hands on the pistol** | **Up the stairs, gun first** |
+| <img src="docs/media/two-hands.webp" width="420" alt="Holding the pistol with both hands"> | <img src="docs/media/stairs.webp" width="420" alt="Climbing the stairs with the pistol in hand"> |
+| **Behind the wheel of a sports car** | **A walk past the bus stop** |
+| <img src="docs/media/cabin.webp" width="420" alt="Inside a sports car at night"> | <img src="docs/media/bench.webp" width="420" alt="Walking past someone on a bench"> |
 
 <details>
 <summary><b>More screenshots</b></summary>
@@ -49,6 +53,8 @@ the clips show neither the 3D nor the laser sight.
 | <img src="docs/media/shot-pistol.jpg" alt="Firing by hand"> | <img src="docs/media/shot-police.jpg" alt="A police car"> |
 | <img src="docs/media/shot-hands.jpg" alt="Both hands"> | <img src="docs/media/shot-night.jpg" alt="At the wheel at night"> |
 | <img src="docs/media/shot-street.jpg" alt="Vice City at night"> | <img src="docs/media/street.webp" alt="Walking by the waterfront"> |
+| <img src="docs/media/shot-two-hands.jpg" alt="The pistol in both hands"> | <img src="docs/media/shot-stairs.jpg" alt="On a motel balcony"> |
+| <img src="docs/media/shot-grenade.jpg" alt="A grenade in hand"> | <img src="docs/media/shot-crossroads.jpg" alt="Aiming across the crossroads"> |
 
 </details>
 
@@ -182,8 +188,9 @@ Every setting is in [docs/SETTINGS.md](docs/SETTINGS.md); how it works is in
 
 ## Where it stands
 
-**v2.1.2 passed its tests on a PC, including its shaders on a real GPU, but has not been in a headset yet.** The build
-in the clips is the one before it. New in this version:
+**v2.1.2 has been played in the headset on a PS5 Pro (31 December 2026).** It started and closed cleanly at close to 90
+frames a second, with much less ghosting on near objects. Some clips above are from the build before it. New in this
+version:
 
 - Near objects: the second outline is gone, and what a hand uncovers comes from what was really there
 - Second pistol at the left hip; healing moved to the chest's loadout
@@ -192,7 +199,13 @@ in the clips is the one before it. New in this version:
 - First person comes back only once the car moves
 - The mod's folder on the console is now `/data/truevr/`: settings start from their defaults
 
-Built and tested on a PC, not yet confirmed in play: reloading by hand, the two-handed hold, grabbing, blocking and the
+That session also found faults, being fixed for the next version:
+
+- With the gun lowered, the hand can open and the gun drift out of it; the laser goes too, and aiming suffers
+- Hands are hard to take off the steering wheel
+- On getting into a car, the view may not face the steering wheel
+
+Built and tested on a PC, not yet confirmed in play: reloading by hand, grabbing, blocking and the
 aircraft stick.
 
 Known limits: car doors and grenades have no gesture of their own, weapons stay in the right hand, long gun slots are
