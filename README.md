@@ -79,7 +79,7 @@ two frames of a recording, because the console cannot record what the lenses sho
 
 > [!CAUTION]
 > **Read before installing — use entirely at your own risk.**
-> This is unofficial, experimental software for a **jailbroken PS5** running `kstuff`.
+> This is unofficial, experimental, **AI-generated** software for a **jailbroken PS5** running `kstuff`.
 > `vr-enable-eu.elf` modifies the console's system application database (`/system_data/priv/mms/appinfo.db`), and
 > `ps5-vi-vr-eu.elf` patches a running game in memory. It may cause crashes, corrupted saves, database issues, system
 > instability, voided warranty, or PSN account restrictions. **No warranty and no liability are accepted.** Only use it
@@ -273,6 +273,13 @@ responsibility** for deciding whether to download, build, install, or run any fi
   (such as Lossless Scaling's `Lossless.dll`). You must own a legitimate copy of the game and any required software.
 - **Local compliance:** you are solely responsible for complying with the laws of your jurisdiction and any applicable
   platform or software terms of service.
+
+### AI-generated code
+
+For full transparency: **I did not write a single line of code in this repository myself.** All code added or modified
+for this project was generated with artificial intelligence, based on my ideas, direction, and real-world testing on
+the headset. Because of this, subtle bugs, unexpected behavior, or untested edge cases are possible — review the code if
+you care about what runs on your console, and keep the warranty/liability disclaimer above in mind.
 
 ### VR health and safety
 
