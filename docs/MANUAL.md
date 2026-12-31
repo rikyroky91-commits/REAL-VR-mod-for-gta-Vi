@@ -260,7 +260,7 @@ All in `/data/truevr/`. Include them when you report a problem in this repo's [i
 | `ps5-fg-events.txt` | frame pacing anomalies (`ps5-fg-events-prev.txt`: the launch before) |
 | `ps5-fg-auto.txt` | the auto launcher |
 | `ps5-hotas.txt`, `ps5-wheel.txt`, `ps5-wheel-usb.txt` | the flight stick, the wheel, the wheel's spring and rumble |
-| `ps5-vi-vr/vr-enable.txt` | `vr-enable.elf` |
+| `ps5-vi-vr/vr-enable.txt` | `vr-enable-eu.elf` |
 
 ## Uninstall
 
